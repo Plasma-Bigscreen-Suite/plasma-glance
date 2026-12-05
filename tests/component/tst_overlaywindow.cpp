@@ -133,6 +133,29 @@ private Q_SLOTS:
         }
     }
 
+    void registryMakesEveryProvider() {
+        ProviderRegistry registry;
+        registerBuiltinProviders(registry, false);
+        const QList<QPair<QString, QString>> types{
+            {QStringLiteral("notification"), QStringLiteral("NotificationView.qml")},
+            {QStringLiteral("sensor"), QStringLiteral("SensorView.qml")},
+            {QStringLiteral("image"), QStringLiteral("PictureView.qml")},
+            {QStringLiteral("camera"), QStringLiteral("CameraView.qml")},
+            {QStringLiteral("cameras"), QStringLiteral("CamerasView.qml")},
+            {QStringLiteral("video"), QStringLiteral("VideoView.qml")},
+            {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")}};
+        for (const auto &[type, view] : types) {
+            ShowSpec spec;
+            spec.content.type = type;
+            std::unique_ptr<ContentProvider> provider(registry.create(spec, ProviderContext(), nullptr));
+            QCOMPARE(provider->view().fileName(), view);
+        }
+        ShowSpec unknown;
+        unknown.content.type = QStringLiteral("dashboard");
+        std::unique_ptr<ContentProvider> provider(registry.create(unknown, ProviderContext(), nullptr));
+        QVERIFY(provider->view().isEmpty());
+    }
+
     void selfCheck() {
         FILE *out = std::tmpfile();
         FILE *err = std::tmpfile();

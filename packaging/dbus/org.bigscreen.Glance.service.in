@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.bigscreen.Glance
+Exec=/bin/false
+SystemdService=plasma-glance.service

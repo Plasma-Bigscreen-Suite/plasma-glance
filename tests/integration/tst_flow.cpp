@@ -418,7 +418,8 @@ private Q_SLOTS:
                              {{QStringLiteral("url"), server.url(QStringLiteral("/index.m3u8")).toString()}}))
                     .value(QStringLiteral("ok"))
                     .toBool());
-        QCOMPARE(state().value(QStringLiteral("experience")).toString(), QStringLiteral("video"));
+        // The clip is short: it may already have ended by the time get_state is asked.
+        QTRY_VERIFY(server.requested.contains(QStringLiteral("/index.m3u8")));
         QTRY_COMPARE_WITH_TIMEOUT(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"),
                                   30000);
 

@@ -41,7 +41,7 @@ jobs:
         with:
           checks: |
             clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
-            shellcheck: shellcheck ci/*.sh tests/support/*.sh
+            shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
             qmllint: sh ci/qmllint.sh
 
   unit:

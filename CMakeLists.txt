@@ -43,6 +43,14 @@ endif()
 add_subdirectory(qml)
 add_subdirectory(src)
 
+# A release: both binaries in bin/, the installer, its templates and what it was built against in
+# share/plasma-glance/.
+install(TARGETS plasma-glance plasma-glance-service RUNTIME DESTINATION bin)
+configure_file(packaging/BUILD-INFO.in "${PROJECT_BINARY_DIR}/BUILD-INFO" @ONLY)
+install(FILES "${PROJECT_BINARY_DIR}/BUILD-INFO" DESTINATION share/plasma-glance)
+install(PROGRAMS packaging/install.sh packaging/get.sh DESTINATION share/plasma-glance)
+install(DIRECTORY packaging/systemd packaging/dbus packaging/applications DESTINATION share/plasma-glance)
+
 if(BUILD_TESTING)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)

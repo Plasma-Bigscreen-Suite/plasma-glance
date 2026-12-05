@@ -1,0 +1,140 @@
+// A throw-away home for the installer scripts: a temporary HOME, and a PATH that holds only the
+// stubs of tests/fixtures/stubs (curl, systemctl, busctl, cmake, ...) and links to the few real
+// tools the scripts need. Every stub logs its arguments to $STUB_LOG; nothing reaches the real
+// user session, systemd or the network.
+#pragma once
+
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+namespace testing {
+
+struct ScriptResult {
+    int exitCode = -1;
+    QString out;
+    QString err;
+};
+
+inline QString sourceDir() {
+    return qEnvironmentVariable("GLANCE_SOURCE_DIR");
+}
+
+inline bool writeFile(const QString &path, const QByteArray &content, bool executable = false) {
+    QDir().mkpath(QFileInfo(path).path());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    file.write(content);
+    file.close();
+    if (executable)
+        file.setPermissions(file.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    return true;
+}
+
+inline QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Runs a program to the end in `cwd` (tar for the fixtures).
+inline int runTool(const QString &program, const QStringList &arguments, const QString &cwd = QString()) {
+    QProcess process;
+    process.setWorkingDirectory(cwd);
+    process.start(program, arguments);
+    process.waitForFinished(60000);
+    return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+}
+
+class StubHome {
+public:
+    // `withoutStubs`: stubs left out of PATH (a missing cmake); `withoutTools`: real tools left out.
+    explicit StubHome(const QStringList &withoutStubs = {}, const QStringList &withoutTools = {}) {
+        QDir().mkpath(home());
+        QDir().mkpath(pathDir());
+        QDir().mkpath(root() + QStringLiteral("/tmp"));
+        static const QStringList tools{
+            QStringLiteral("sh"),        QStringLiteral("cat"),      QStringLiteral("cp"),
+            QStringLiteral("mv"),        QStringLiteral("ln"),       QStringLiteral("rm"),
+            QStringLiteral("mkdir"),     QStringLiteral("readlink"), QStringLiteral("sed"),
+            QStringLiteral("awk"),       QStringLiteral("tr"),       QStringLiteral("head"),
+            QStringLiteral("grep"),      QStringLiteral("dirname"),  QStringLiteral("basename"),
+            QStringLiteral("mktemp"),    QStringLiteral("tar"),      QStringLiteral("gzip"),
+            QStringLiteral("sha256sum"), QStringLiteral("sleep"),    QStringLiteral("chmod"),
+            QStringLiteral("nproc"),     QStringLiteral("env"),      QStringLiteral("ls")};
+        for (const QString &tool : tools) {
+            if (withoutTools.contains(tool))
+                continue;
+            const QString real = QStandardPaths::findExecutable(tool);
+            if (!real.isEmpty())
+                QFile::link(real, pathDir() + QLatin1Char('/') + tool);
+        }
+        const QDir stubs(sourceDir() + QStringLiteral("/tests/fixtures/stubs"));
+        for (const QString &stub : stubs.entryList(QDir::Files)) {
+            if (!withoutStubs.contains(stub))
+                QFile::link(stubs.filePath(stub), pathDir() + QLatin1Char('/') + stub);
+        }
+        env.insert(QStringLiteral("HOME"), home());
+        env.insert(QStringLiteral("PATH"), pathDir());
+        env.insert(QStringLiteral("TMPDIR"), root() + QStringLiteral("/tmp"));
+        env.insert(QStringLiteral("STUB_LOG"), logPath());
+        env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+        writeFile(logPath(), QByteArray());
+    }
+
+    QString root() const { return m_dir.path(); }
+    QString home() const { return root() + QStringLiteral("/home"); }
+    QString pathDir() const { return root() + QStringLiteral("/path"); }
+    QString logPath() const { return root() + QStringLiteral("/stub.log"); }
+    QString data() const { return home() + QStringLiteral("/.local/share/plasma-glance"); }
+    QString units() const { return home() + QStringLiteral("/.config/systemd/user"); }
+
+    QStringList log() const {
+        return QString::fromUtf8(readFile(logPath())).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    }
+    bool logged(const QString &prefix) const {
+        for (const QString &line : log()) {
+            if (line.startsWith(prefix))
+                return true;
+        }
+        return false;
+    }
+    int count(const QString &prefix) const {
+        int n = 0;
+        for (const QString &line : log())
+            n += line.startsWith(prefix) ? 1 : 0;
+        return n;
+    }
+    void clearLog() { writeFile(logPath(), QByteArray()); }
+
+    ScriptResult run(const QString &script, const QStringList &arguments = {},
+                     const QProcessEnvironment &extra = {}) const {
+        QProcessEnvironment environment = env;
+        for (const QString &key : extra.keys())
+            environment.insert(key, extra.value(key));
+        QProcess process;
+        process.setProcessEnvironment(environment);
+        process.setWorkingDirectory(home());
+        process.start(pathDir() + QStringLiteral("/sh"), QStringList{script} + arguments);
+        ScriptResult result;
+        if (!process.waitForFinished(120000)) {
+            process.kill();
+            process.waitForFinished();
+            return result;
+        }
+        result.exitCode = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+        result.out = QString::fromUtf8(process.readAllStandardOutput());
+        result.err = QString::fromUtf8(process.readAllStandardError());
+        return result;
+    }
+
+    QProcessEnvironment env;
+
+private:
+    QTemporaryDir m_dir;
+};
+
+} // namespace testing

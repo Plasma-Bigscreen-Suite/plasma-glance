@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stub ldconfig -p: the cache listing in $STUB_LDCONFIG.
+echo "ldconfig $*" >>"$STUB_LOG"
+[ -f "${STUB_LDCONFIG:-}" ] && cat "$STUB_LDCONFIG"
+exit 0
