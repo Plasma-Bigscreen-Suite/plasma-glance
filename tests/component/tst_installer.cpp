@@ -10,39 +10,6 @@ namespace {
 
 const QString kVersion = QStringLiteral("0.2.0");
 
-// A release tree as the release workflow packs it: bin/ with both binaries (here scripts) and
-// share/plasma-glance/ with the installer, its templates and BUILD-INFO.
-// `selfCheckVariable`: the environment variable whose value the self-check exits with.
-QString makeTree(const QString &dir, const QString &version, const QString &selfCheckVariable,
-                 const QString &qt = QStringLiteral("6.8.0"),
-                 const QString &layerShell = QStringLiteral("6.2.0"),
-                 const QString &arch = QStringLiteral("x86_64")) {
-    const QString share = dir + QStringLiteral("/share/plasma-glance");
-    writeFile(dir + QStringLiteral("/bin/plasma-glance-service"),
-              "#!/bin/sh\necho \"service " + version.toUtf8() + " $*\" >>\"$STUB_LOG\"\nexit \"${" +
-                  selfCheckVariable.toUtf8() + ":-0}\"\n",
-              true);
-    writeFile(dir + QStringLiteral("/bin/plasma-glance"),
-              "#!/bin/sh\necho \"cli " + version.toUtf8() +
-                  " $*\" >>\"$STUB_LOG\"\n[ \"${STUB_STATE:-ok}\" = ok ] || exit 1\n"
-                  "printf '{\"id\":\"x\",\"ok\":true,\"result\":{\"version\":\"" +
-                  version.toUtf8() + "\"}}\\n'\n",
-              true);
-    writeFile(share + QStringLiteral("/BUILD-INFO"), "version=" + version.toUtf8() + "\nqt=" + qt.toUtf8() +
-                                                         "\nlayershellqt=" + layerShell.toUtf8() +
-                                                         "\narch=" + arch.toUtf8() + "\n");
-    for (const QString &script : {QStringLiteral("install.sh"), QStringLiteral("get.sh")})
-        QFile::copy(sourceDir() + QStringLiteral("/packaging/") + script, share + QLatin1Char('/') + script);
-    for (const QString &sub :
-         {QStringLiteral("systemd"), QStringLiteral("dbus"), QStringLiteral("applications")}) {
-        const QDir from(sourceDir() + QStringLiteral("/packaging/") + sub);
-        QDir().mkpath(share + QLatin1Char('/') + sub);
-        for (const QString &file : from.entryList(QDir::Files))
-            QFile::copy(from.filePath(file), share + QLatin1Char('/') + sub + QLatin1Char('/') + file);
-    }
-    return share + QStringLiteral("/install.sh");
-}
-
 } // namespace
 
 class InstallerTest : public QObject {
@@ -53,26 +20,6 @@ private:
     // The version of the last release() made; its source tarball goes to install.sh.
     QString m_last;
 
-    // The runtime libraries ldconfig reports: libQt6Core.so.6 -> libQt6Core.so.6.11.1 and so on.
-    void setRuntime(const QString &qt, const QString &layerShell) {
-        const QString libs = s->root() + QStringLiteral("/libs");
-        QDir(libs).removeRecursively();
-        QDir().mkpath(libs);
-        QByteArray listing = "2 libs found in cache `/etc/ld.so.cache'\n";
-        const QList<QPair<QString, QString>> found{
-            {QStringLiteral("libQt6Core.so.6"), qt},
-            {QStringLiteral("libLayerShellQtInterface.so.6"), layerShell}};
-        for (const auto &[name, version] : found) {
-            const QString real = name + version.mid(1);
-            writeFile(libs + QLatin1Char('/') + real, QByteArray());
-            QFile::link(real, libs + QLatin1Char('/') + name);
-            listing +=
-                "\t" + name.toUtf8() + " (libc6,x86-64) => " + libs.toUtf8() + "/" + name.toUtf8() + "\n";
-        }
-        writeFile(s->root() + QStringLiteral("/ldconfig.txt"), listing);
-        s->env.insert(QStringLiteral("STUB_LDCONFIG"), s->root() + QStringLiteral("/ldconfig.txt"));
-    }
-
     // A prebuilt release of `version`, the source tarball, and the tree a source build installs.
     QString release(const QString &version = kVersion, const QString &qt = QStringLiteral("6.8.0"),
                     const QString &layerShell = QStringLiteral("6.2.0"),
@@ -80,9 +27,9 @@ private:
         m_last = version;
         const QString base = s->root() + QStringLiteral("/release-") + version;
         const QString script =
-            makeTree(base, version, QStringLiteral("STUB_PREBUILT_SELF_CHECK"), qt, layerShell, arch);
-        makeTree(s->root() + QStringLiteral("/built-") + version, version,
-                 QStringLiteral("STUB_BUILT_SELF_CHECK"));
+            makeReleaseTree(base, version, QStringLiteral("STUB_PREBUILT_SELF_CHECK"), qt, layerShell, arch);
+        makeReleaseTree(s->root() + QStringLiteral("/built-") + version, version,
+                        QStringLiteral("STUB_BUILT_SELF_CHECK"));
         s->env.insert(QStringLiteral("STUB_BUILT_TREE"), s->root() + QStringLiteral("/built-") + version);
         const QString src = s->root() + QStringLiteral("/src/plasma-glance-") + version;
         writeFile(src + QStringLiteral("/VERSION"), version.toUtf8() + "\n");
@@ -115,7 +62,7 @@ private Q_SLOTS:
     void init() {
         s = std::make_unique<StubHome>();
         s->env.insert(QStringLiteral("PLASMA_GLANCE_HEALTH_TRIES"), QStringLiteral("2"));
-        setRuntime(QStringLiteral("6.11.1"), QStringLiteral("6.8.2"));
+        s->setRuntime(QStringLiteral("6.11.1"), QStringLiteral("6.8.2"));
     }
 
     void cleanup() {
@@ -167,7 +114,7 @@ private Q_SLOTS:
     }
 
     void olderQtBuildsFromSource() {
-        setRuntime(QStringLiteral("6.7.3"), QStringLiteral("6.8.2"));
+        s->setRuntime(QStringLiteral("6.7.3"), QStringLiteral("6.8.2"));
         const ScriptResult result = install(release());
         QCOMPARE(result.exitCode, 0);
         QVERIFY(builtFromSource());
@@ -178,7 +125,7 @@ private Q_SLOTS:
     }
 
     void olderLayerShellBuildsFromSource() {
-        setRuntime(QStringLiteral("6.11.1"), QStringLiteral("6.1.9"));
+        s->setRuntime(QStringLiteral("6.11.1"), QStringLiteral("6.1.9"));
         const ScriptResult result = install(release());
         QCOMPARE(result.exitCode, 0);
         QVERIFY(builtFromSource());
@@ -186,7 +133,7 @@ private Q_SLOTS:
     }
 
     void newerMinorIsEnough() {
-        setRuntime(QStringLiteral("6.10.0"), QStringLiteral("6.2.0"));
+        s->setRuntime(QStringLiteral("6.10.0"), QStringLiteral("6.2.0"));
         QCOMPARE(install(release(kVersion, QStringLiteral("6.9.12"))).exitCode, 0);
         QVERIFY(!builtFromSource());
     }
@@ -231,7 +178,7 @@ private Q_SLOTS:
         QCOMPARE(install(release(QStringLiteral("0.1.0"))).exitCode, 0);
         // No cmake on this television, and a Qt older than the release needs.
         QVERIFY(QFile::remove(s->pathDir() + QStringLiteral("/cmake")));
-        setRuntime(QStringLiteral("6.5.0"), QStringLiteral("6.8.2"));
+        s->setRuntime(QStringLiteral("6.5.0"), QStringLiteral("6.8.2"));
         s->clearLog();
         const ScriptResult result = install(release());
         QCOMPARE(result.exitCode, 1);

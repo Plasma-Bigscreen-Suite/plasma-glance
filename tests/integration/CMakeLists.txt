@@ -12,3 +12,9 @@ glance_test(integration integration_layershell SOURCES tst_layershell.cpp
             WRAPPER ${PROJECT_SOURCE_DIR}/tests/support/with-kwin.sh)
 add_dependencies(integration_layershell plasma-glance plasma-glance-service)
 set_tests_properties(integration_layershell PROPERTIES SKIP_RETURN_CODE 77)
+
+# The real updater with the real get.sh and install.sh against stubs in a throw-away home.
+glance_test(integration integration_update_flow SOURCES tst_update_flow.cpp
+            ${PROJECT_SOURCE_DIR}/tests/support/serviceprocess.h ${PROJECT_SOURCE_DIR}/tests/support/stubhome.h
+            LIBRARIES glance_test_support)
+add_dependencies(integration_update_flow plasma-glance)

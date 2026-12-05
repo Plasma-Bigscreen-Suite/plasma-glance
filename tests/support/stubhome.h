@@ -49,6 +49,39 @@ inline int runTool(const QString &program, const QStringList &arguments, const Q
     return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
 }
 
+// A release tree as the release workflow packs it: bin/ with both binaries (here scripts) and
+// share/plasma-glance/ with the installer, its templates and BUILD-INFO.
+// `selfCheckVariable`: the environment variable whose value the self-check exits with.
+inline QString makeReleaseTree(const QString &dir, const QString &version, const QString &selfCheckVariable,
+                               const QString &qt = QStringLiteral("6.8.0"),
+                               const QString &layerShell = QStringLiteral("6.2.0"),
+                               const QString &arch = QStringLiteral("x86_64")) {
+    const QString share = dir + QStringLiteral("/share/plasma-glance");
+    writeFile(dir + QStringLiteral("/bin/plasma-glance-service"),
+              "#!/bin/sh\necho \"service " + version.toUtf8() + " $*\" >>\"$STUB_LOG\"\nexit \"${" +
+                  selfCheckVariable.toUtf8() + ":-0}\"\n",
+              true);
+    writeFile(dir + QStringLiteral("/bin/plasma-glance"),
+              "#!/bin/sh\necho \"cli " + version.toUtf8() +
+                  " $*\" >>\"$STUB_LOG\"\n[ \"${STUB_STATE:-ok}\" = ok ] || exit 1\n"
+                  "printf '{\"id\":\"x\",\"ok\":true,\"result\":{\"version\":\"" +
+                  version.toUtf8() + "\"}}\\n'\n",
+              true);
+    writeFile(share + QStringLiteral("/BUILD-INFO"), "version=" + version.toUtf8() + "\nqt=" + qt.toUtf8() +
+                                                         "\nlayershellqt=" + layerShell.toUtf8() +
+                                                         "\narch=" + arch.toUtf8() + "\n");
+    for (const QString &script : {QStringLiteral("install.sh"), QStringLiteral("get.sh")})
+        QFile::copy(sourceDir() + QStringLiteral("/packaging/") + script, share + QLatin1Char('/') + script);
+    for (const QString &sub :
+         {QStringLiteral("systemd"), QStringLiteral("dbus"), QStringLiteral("applications")}) {
+        const QDir from(sourceDir() + QStringLiteral("/packaging/") + sub);
+        QDir().mkpath(share + QLatin1Char('/') + sub);
+        for (const QString &file : from.entryList(QDir::Files))
+            QFile::copy(from.filePath(file), share + QLatin1Char('/') + sub + QLatin1Char('/') + file);
+    }
+    return share + QStringLiteral("/install.sh");
+}
+
 class StubHome {
 public:
     // `withoutStubs`: stubs left out of PATH (a missing cmake); `withoutTools`: real tools left out.
@@ -129,6 +162,26 @@ public:
         result.out = QString::fromUtf8(process.readAllStandardOutput());
         result.err = QString::fromUtf8(process.readAllStandardError());
         return result;
+    }
+
+    // The runtime libraries ldconfig reports: libQt6Core.so.6 -> libQt6Core.so.6.11.1 and so on.
+    void setRuntime(const QString &qt, const QString &layerShell) {
+        const QString libs = root() + QStringLiteral("/libs");
+        QDir(libs).removeRecursively();
+        QDir().mkpath(libs);
+        QByteArray listing = "2 libs found in cache `/etc/ld.so.cache'\n";
+        const QList<QPair<QString, QString>> found{
+            {QStringLiteral("libQt6Core.so.6"), qt},
+            {QStringLiteral("libLayerShellQtInterface.so.6"), layerShell}};
+        for (const auto &[name, version] : found) {
+            const QString real = name + version.mid(1);
+            writeFile(libs + QLatin1Char('/') + real, QByteArray());
+            QFile::link(real, libs + QLatin1Char('/') + name);
+            listing +=
+                "\t" + name.toUtf8() + " (libc6,x86-64) => " + libs.toUtf8() + "/" + name.toUtf8() + "\n";
+        }
+        writeFile(root() + QStringLiteral("/ldconfig.txt"), listing);
+        env.insert(QStringLiteral("STUB_LDCONFIG"), root() + QStringLiteral("/ldconfig.txt"));
     }
 
     QProcessEnvironment env;

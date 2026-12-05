@@ -2,6 +2,7 @@
 // Execute request and prints the answer.
 #include "client.h"
 #include "command.h"
+#include "updater.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -27,8 +28,8 @@ int main(int argc, char **argv) {
         std::printf("plasma-glance %s\n", GLANCE_VERSION);
         return 0;
     case Action::Update:
-        std::fprintf(stderr, "plasma-glance: this build cannot update itself\n");
-        return 1;
+        return runUpdate(installedVersion(dataDirectory(), QStringLiteral(GLANCE_VERSION)), dataDirectory(),
+                         processRunner(), stdout, stderr);
     case Action::Execute:
         break;
     }
