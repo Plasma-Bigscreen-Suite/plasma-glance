@@ -2,19 +2,19 @@
 import QtQuick
 
 Item {
-    id: state
+    id: errorState
 
     property real unit: 1
     property string text
 
     Text {
         anchors.centerIn: parent
-        width: parent.width - 64 * state.unit
+        width: parent.width - 64 * errorState.unit
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
         color: "#ffffff"
-        font.pixelSize: 30 * state.unit
-        text: state.text
+        font.pixelSize: 30 * errorState.unit
+        text: errorState.text
     }
 }

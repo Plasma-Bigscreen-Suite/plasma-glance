@@ -10,6 +10,9 @@ Item {
     readonly property real unit: root.model.scale
     readonly property bool shown: root.provider !== null
 
+    // The view gets the provider as it is created.
+    onProviderChanged: root.provider ? loader.setSource(root.provider.view, {"provider": root.provider}) : loader.setSource("")
+
     Card {
         id: card
         anchors.fill: parent
@@ -32,8 +35,6 @@ Item {
         Loader {
             id: loader
             anchors.fill: parent
-            source: root.provider ? root.provider.view : ""
-            onLoaded: item.provider = root.provider
         }
 
         Spinner {

@@ -11,7 +11,7 @@ packages="build-essential cmake ninja-build pkg-config qt6-base-dev qt6-declarat
 for profile in "$@"; do
     case "$profile" in
         build) ;;
-        lint) packages="$packages clang-format-18 shellcheck" ;;
+        lint) packages="$packages shellcheck" ;;
         test) packages="$packages qt6-multimedia qt6-wayland layer-shell-qt libgl1-mesa-dri" ;;
         kwin) packages="$packages kwin-wayland libegl-mesa0" ;;
         *) echo "unknown profile: $profile" >&2; exit 2 ;;

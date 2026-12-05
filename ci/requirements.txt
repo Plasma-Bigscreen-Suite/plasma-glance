@@ -1,1 +1,2 @@
 gcovr==8.9
+clang-format==18.1.8

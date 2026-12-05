@@ -40,7 +40,7 @@ jobs:
         uses: shreyasajj/ci/actions/run-checks@latest
         with:
           checks: |
-            clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs clang-format-18 --dry-run --Werror
+            clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
             shellcheck: shellcheck ci/*.sh
             qmllint: sh ci/qmllint.sh
 
