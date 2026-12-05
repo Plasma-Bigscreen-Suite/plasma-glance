@@ -33,7 +33,9 @@ jobs:
         with:
           persist-credentials: false
       - name: KDE neon packages
-        run: sh ci/setup.sh build lint
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh ci/setup.sh build lint
       - name: Lint
         uses: shreyasajj/ci/actions/run-checks@latest
         with:
