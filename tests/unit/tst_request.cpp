@@ -278,6 +278,26 @@ private Q_SLOTS:
         QVERIFY(parsed.items.at(1).unit.isEmpty());
     }
 
+    void contractBounds() {
+        // Contracts, section 1: a component is never stricter than these.
+        const QJsonObject sensor{
+            {QStringLiteral("type"), QStringLiteral("sensor")},
+            {QStringLiteral("title"), QStringLiteral("S")},
+            {QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("t")},
+                                                             {QStringLiteral("value"), 21.5}}}}};
+        ParseResult result = parse(show(sensor));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.content.items.first().value, QStringLiteral("21.5"));
+
+        QJsonObject camera = cameraContent();
+        camera.insert(QStringLiteral("entity"), QStringLiteral("camera.") + QString(255, QLatin1Char('a')));
+        QVERIFY(!parse(show(camera)).error);
+
+        QJsonObject note = notification();
+        note.insert(QStringLiteral("icon"), QString(128, QLatin1Char('i')));
+        QVERIFY(!parse(show(note)).error);
+    }
+
     void imageAndVideo() {
         for (const QString &type : {QStringLiteral("image"), QStringLiteral("video")}) {
             const QJsonObject content{{QStringLiteral("type"), type},
@@ -394,10 +414,14 @@ private Q_SLOTS:
             << "invalid_request";
         QTest::newRow("sensor item not object")
             << show(with(sensor, QStringLiteral("items"), QJsonArray{1})) << "invalid_request";
-        QTest::newRow("sensor numeric value")
+        QTest::newRow("sensor boolean value")
             << show(with(sensor, QStringLiteral("items"),
                          QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("a")},
-                                                {QStringLiteral("value"), 3}}}))
+                                                {QStringLiteral("value"), true}}}))
+            << "invalid_request";
+        QTest::newRow("camera entity too long")
+            << show(with(camera, QStringLiteral("entity"),
+                         QStringLiteral("camera.") + QString(256, QLatin1Char('a'))))
             << "invalid_request";
         QTest::newRow("sensor item unknown")
             << show(with(sensor, QStringLiteral("items"),

@@ -40,7 +40,7 @@ Settings parseSettings(const QByteArray &json) {
         return settings;
     }
     const QJsonObject object = document.object();
-    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,128}$"));
+    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,255}$"));
     for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
         const QString key = it.key();
         const QJsonValue value = it.value();

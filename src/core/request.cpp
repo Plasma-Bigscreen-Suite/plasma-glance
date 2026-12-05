@@ -57,8 +57,18 @@ public:
         return text;
     }
 
+    // A string of `minimum`..`maximum` characters or a finite number, shown as text.
+    QString textOrNumber(const QString &key, int minimum, int maximum) {
+        const QJsonValue value = m_object.value(key);
+        if (value.isDouble()) {
+            take(key);
+            return QString::number(value.toDouble(), 'g', 15);
+        }
+        return string(key, true, minimum, maximum);
+    }
+
     QString pattern(const QString &key, bool required, const QRegularExpression &expression) {
-        const QString text = string(key, required, 1, 256);
+        const QString text = string(key, required, 1, 300);
         if (!text.isEmpty() && !expression.match(text).hasMatch()) {
             invalid(key, QStringLiteral("has characters or a form that is not allowed"));
             return {};
@@ -186,7 +196,7 @@ std::optional<Error> parseCamera(const QJsonValue &value, const QString &where, 
     Fields fields(value.toObject(), where);
     if (typed)
         fields.string(QStringLiteral("type"), true, 1, 32);
-    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,128}$"));
+    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,255}$"));
     camera->entity = fields.pattern(QStringLiteral("entity"), true, entity);
     camera->title = title(fields);
     camera->snapshotInterval = fields.integer(QStringLiteral("snapshot_interval"), 1, 60, 5);
@@ -281,7 +291,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
     if (type == QLatin1String("image") || type == QLatin1String("video"))
         return parseMedia(fields, context, content);
     if (type == QLatin1String("notification")) {
-        static const QRegularExpression icon(QStringLiteral("^[A-Za-z0-9_.-]{1,64}$"));
+        static const QRegularExpression icon(QStringLiteral("^[A-Za-z0-9_.-]{1,128}$"));
         content->title = fields.string(QStringLiteral("title"), true, 1, 200);
         if (fields.has(QStringLiteral("message")))
             content->message = fields.string(QStringLiteral("message"), true, 0, 500, true);
@@ -297,7 +307,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
             Fields item(entry.toObject(), QStringLiteral("content.items."));
             SensorItem parsed;
             parsed.label = item.string(QStringLiteral("label"), true, 1, 64);
-            parsed.value = item.string(QStringLiteral("value"), true, 1, 64);
+            parsed.value = item.textOrNumber(QStringLiteral("value"), 1, 64);
             if (item.has(QStringLiteral("unit")))
                 parsed.unit = item.string(QStringLiteral("unit"), true, 0, 16);
             item.finish();
@@ -306,7 +316,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
             content->items.append(parsed);
         }
     } else if (type == QLatin1String("experience")) {
-        const QString id = fields.string(QStringLiteral("experience"), true, 1, 64);
+        const QString id = fields.string(QStringLiteral("experience"), true, 1, 128);
         const QJsonObject params = fields.object(QStringLiteral("params"), false);
         fields.finish();
         if (fields.failed())
@@ -371,7 +381,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
 
 std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Request *request) {
     ShowSpec &spec = request->show;
-    const QString id = fields.string(QStringLiteral("experience"), true, 1, 64);
+    const QString id = fields.string(QStringLiteral("experience"), true, 1, 128);
     const QJsonObject params = fields.object(QStringLiteral("params"), false);
     if (fields.failed())
         return fields.error();
