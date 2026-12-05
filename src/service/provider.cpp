@@ -1,5 +1,6 @@
 #include "provider.h"
 
+#include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
 
 #include <QStringList>
@@ -58,6 +59,11 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
     };
     registry.add(QStringLiteral("notification"), text);
     registry.add(QStringLiteral("sensor"), text);
+    const ProviderFactory picture = [](const ShowSpec &spec, const ProviderContext &context,
+                                       QObject *parent) {
+        return new PictureProvider(spec.content, context.network, context.settings, parent);
+    };
+    registry.add(QStringLiteral("image"), picture);
 }
 
 } // namespace glance

@@ -12,6 +12,7 @@
 #include <QDBusConnection>
 #include <QFile>
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -36,6 +37,7 @@ struct Harness {
         deps.providers = &providers;
         deps.settings = settings.get();
         deps.context.settings = settings.get();
+        deps.context.network = &network;
         deps.context.bridge = bridge.get();
         deps.context.clock = [this] { return now; };
         deps.settleMs = 0;
@@ -74,6 +76,7 @@ struct Harness {
     FakeSurface surface;
     FakeWindow window;
     glance::ProviderRegistry providers;
+    QNetworkAccessManager network;
     std::unique_ptr<glance::SettingsStore> settings;
     std::unique_ptr<glance::LockMonitor> lock;
     std::unique_ptr<glance::BridgeClient> bridge;

@@ -14,4 +14,5 @@ qt_add_qml_module(glance_views
         ErrorState.qml
         NotificationView.qml
         SensorView.qml
+        PictureView.qml
 )

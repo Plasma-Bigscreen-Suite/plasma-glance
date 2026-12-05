@@ -240,9 +240,11 @@ private Q_SLOTS:
     }
 
     void contentWithoutProviderSaysUnavailable() {
-        Harness h(1500, "{\"trusted_origins\": [\"https://ha.lan\"]}");
+        Harness h(1500, "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}");
+        // A build without a provider for pictures.
+        h.providers = glance::ProviderRegistry();
         const QJsonObject image{{QStringLiteral("type"), QStringLiteral("image")},
-                                {QStringLiteral("url"), QStringLiteral("https://ha.lan/a.png")}};
+                                {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/a.png")}};
         QJsonObject request = notify(QStringLiteral("a"));
         request.insert(QStringLiteral("content"), image);
         QVERIFY(h.run(request).value(QStringLiteral("ok")).toBool());

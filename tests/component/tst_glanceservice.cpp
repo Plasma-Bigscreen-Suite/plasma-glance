@@ -21,7 +21,7 @@ QJsonObject cameraRequest(const QString &id) {
 QJsonObject resolvedCamera(const QString &id) {
     const QJsonObject source{
         {QStringLiteral("kind"), QStringLiteral("mjpeg")},
-        {QStringLiteral("url"), QStringLiteral("https://ha.lan/api/camera_proxy_stream/camera.door")}};
+        {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/api/camera_proxy_stream/camera.door")}};
     const QJsonObject camera{{QStringLiteral("type"), QStringLiteral("camera")},
                              {QStringLiteral("entity"), QStringLiteral("camera.door")},
                              {QStringLiteral("sources"), QJsonArray{source}}};
@@ -30,7 +30,7 @@ QJsonObject resolvedCamera(const QString &id) {
             {QStringLiteral("content"), camera}};
 }
 
-const QByteArray kTrustHa = "{\"trusted_origins\": [\"https://ha.lan\"]}";
+const QByteArray kTrustHa = "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}";
 
 } // namespace
 
@@ -176,17 +176,22 @@ private Q_SLOTS:
 
     void settingsReloadChangesTrust() {
         Harness h;
-        QJsonObject request{{QStringLiteral("id"), QStringLiteral("a")},
-                            {QStringLiteral("command"), QStringLiteral("open")},
-                            {QStringLiteral("experience"), QStringLiteral("image")},
-                            {QStringLiteral("params"),
-                             QJsonObject{{QStringLiteral("url"), QStringLiteral("https://ha.lan/a.png")}}}};
+        QJsonObject request{
+            {QStringLiteral("id"), QStringLiteral("a")},
+            {QStringLiteral("command"), QStringLiteral("open")},
+            {QStringLiteral("experience"), QStringLiteral("image")},
+            {QStringLiteral("params"),
+             QJsonObject{{QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/a.png")}}}};
         QCOMPARE(codeOf(h.run(request)), QStringLiteral("untrusted"));
         QSignalSpy changed(h.settings.get(), &glance::SettingsStore::changed);
-        h.writeSettings("{\"trusted_origins\": [\"https://ha.lan\"]}");
+        h.writeSettings("{\"trusted_origins\": [\"http://127.0.0.1:1\"]}");
         QVERIFY(changed.wait(5000));
         request.insert(QStringLiteral("id"), QStringLiteral("b"));
         QCOMPARE(codeOf(h.run(request)), QString());
+        // The picture provider loads it (here: nothing listens, so it fails).
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("PictureView.qml"));
+        QTRY_COMPARE(h.window.provider->status(), QStringLiteral("error"));
     }
 
     void originFromSender() {
