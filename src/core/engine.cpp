@@ -71,7 +71,7 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
         return fail(ErrorCode::Locked, QStringLiteral("the session is locked"));
 
     if (!spec.key.isEmpty()) {
-        if (m_active && m_active->spec.key == spec.key) {
+        if (m_active && m_active->key() == spec.key) {
             Overlay replaced = *m_active;
             // New content for an overlay a person expanded (a camera whose signed URLs were
             // refreshed) stays expanded, unless the new content may not be.
@@ -88,7 +88,7 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
             return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
         for (Overlay &queued : m_queue) {
-            if (queued.spec.key == spec.key) {
+            if (queued.key() == spec.key) {
                 queued.spec = spec;
                 ++queued.revision;
                 queued.presentation = spec.presentation;
@@ -218,6 +218,12 @@ qint64 Engine::msUntilExpiry() const {
     if (!m_active || m_active->remainingMs < 0 || m_active->runningSince < 0)
         return -1;
     return qMax<qint64>(0, m_active->remainingMs - (m_clock() - m_active->runningSince));
+}
+
+qint64 Engine::msLeft() const {
+    if (m_active && m_active->runningSince < 0)
+        return m_active->remainingMs;
+    return msUntilExpiry();
 }
 
 bool Engine::setLocked(bool locked) {

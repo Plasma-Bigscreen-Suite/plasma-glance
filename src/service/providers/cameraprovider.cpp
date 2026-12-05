@@ -41,6 +41,7 @@ void CameraProvider::setSink(QVideoSink *sink) {
 }
 
 void CameraProvider::start() {
+    m_startedAt = m_context.clock ? m_context.clock() : 0;
     if (!m_plan.current()) {
         setStatus(QStringLiteral("error"), QStringLiteral("The camera is not reachable"));
         return;
@@ -105,13 +106,28 @@ void CameraProvider::onFrame() {
     m_delivered = true;
     m_shown = true;
     m_plan.succeeded();
+    m_roundFailures = m_roundRefusals = 0;
     setStatus(QStringLiteral("ready"));
 }
 
 void CameraProvider::onFailed(const QString &reason) {
     qCInfo(lcMedia) << "camera source" << m_plan.current()->kind << "failed:" << reason;
     release();
+    static const QStringList refusals{QStringLiteral("http_401"), QStringLiteral("http_403"),
+                                      QStringLiteral("http_410")};
+    ++m_roundFailures;
+    if (refusals.contains(reason))
+        ++m_roundRefusals;
     const int wait = m_plan.failed();
+    if (wait > 0) {
+        // A whole round failed. Every URL refused, or the overlay has been up long enough for
+        // signed URLs to run out: ask for new ones (the service decides whether it may).
+        const qint64 now = m_context.clock ? m_context.clock() : 0;
+        const bool expired = m_roundRefusals == m_roundFailures || now - m_startedAt >= kSignedUrlsSuspectMs;
+        m_roundFailures = m_roundRefusals = 0;
+        if (expired)
+            Q_EMIT sourcesExpired();
+    }
     // Nothing on screen yet and a whole round failed: say so while waiting; a picture once shown
     // stays up instead.
     if (wait > 0 && !m_shown)

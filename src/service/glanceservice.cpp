@@ -42,6 +42,7 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
         m_engine.back();
         changed();
     });
+    connect(m_deps.presenter, &Presenter::sourcesExpired, this, &GlanceService::refreshSources);
     connect(m_deps.lock, &LockMonitor::lockedChanged, this, [this](bool locked) {
         m_engine.setLocked(locked);
         changed();
@@ -197,7 +198,32 @@ void GlanceService::finish(const QString &id, const QJsonObject &reply, const Re
     callback(text);
 }
 
+void GlanceService::refreshSources(const QString &overlayId) {
+    const Overlay *overlay = m_engine.active();
+    if (!overlay || overlay->id != overlayId || !m_deps.bridge->present() ||
+        !m_deps.bridge->features().requests)
+        return;
+    const auto request = refreshRequest(overlay->spec, overlay->key(), m_engine.msLeft());
+    if (!request)
+        return;
+    Refresh &refresh = m_refreshes[overlayId];
+    const qint64 now = m_deps.clock();
+    if (refresh.count >= kMaxRefreshes || (refresh.count > 0 && now - refresh.at < kRefreshIntervalMs))
+        return;
+    refresh = {now, refresh.count + 1};
+    qCInfo(lcService) << "asking Home Assistant again for a camera's signed addresses";
+    // Forwarded like a person's entity-only request, so the answer replaces the overlay in place.
+    runOwn(*request);
+}
+
 void GlanceService::changed() {
+    // Forget the refreshes of overlays that are gone.
+    for (auto it = m_refreshes.begin(); it != m_refreshes.end();) {
+        if (m_engine.active() && m_engine.active()->id == it.key())
+            ++it;
+        else
+            it = m_refreshes.erase(it);
+    }
     // State (and StateChanged) go out before a surface that takes the keyboard is mapped, so the
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();

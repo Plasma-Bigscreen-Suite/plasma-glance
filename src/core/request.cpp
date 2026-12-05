@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include <algorithm>
 #include <cmath>
 
 namespace glance {
@@ -474,6 +475,64 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context) {
         break;
     }
     return result;
+}
+
+namespace {
+
+QJsonObject byEntity(const Camera &camera) {
+    QJsonObject object{{QStringLiteral("entity"), camera.entity},
+                       {QStringLiteral("snapshot_interval"), camera.snapshotInterval}};
+    if (!camera.title.isEmpty())
+        object.insert(QStringLiteral("title"), camera.title);
+    return object;
+}
+
+} // namespace
+
+std::optional<QJsonObject> refreshRequest(const ShowSpec &spec, const QString &key, qint64 durationMs) {
+    const Content &content = spec.content;
+    if (content.cameras.isEmpty())
+        return std::nullopt;
+    for (const Camera &camera : content.cameras) {
+        if (camera.entity.isEmpty())
+            return std::nullopt;
+    }
+    QJsonObject asked;
+    if (content.experience.isEmpty()) {
+        asked = byEntity(content.cameras.first());
+        asked.insert(QStringLiteral("type"), QStringLiteral("camera"));
+    } else {
+        QJsonObject params = byEntity(content.cameras.first());
+        if (content.experience == QLatin1String("cameras")) {
+            QJsonArray cameras;
+            for (const Camera &camera : content.cameras)
+                cameras.append(byEntity(camera));
+            params = {{QStringLiteral("cameras"), cameras}};
+        }
+        asked = {{QStringLiteral("type"), QStringLiteral("experience")},
+                 {QStringLiteral("experience"), content.experience},
+                 {QStringLiteral("params"), params}};
+    }
+    // Seconds left, rounded up; 0: until dismissed.
+    const qint64 duration = durationMs < 0 ? 0 : std::clamp<qint64>((durationMs + 999) / 1000, 1, 3600);
+    QJsonObject request{{QStringLiteral("command"), QStringLiteral("show")},
+                        {QStringLiteral("content"), asked},
+                        {QStringLiteral("key"), key},
+                        {QStringLiteral("presentation"), presentationName(spec.presentation)},
+                        {QStringLiteral("position"), spec.position},
+                        {QStringLiteral("width"), spec.width},
+                        {QStringLiteral("aspect"), spec.aspect},
+                        {QStringLiteral("radius"), spec.radius},
+                        {QStringLiteral("opacity"), spec.opacity},
+                        {QStringLiteral("duration"), duration},
+                        {QStringLiteral("priority"), spec.priority},
+                        {QStringLiteral("muted"), spec.muted},
+                        {QStringLiteral("pause_media"), spec.pauseMedia},
+                        {QStringLiteral("expandable"), spec.expandable},
+                        {QStringLiteral("animation"), QJsonValue(spec.animation)}};
+    if (spec.margin >= 0)
+        request.insert(QStringLiteral("margin"), spec.margin);
+    return request;
 }
 
 } // namespace glance

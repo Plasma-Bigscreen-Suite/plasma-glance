@@ -38,6 +38,8 @@ struct Overlay {
 
     bool focused() const { return presentation != Presentation::Passive; }
     bool expanded() const { return presentation != spec.presentation; }
+    // What a show replaces it by: its own key, else glance.<id> (a refresh of its camera URLs).
+    QString key() const { return spec.key.isEmpty() ? QStringLiteral("glance.") + id : spec.key; }
 };
 
 struct Outcome {
@@ -65,6 +67,9 @@ public:
     bool expire();
     // Milliseconds until the visible overlay runs out; -1 when it never does.
     qint64 msUntilExpiry() const;
+    // Time the visible overlay has left, also while its countdown is paused; -1: until dismissed
+    // (or nothing is visible).
+    qint64 msLeft() const;
 
     // Locking dismisses everything; while locked every show is refused. True when that changed
     // what is shown.

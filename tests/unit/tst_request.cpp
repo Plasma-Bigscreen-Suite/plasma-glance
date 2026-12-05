@@ -645,6 +645,87 @@ private Q_SLOTS:
         QCOMPARE(result.request.show.content.experience, QStringLiteral("image"));
         QCOMPARE(result.request.show.presentation, Presentation::Passive);
     }
+
+    void refreshAsksByEntity_data() {
+        QTest::addColumn<QJsonObject>("original");
+        QJsonObject withSources = cameraContent();
+        withSources.remove(QStringLiteral("type"));
+        QJsonArray grid;
+        for (int i = 0; i < 2; ++i) {
+            QJsonObject camera = withSources;
+            camera.insert(QStringLiteral("entity"), QStringLiteral("camera.c%1").arg(i));
+            if (i == 1)
+                camera.remove(QStringLiteral("title"));
+            grid.append(camera);
+        }
+        QTest::newRow("show camera") << show(cameraContent(),
+                                             {{QStringLiteral("presentation"), QStringLiteral("interactive")},
+                                              {QStringLiteral("margin"), 10},
+                                              {QStringLiteral("priority"), 70}});
+        QTest::newRow("open camera") << open(QStringLiteral("camera"), withSources,
+                                             {{QStringLiteral("pause_media"), true}});
+        QTest::newRow("open cameras")
+            << open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), grid}});
+    }
+
+    void refreshAsksByEntity() {
+        QFETCH(QJsonObject, original);
+        const ParseResult first = parse(original);
+        QVERIFY(!first.error);
+        QVERIFY(!first.request.needsResolve);
+        const auto refresh = refreshRequest(first.request.show, QStringLiteral("glance.t-1"), 2500);
+        QVERIFY(refresh);
+        QJsonObject request = *refresh;
+        request.insert(QStringLiteral("id"), QStringLiteral("r2"));
+        const ParseResult again = parse(request);
+        QVERIFY2(!again.error, qPrintable(again.error ? again.error->message : QString()));
+        QCOMPARE(again.request.command, Command::Show);
+        QVERIFY(again.request.needsResolve);
+        const ShowSpec &before = first.request.show;
+        const ShowSpec &after = again.request.show;
+        QCOMPARE(after.key, QStringLiteral("glance.t-1"));
+        QCOMPARE(after.duration, 3);
+        QCOMPARE(after.content.experience, before.content.experience);
+        QCOMPARE(after.content.cameras.size(), before.content.cameras.size());
+        for (qsizetype i = 0; i < after.content.cameras.size(); ++i) {
+            QCOMPARE(after.content.cameras.at(i).entity, before.content.cameras.at(i).entity);
+            QCOMPARE(after.content.cameras.at(i).title, before.content.cameras.at(i).title);
+            QCOMPARE(after.content.cameras.at(i).snapshotInterval,
+                     before.content.cameras.at(i).snapshotInterval);
+            QVERIFY(after.content.cameras.at(i).sources.isEmpty());
+        }
+        QCOMPARE(after.presentation, before.presentation);
+        QCOMPARE(after.position, before.position);
+        QCOMPARE(after.width, before.width);
+        QCOMPARE(after.margin, before.margin);
+        QCOMPARE(after.priority, before.priority);
+        QCOMPARE(after.muted, before.muted);
+        QCOMPARE(after.pauseMedia, before.pauseMedia);
+        QCOMPARE(after.expandable, before.expandable);
+        QCOMPARE(after.animation, before.animation);
+        QVERIFY(!request.value(QStringLiteral("content")).toObject().contains(QStringLiteral("sources")));
+    }
+
+    void refreshDuration() {
+        const ParseResult first = parse(show(cameraContent()));
+        QCOMPARE(
+            refreshRequest(first.request.show, QStringLiteral("k"), -1)->value(QStringLiteral("duration")),
+            0);
+        QCOMPARE(
+            refreshRequest(first.request.show, QStringLiteral("k"), 0)->value(QStringLiteral("duration")), 1);
+        QCOMPARE(refreshRequest(first.request.show, QStringLiteral("k"), 9'000'000)
+                     ->value(QStringLiteral("duration")),
+                 3600);
+    }
+
+    void noRefreshWithoutEntities() {
+        // Not cameras.
+        QVERIFY(!refreshRequest(parse(show(notification())).request.show, QStringLiteral("k"), -1));
+        // A camera without an entity (requests always name one; nothing to ask by otherwise).
+        ShowSpec spec = parse(show(cameraContent())).request.show;
+        spec.content.cameras.first().entity.clear();
+        QVERIFY(!refreshRequest(spec, QStringLiteral("k"), -1));
+    }
 };
 
 QTEST_GUILESS_MAIN(RequestTest)

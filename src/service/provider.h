@@ -51,6 +51,8 @@ public:
 
 Q_SIGNALS:
     void statusChanged();
+    // The content's signed URLs look expired: Home Assistant should be asked for new ones.
+    void sourcesExpired();
 
 protected:
     void setStatus(const QString &status, const QString &errorText = QString());

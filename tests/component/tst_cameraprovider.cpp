@@ -1,6 +1,7 @@
 #include "fakehttpserver.h"
 #include "fakemedia.h"
 #include "providers/cameraprovider.h"
+#include "providers/camerasprovider.h"
 #include "settingsstore.h"
 
 #include <QBuffer>
@@ -41,6 +42,8 @@ private:
         ProviderContext context;
         context.network = &network;
         context.settings = settings.get();
+        if (withClock)
+            context.clock = [this] { return now; };
         context.media = [this](QObject *parent) -> MediaBackend * {
             backend = new FakeMediaBackend(parent);
             return backend;
@@ -56,6 +59,8 @@ private:
     FakeHttpServer server;
     std::unique_ptr<SettingsStore> settings;
     QPointer<FakeMediaBackend> backend;
+    bool withClock = false;
+    qint64 now = 1'700'000'000'000;
 
 private Q_SLOTS:
     void initTestCase() {
@@ -67,7 +72,56 @@ private Q_SLOTS:
         server.route(QStringLiteral("/good-snapshot"), body(jpeg(), "image/jpeg"));
     }
 
-    void init() { clearCalls(); }
+    void init() {
+        clearCalls();
+        withClock = false;
+    }
+
+    void asksAgainWhenSignedUrlsExpire() {
+        HttpResponse refused;
+        refused.status = 403;
+        server.route(QStringLiteral("/signed-mjpeg"), refused);
+        refused.status = 401;
+        server.route(QStringLiteral("/signed-snapshot"), refused);
+        auto cam = provider(
+            camera({QStringLiteral("mjpeg"), QStringLiteral("snapshot")}, QStringLiteral("/signed")));
+        QSignalSpy expired(cam.get(), &ContentProvider::sourcesExpired);
+        cam->start();
+        QTRY_COMPARE(expired.size(), 1);
+        // The next round fails the same way: asked again (the service limits how often).
+        QTRY_COMPARE(expired.size(), 2);
+        cam->stop();
+    }
+
+    void unreachableIsNotExpiredAtFirst() {
+        withClock = true;
+        auto cam = provider(camera({QStringLiteral("mjpeg"), QStringLiteral("snapshot")}));
+        QSignalSpy expired(cam.get(), &ContentProvider::sourcesExpired);
+        cam->start();
+        // 404s: a round fails, nothing expired yet.
+        QTRY_COMPARE(cam->status(), QStringLiteral("error"));
+        QCOMPARE(expired.size(), 0);
+        // A minute on, a failing round means the signed URLs may have run out.
+        now += kSignedUrlsSuspectMs;
+        QTRY_COMPARE(expired.size(), 1);
+        cam->stop();
+    }
+
+    void expiryRelayedByTheGrid() {
+        HttpResponse refused;
+        refused.status = 410;
+        server.route(QStringLiteral("/gone-snapshot"), refused);
+        ProviderContext context;
+        context.network = &network;
+        context.settings = settings.get();
+        CamerasProvider grid({camera({QStringLiteral("snapshot")}, QStringLiteral("/gone")),
+                              camera({QStringLiteral("snapshot")}, QStringLiteral("/good"))},
+                             context);
+        QSignalSpy expired(&grid, &ContentProvider::sourcesExpired);
+        grid.start();
+        QTRY_VERIFY(expired.size() >= 1);
+        grid.stop();
+    }
 
     void hlsThenMjpegThenSnapshot() {
         auto cam =

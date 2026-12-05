@@ -7,6 +7,7 @@
 #include "protocol.h"
 #include "request.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -25,6 +26,10 @@ inline constexpr int kMaxForwards = 4;
 // After the bridge delivered a request, how long Glance waits for Home Assistant's answer before it
 // shows the camera as unavailable (contracts, section 6).
 inline constexpr int kForwardGiveUpMs = 10000;
+// Asking Home Assistant again for a camera overlay's signed URLs: at most once a minute, at most
+// five times per overlay.
+inline constexpr qint64 kRefreshIntervalMs = 60000;
+inline constexpr int kMaxRefreshes = 5;
 
 struct ServiceDeps {
     Clock clock;
@@ -67,6 +72,10 @@ private:
         QStringList entities;
         quint64 serial = 0;
     };
+    struct Refresh {
+        qint64 at = 0;
+        int count = 0;
+    };
 
     void dispatch(const ParseResult &parsed, Origin origin, Reply reply);
     void forward(const ParseResult &parsed, Reply reply);
@@ -75,6 +84,7 @@ private:
     void changed();
     void announce();
     void giveUp(quint64 serial);
+    void refreshSources(const QString &overlayId);
 
     ServiceDeps m_deps;
     ExperienceRegistry m_registry;
@@ -82,6 +92,7 @@ private:
     ReplyCache m_cache;
     QSet<QString> m_pending;
     QList<Forward> m_forwards;
+    QHash<QString, Refresh> m_refreshes;
     quint64 m_serial = 0;
     quint64 m_ownRequests = 0;
     QTimer m_expiry;

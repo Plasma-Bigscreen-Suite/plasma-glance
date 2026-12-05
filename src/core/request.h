@@ -95,4 +95,10 @@ struct ParseResult {
 
 ParseResult parseRequest(const QByteArray &text, const ParseContext &context);
 
+// The `show` (without id) that asks Home Assistant again for a camera overlay whose signed URLs
+// expired: the overlay as it is, under `key`, with `durationMs` left (-1: until dismissed) and
+// every camera named by its entity only. Nothing when the content is not cameras that all have an
+// entity.
+std::optional<QJsonObject> refreshRequest(const ShowSpec &spec, const QString &key, qint64 durationMs);
+
 } // namespace glance

@@ -15,6 +15,9 @@ namespace glance {
 class FrameSource;
 class MediaBackend;
 
+// A full round of failures this long after the start means the signed URLs probably expired.
+inline constexpr int kSignedUrlsSuspectMs = 60000;
+
 class CameraProvider : public ContentProvider {
     Q_OBJECT
     Q_PROPERTY(QString title READ title CONSTANT)
@@ -62,6 +65,10 @@ private:
     bool m_shown = false;
     bool m_delivered = false;
     bool m_muted = true;
+    qint64 m_startedAt = 0;
+    // Failures in this round, and how many of them were refusals of the URL (401, 403, 410).
+    int m_roundFailures = 0;
+    int m_roundRefusals = 0;
 };
 
 } // namespace glance

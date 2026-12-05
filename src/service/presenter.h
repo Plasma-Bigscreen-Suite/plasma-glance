@@ -51,6 +51,8 @@ Q_SIGNALS:
     void interruptionChanged();
     // Back that the content did not consume.
     void backRequested();
+    // The content of overlay `overlayId` needs new signed URLs.
+    void sourcesExpired(const QString &overlayId);
 
 private:
     // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.

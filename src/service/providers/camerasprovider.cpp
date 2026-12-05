@@ -10,6 +10,7 @@ CamerasProvider::CamerasProvider(const QList<Camera> &cameras, const ProviderCon
     for (const Camera &camera : cameras) {
         auto *provider = new CameraProvider(camera, false, context, this);
         connect(provider, &ContentProvider::statusChanged, this, &CamerasProvider::update);
+        connect(provider, &ContentProvider::sourcesExpired, this, &ContentProvider::sourcesExpired);
         m_cameras.append(provider);
     }
 }

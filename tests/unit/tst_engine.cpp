@@ -226,6 +226,39 @@ private Q_SLOTS:
                             Origin::Automation)) != door);
     }
 
+    void generatedKeyIsReplaceable() {
+        Engine e = engine();
+        const QString first = idOf(e.show(spec(50, 30), Origin::Automation));
+        QCOMPARE(e.active()->key(), QStringLiteral("glance.") + first);
+        const QString queued = idOf(e.show(spec(10, 30), Origin::Automation));
+        // The visible one, by its generated key.
+        ShowSpec again = spec(50, 30, Presentation::Passive, QStringLiteral("glance.") + first);
+        again.content.title = QStringLiteral("again");
+        QCOMPARE(idOf(e.show(again, Origin::Automation)), first);
+        QCOMPARE(e.active()->spec.content.title, QStringLiteral("again"));
+        QCOMPARE(e.active()->key(), QStringLiteral("glance.") + first);
+        // A queued one too.
+        QCOMPARE(idOf(e.show(spec(10, 0, Presentation::Passive, QStringLiteral("glance.") + queued),
+                             Origin::Automation)),
+                 queued);
+        QCOMPARE(e.queue().size(), 1);
+    }
+
+    void timeLeft() {
+        Engine e = engine();
+        QCOMPARE(e.msLeft(), -1);
+        const QString id = idOf(e.show(spec(50, 30), Origin::Automation));
+        m_now += 10000;
+        QCOMPARE(e.msLeft(), 20000);
+        // Expanded: the countdown pauses, the time left stays.
+        e.expand(id, Origin::Person);
+        m_now += 5000;
+        QCOMPARE(e.msLeft(), 20000);
+        e.dismiss(QString(), true);
+        e.show(spec(50, 0), Origin::Automation);
+        QCOMPARE(e.msLeft(), -1);
+    }
+
     void keyReplaceKeepsExpansion() {
         Engine e = engine();
         const QString id =

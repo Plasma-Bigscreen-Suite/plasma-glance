@@ -57,6 +57,8 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             return;
         case Step::LoadContent:
             m_provider = m_deps.providers->create(overlay->spec, m_deps.context, this);
+            connect(m_provider, &ContentProvider::sourcesExpired, this,
+                    [this, id = overlay->id] { Q_EMIT sourcesExpired(id); });
             m_provider->setPresentation(overlay->presentation);
             m_provider->start();
             break;
