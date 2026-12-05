@@ -1,11 +1,22 @@
 # One Qt Test program per file; the CTest label is its level (ctest -L unit|component|integration).
+# Every test runs with its own home and XDG directories, the offscreen platform, and (component and
+# integration) its own private session bus: nothing a test does reaches the real session.
 function(glance_test level name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBRARIES" ${ARGN})
     add_executable(${name} ${ARG_SOURCES})
     target_link_libraries(${name} PRIVATE Qt6::Test ${ARG_LIBRARIES})
-    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-    add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES LABELS ${level} ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/tests/support)
+    if(level STREQUAL "unit")
+        add_test(NAME ${name} COMMAND ${name})
+    else()
+        add_test(NAME ${name} COMMAND dbus-run-session -- $<TARGET_FILE:${name}>)
+    endif()
+    set(home "${CMAKE_BINARY_DIR}/test-home/${name}")
+    file(MAKE_DIRECTORY "${home}")
+    set_tests_properties(${name} PROPERTIES
+        LABELS ${level}
+        TIMEOUT 120
+        ENVIRONMENT "HOME=${home};XDG_CONFIG_HOME=${home}/.config;XDG_DATA_HOME=${home}/.local/share;XDG_CACHE_HOME=${home}/.cache;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8;GLANCE_SOURCE_DIR=${PROJECT_SOURCE_DIR};GLANCE_BINARY_DIR=${PROJECT_BINARY_DIR}")
 endfunction()
 
 add_subdirectory(unit)

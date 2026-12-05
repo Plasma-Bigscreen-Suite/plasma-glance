@@ -2,7 +2,13 @@ cmake_minimum_required(VERSION 3.25)
 
 project(plasma-glance LANGUAGES CXX)
 
-set(GLANCE_VERSION "0.0.0-dev" CACHE STRING "Release version stamped into the binaries")
+# A release source tarball carries the stamped version in a top-level VERSION file.
+set(_glance_default_version "0.0.0-dev")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _glance_default_version LIMIT_COUNT 1)
+endif()
+set(GLANCE_VERSION "${_glance_default_version}" CACHE STRING "Release version stamped into the binaries")
+option(GLANCE_WERROR "Treat warnings as errors (CI and development)" OFF)
 option(GLANCE_WEBENGINE "Build the dashboard experience with Qt WebEngine (unverified)" OFF)
 option(GLANCE_COVERAGE "Instrument the build for gcov" OFF)
 option(BUILD_TESTING "Build the tests" ON)
@@ -15,14 +21,18 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick DBus Network Multimedia)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml DBus Network Multimedia)
 find_package(LayerShellQt 6.0 REQUIRED)
 if(GLANCE_WEBENGINE)
     find_package(Qt6 6.8 REQUIRED COMPONENTS WebEngineQuick)
 endif()
 
-# Our own code is warning-free; Qt's generated sources are compiled with the same flags.
-add_compile_options(-Wall -Wextra -Werror)
+# Our own code is warning-free. -Werror is for CI and development only: a television building a
+# release from source with a newer compiler or Qt must not fail on a new warning.
+add_compile_options(-Wall -Wextra)
+if(GLANCE_WERROR)
+    add_compile_options(-Werror)
+endif()
 add_compile_definitions(QT_NO_CAST_FROM_ASCII QT_NO_KEYWORDS GLANCE_VERSION="${GLANCE_VERSION}")
 if(GLANCE_COVERAGE)
     add_compile_options(--coverage -O0 -g)
@@ -36,9 +46,3 @@ if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_subdirectory(tests)
 endif()
-
-include(GNUInstallDirs)
-install(PROGRAMS packaging/update.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma-glance)
-install(FILES packaging/get.sh packaging/install.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma-glance)
-install(DIRECTORY packaging/systemd packaging/dbus packaging/applications
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma-glance)
