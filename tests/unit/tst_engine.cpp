@@ -216,12 +216,51 @@ private Q_SLOTS:
         QCOMPARE(e.queue().first().spec.priority, 20);
         QCOMPARE(e.queue().first().remainingMs, -1);
         QVERIFY(e.queue().first().person);
+        QCOMPARE(e.queue().first().revision, 1);
 
         // Replacing the visible overlay with an untimed one.
         e.show(spec(50, 0, Presentation::Passive, QStringLiteral("door")), Origin::Automation);
         QCOMPARE(e.msUntilExpiry(), -1);
         // A different key is a new overlay.
         QVERIFY(idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("other")), Origin::Automation)) != door);
+    }
+
+    void keyReplaceKeepsExpansion()
+    {
+        Engine e = engine();
+        const QString id = idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation));
+        QVERIFY(!e.expand(id, Origin::Person).error);
+        ShowSpec again = spec(50, 30, Presentation::Passive, QStringLiteral("k"));
+        again.content.title = QStringLiteral("refreshed");
+        QCOMPARE(idOf(e.show(again, Origin::Automation)), id);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QVERIFY(e.active()->person);
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.active()->spec.content.title, QStringLiteral("refreshed"));
+        QCOMPARE(e.active()->revision, 1);
+    }
+
+    void keyReplaceOfUnexpandedResetsTimer()
+    {
+        Engine e = engine();
+        e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Person);
+        m_now += 10000;
+        e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation);
+        QCOMPARE(e.msUntilExpiry(), 30000);
+        QVERIFY(!e.active()->person);
+        QCOMPARE(e.active()->revision, 1);
+    }
+
+    void keyReplaceNotExpandableCollapses()
+    {
+        Engine e = engine();
+        e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation);
+        e.expand(QString(), Origin::Person);
+        ShowSpec again = spec(50, 30, Presentation::Passive, QStringLiteral("k"));
+        again.expandable = false;
+        e.show(again, Origin::Automation);
+        QCOMPARE(e.stateName(), QStringLiteral("passive"));
+        QVERIFY(!e.active()->person);
     }
 
     void expandMinimizeToggle()

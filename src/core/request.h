@@ -17,7 +17,7 @@ enum class Presentation { Passive, Interactive, Fullscreen };
 QString presentationName(Presentation presentation);
 
 struct CameraSource {
-    QString kind; // "hls", "mjpeg", "snapshot"; "video" for a video content
+    QString kind; // "hls", "mjpeg", "snapshot"
     QUrl url;
 };
 

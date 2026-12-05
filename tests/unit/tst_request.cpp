@@ -227,6 +227,42 @@ private Q_SLOTS:
         QCOMPARE(result.request.show.content.icon, QStringLiteral("dialog-information"));
     }
 
+    void controlCharactersRejected_data()
+    {
+        QTest::addColumn<QJsonObject>("content");
+        QTest::addColumn<bool>("accepted");
+        auto note = [](const QString &key, const QString &value) {
+            QJsonObject n = notification();
+            n.insert(key, value);
+            return n;
+        };
+        auto sensor = [](const QString &key, const QString &value) {
+            QJsonObject item{{QStringLiteral("label"), QStringLiteral("l")}, {QStringLiteral("value"), QStringLiteral("v")}};
+            item.insert(key, value);
+            return QJsonObject{{QStringLiteral("type"), QStringLiteral("sensor")},
+                               {QStringLiteral("title"), QStringLiteral("S")},
+                               {QStringLiteral("items"), QJsonArray{item}}};
+        };
+        QTest::newRow("title bell") << note(QStringLiteral("title"), QStringLiteral("a\x07" "b")) << false;
+        QTest::newRow("title newline") << note(QStringLiteral("title"), QStringLiteral("a\nb")) << false;
+        QTest::newRow("label newline") << sensor(QStringLiteral("label"), QStringLiteral("a\nb")) << false;
+        QTest::newRow("value delete") << sensor(QStringLiteral("value"), QStringLiteral("a\x7f" "b")) << false;
+        QTest::newRow("unit nul") << sensor(QStringLiteral("unit"), QString(QChar(0))) << false;
+        QTest::newRow("message tab") << note(QStringLiteral("message"), QStringLiteral("a\tb")) << false;
+        QTest::newRow("message newline") << note(QStringLiteral("message"), QStringLiteral("a\nb")) << true;
+        QTest::newRow("rich text is just text") << note(QStringLiteral("title"), QStringLiteral("<img src=x>")) << true;
+    }
+
+    void controlCharactersRejected()
+    {
+        QFETCH(QJsonObject, content);
+        QFETCH(bool, accepted);
+        const ParseResult result = parse(show(content));
+        QCOMPARE(!result.error, accepted);
+        if (!accepted)
+            QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
+    }
+
     void sensorContent()
     {
         const QJsonObject content{

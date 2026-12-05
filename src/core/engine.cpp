@@ -83,9 +83,15 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin)
     if (!spec.key.isEmpty()) {
         if (m_active && m_active->spec.key == spec.key) {
             Overlay replaced = *m_active;
+            // New content for an overlay a person expanded (a camera whose signed URLs were
+            // refreshed) stays expanded, unless the new content may not be.
+            const bool keepExpanded = replaced.expanded() && spec.expandable;
             replaced.spec = spec;
-            replaced.presentation = spec.presentation;
-            replaced.person = origin == Origin::Person;
+            ++replaced.revision;
+            if (!keepExpanded) {
+                replaced.presentation = spec.presentation;
+                replaced.person = origin == Origin::Person;
+            }
             replaced.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
             replaced.runningSince = -1;
             activate(replaced);
@@ -94,6 +100,7 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin)
         for (Overlay &queued : m_queue) {
             if (queued.spec.key == spec.key) {
                 queued.spec = spec;
+                ++queued.revision;
                 queued.presentation = spec.presentation;
                 queued.person = origin == Origin::Person;
                 queued.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;

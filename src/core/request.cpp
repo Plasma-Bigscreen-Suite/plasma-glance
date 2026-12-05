@@ -36,7 +36,9 @@ public:
         fail(ErrorCode::InvalidRequest, QStringLiteral("%1%2 %3").arg(m_where, key, problem));
     }
 
-    QString string(const QString &key, bool required, int minimum, int maximum)
+    // Text never carries control characters (U+0000..U+001F, U+007F); `allowNewline` lets "\n"
+    // through for multi-line messages. Text is shown as plain text, never interpreted.
+    QString string(const QString &key, bool required, int minimum, int maximum, bool allowNewline = false)
     {
         const QJsonValue value = take(key);
         if (value.isUndefined()) {
@@ -48,6 +50,12 @@ public:
         if (!value.isString() || text.size() < minimum || text.size() > maximum) {
             invalid(key, QStringLiteral("must be a string of %1 to %2 characters").arg(minimum).arg(maximum));
             return {};
+        }
+        for (const QChar c : text) {
+            if ((c.unicode() < 0x20 && !(allowNewline && c == QLatin1Char('\n'))) || c.unicode() == 0x7f) {
+                invalid(key, QStringLiteral("must not contain control characters"));
+                return {};
+            }
         }
         return text;
     }
@@ -291,7 +299,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
         static const QRegularExpression icon(QStringLiteral("^[A-Za-z0-9_.-]{1,64}$"));
         content->title = fields.string(QStringLiteral("title"), true, 1, 200);
         if (fields.has(QStringLiteral("message")))
-            content->message = fields.string(QStringLiteral("message"), true, 0, 500);
+            content->message = fields.string(QStringLiteral("message"), true, 0, 500, true);
         content->icon = fields.pattern(QStringLiteral("icon"), false, icon);
     } else if (type == QLatin1String("sensor")) {
         content->title = fields.string(QStringLiteral("title"), true, 1, 200);

@@ -29,6 +29,8 @@ struct Overlay {
     Presentation presentation = Presentation::Passive;
     // A person opened or expanded it.
     bool person = false;
+    // Bumped every time a show with its key replaced the content.
+    int revision = 0;
     // Time left before it is dismissed; -1: until dismissed. Counts down only while `running`.
     qint64 remainingMs = -1;
     // Clock time at which `remainingMs` was last measured while running; -1 while paused.
