@@ -315,7 +315,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
             parsed.label = item.string(QStringLiteral("label"), true, 1, 64);
             parsed.value = item.textOrNumber(QStringLiteral("value"), 1, 64);
             if (item.has(QStringLiteral("unit")))
-                parsed.unit = item.string(QStringLiteral("unit"), true, 0, 16);
+                parsed.unit = item.string(QStringLiteral("unit"), true, 1, 16);
             item.finish();
             if (item.failed())
                 return item.error();

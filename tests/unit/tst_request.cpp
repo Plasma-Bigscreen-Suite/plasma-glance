@@ -252,6 +252,7 @@ private Q_SLOTS:
                                                                                         "b"))
                                       << false;
         QTest::newRow("unit nul") << sensor(QStringLiteral("unit"), QString(QChar(0))) << false;
+        QTest::newRow("unit empty") << sensor(QStringLiteral("unit"), QString()) << false;
         QTest::newRow("message tab") << note(QStringLiteral("message"), QStringLiteral("a\tb")) << false;
         QTest::newRow("message newline") << note(QStringLiteral("message"), QStringLiteral("a\nb")) << true;
         QTest::newRow("rich text is just text")
