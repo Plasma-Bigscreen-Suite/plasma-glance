@@ -48,6 +48,9 @@ public:
 
     // Always answers through `reply`: at once, except for requests forwarded to Home Assistant.
     void execute(const QByteArray &request, const QString &sender, Reply reply);
+    // A command from Glance's own content (a video that ended, the TV controls): it runs as a
+    // person's, with a fresh id, and its reply is dropped.
+    void runOwn(QJsonObject request);
     // idle, passive, interactive or fullscreen.
     QString state() const { return m_engine.stateName(); }
     // The whole get_state result.
@@ -80,6 +83,7 @@ private:
     QSet<QString> m_pending;
     QList<Forward> m_forwards;
     quint64 m_serial = 0;
+    quint64 m_ownRequests = 0;
     QTimer m_expiry;
     QString m_announced;
     QString m_announcedState = QStringLiteral("idle");

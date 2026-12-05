@@ -37,8 +37,10 @@ add_library(glance_service_lib STATIC
     service/presenter.cpp
     service/provider.cpp
     service/providers/cameraprovider.cpp
+    service/providers/camerasprovider.cpp
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp
+    service/providers/videoprovider.cpp
     service/settingsstore.cpp
     service/surface.cpp
     service/unixsignals.cpp

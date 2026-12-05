@@ -1,9 +1,14 @@
 // The real service and the real command line, on the test's private bus, with the fake bridge
 // and the fake screen saver in this process.
 #include "fakebridge.h"
+#include "fakehttpserver.h"
 #include "fakescreensaver.h"
 #include "serviceprocess.h"
 
+#include <QBuffer>
+#include <QDir>
+#include <QFile>
+#include <QImage>
 #include <QJsonArray>
 
 #include <memory>
@@ -42,6 +47,27 @@ QProcessEnvironment withoutBus() {
     env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"),
                QStringLiteral("unix:path=/nonexistent/glance-test-bus"));
     return env;
+}
+
+QByteArray fixture(const QString &name) {
+    QFile file(qEnvironmentVariable("GLANCE_SOURCE_DIR") + QStringLiteral("/tests/fixtures/") + name);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The service reads settings.json from its config folder (the test's own XDG_CONFIG_HOME).
+void trust(const QString &origin) {
+    const QString dir = qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/plasma-glance");
+    QDir().mkpath(dir);
+    QFile file(dir + QStringLiteral("/settings.json"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write("{\"trusted_origins\": [\"" + origin.toUtf8() + "\"]}");
+}
+
+QJsonObject open(const QString &id, const QString &experience, const QJsonObject &params) {
+    return {{QStringLiteral("id"), id},
+            {QStringLiteral("command"), QStringLiteral("open")},
+            {QStringLiteral("experience"), experience},
+            {QStringLiteral("params"), params}};
 }
 
 } // namespace
@@ -308,6 +334,67 @@ private Q_SLOTS:
         ServiceProcess service(withoutBus());
         service.start();
         QCOMPARE(service.finish(), 3);
+    }
+
+    void openExperiences() {
+        FakeHttpServer server;
+        server.route(QStringLiteral("/frame.jpg"), body(fixture(QStringLiteral("frame.jpg")), "image/jpeg"));
+        server.route(QStringLiteral("/index.m3u8"),
+                     body(fixture(QStringLiteral("hls/index.m3u8")), "application/vnd.apple.mpegurl"));
+        server.route(QStringLiteral("/index0.ts"),
+                     body(fixture(QStringLiteral("hls/index0.ts")), "video/mp2t"));
+        trust(server.origin());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+
+        // A picture, opened directly: Back (minimize) closes it.
+        QVERIFY(execute(open(QStringLiteral("i"), QStringLiteral("image"),
+                             {{QStringLiteral("url"), server.url(QStringLiteral("/frame.jpg")).toString()}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QJsonObject now = state();
+        QCOMPARE(now.value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QCOMPARE(now.value(QStringLiteral("experience")).toString(), QStringLiteral("image"));
+        QTRY_VERIFY(server.requested.contains(QStringLiteral("/frame.jpg")));
+        execute({{QStringLiteral("id"), QStringLiteral("m")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+
+        // A grid of two snapshot cameras.
+        const QJsonObject snapshot{
+            {QStringLiteral("kind"), QStringLiteral("snapshot")},
+            {QStringLiteral("url"), server.url(QStringLiteral("/frame.jpg")).toString()}};
+        const QJsonArray cameras{QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.a")},
+                                             {QStringLiteral("sources"), QJsonArray{snapshot}}},
+                                 QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.b")},
+                                             {QStringLiteral("sources"), QJsonArray{snapshot}}}};
+        QVERIFY(execute(open(QStringLiteral("c"), QStringLiteral("cameras"),
+                             {{QStringLiteral("cameras"), cameras}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QCOMPARE(state().value(QStringLiteral("experience")).toString(), QStringLiteral("cameras"));
+        execute({{QStringLiteral("id"), QStringLiteral("d")},
+                 {QStringLiteral("command"), QStringLiteral("dismiss")}});
+
+        // A video plays to its end and closes itself.
+        QVERIFY(execute(open(QStringLiteral("v"), QStringLiteral("video"),
+                             {{QStringLiteral("url"), server.url(QStringLiteral("/index.m3u8")).toString()}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QCOMPARE(state().value(QStringLiteral("experience")).toString(), QStringLiteral("video"));
+        QTRY_COMPARE_WITH_TIMEOUT(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"),
+                                  30000);
+
+        // A shown overlay expanded and minimized is passive again.
+        execute(show(QStringLiteral("s"), QStringLiteral("Note"), 50));
+        execute({{QStringLiteral("id"), QStringLiteral("e")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        execute({{QStringLiteral("id"), QStringLiteral("n")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
+        QFile::remove(qEnvironmentVariable("XDG_CONFIG_HOME") +
+                      QStringLiteral("/plasma-glance/settings.json"));
     }
 
     void sigtermQuitsCleanly() {

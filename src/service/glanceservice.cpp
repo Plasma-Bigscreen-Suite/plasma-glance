@@ -83,6 +83,11 @@ void GlanceService::execute(const QByteArray &text, const QString &sender, Reply
     dispatch(parsed, originOf(sender, parsed.request), reply);
 }
 
+void GlanceService::runOwn(QJsonObject request) {
+    request.insert(QStringLiteral("id"), QStringLiteral("own-%1").arg(++m_ownRequests));
+    execute(QJsonDocument(request).toJson(QJsonDocument::Compact), QString(), [](const QString &) {});
+}
+
 Origin GlanceService::originOf(const QString &sender, const Request &request) {
     if (!m_deps.bridge->isBridge(sender))
         return Origin::Person;

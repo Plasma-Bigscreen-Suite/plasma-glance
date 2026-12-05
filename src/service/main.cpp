@@ -73,6 +73,8 @@ int main(int argc, char **argv) {
     context.bridge = &bridge;
     context.clock = clock;
     context.media = [](QObject *parent) -> MediaBackend * { return new QtMediaBackend(parent); };
+    GlanceService *service = nullptr;
+    context.execute = [&service](const QJsonObject &request) { service->runOwn(request); };
     PresenterDeps presenterDeps;
     presenterDeps.surface = surface.get();
     presenterDeps.window = &window;
@@ -84,6 +86,7 @@ int main(int argc, char **argv) {
     GlanceService glance({clock, &settings, &lock, &bridge, &presenter, kWebEngine,
                           QStringLiteral(GLANCE_VERSION),
                           QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16)});
+    service = &glance;
     new DBusAdaptor(&glance, bus, QStringLiteral(GLANCE_VERSION));
     const Registration registration = registerOnBus(bus, &glance);
     if (registration != Registration::Registered)

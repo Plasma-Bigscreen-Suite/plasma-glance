@@ -12,7 +12,7 @@ add_library(glance_test_support STATIC
 target_include_directories(glance_test_support PUBLIC ${PROJECT_SOURCE_DIR}/tests/support)
 target_link_libraries(glance_test_support PUBLIC glance_service_lib Qt6::Test)
 
-foreach(name adapters cameraprovider dbusadaptor framesources glanceservice httpfetch mediabackend overlaywindow
-             pictureprovider presenter)
+foreach(name adapters cameraprovider camerasprovider dbusadaptor framesources glanceservice httpfetch mediabackend overlaywindow
+             pictureprovider presenter videoprovider)
     glance_test(component component_${name} SOURCES tst_${name}.cpp LIBRARIES glance_test_support)
 endforeach()

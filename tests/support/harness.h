@@ -38,6 +38,7 @@ struct Harness {
         deps.settings = settings.get();
         deps.context.settings = settings.get();
         deps.context.network = &network;
+        deps.context.execute = [this](const QJsonObject &request) { service->runOwn(request); };
         deps.context.bridge = bridge.get();
         deps.context.clock = [this] { return now; };
         deps.settleMs = 0;

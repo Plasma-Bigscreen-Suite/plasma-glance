@@ -16,4 +16,6 @@ qt_add_qml_module(glance_views
         SensorView.qml
         PictureView.qml
         CameraView.qml
+        CamerasView.qml
+        VideoView.qml
 )
