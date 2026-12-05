@@ -119,6 +119,22 @@ private Q_SLOTS:
         QDBusConnection::disconnectFromBus(QStringLiteral("other"));
     }
 
+    void registrationReport() {
+        FILE *out = std::tmpfile();
+        FILE *err = std::tmpfile();
+        QCOMPARE(glance::reportRegistration(glance::Registration::NameTaken, out, err), 0);
+        QCOMPARE(glance::reportRegistration(glance::Registration::Failed, out, err), 3);
+        std::rewind(out);
+        std::rewind(err);
+        char line[128] = {};
+        QVERIFY(std::fgets(line, sizeof line, out));
+        QCOMPARE(QByteArray(line), QByteArray("plasma-glance is already running\n"));
+        QVERIFY(std::fgets(line, sizeof line, err));
+        QCOMPARE(QByteArray(line), QByteArray("plasma-glance-service: cannot register on the session bus\n"));
+        std::fclose(out);
+        std::fclose(err);
+    }
+
 private:
     std::unique_ptr<Harness> h;
     QDBusConnection client{QString()};

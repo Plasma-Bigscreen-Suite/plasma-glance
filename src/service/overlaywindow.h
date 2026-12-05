@@ -2,6 +2,8 @@
 // QuickOverlayWindow is the real QQuickView that loads Overlay.qml.
 #pragma once
 
+#include <cstdio>
+
 #include "engine.h"
 
 #include <QObject>
@@ -106,5 +108,10 @@ private:
 
 // Whether a key goes one step back.
 bool isBackKey(int key);
+
+// --self-check: loads the overlay window and each view (files under the module's qrc path), which
+// proves the binary, its Qt and its QML imports work on this machine. Prints "ok <version> qt <qt>"
+// to `out` and returns 0, or prints the errors to `err` and returns 1.
+int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FILE *err);
 
 } // namespace glance

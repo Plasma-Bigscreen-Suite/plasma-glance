@@ -38,6 +38,16 @@ bool sendKey(QWindow *window, int key) {
     return event.isAccepted();
 }
 
+// What was written to a temporary FILE.
+QString contents(FILE *file) {
+    std::rewind(file);
+    QByteArray bytes;
+    char buffer[4096];
+    while (const size_t read = std::fread(buffer, 1, sizeof buffer, file))
+        bytes.append(buffer, static_cast<qsizetype>(read));
+    return QString::fromUtf8(bytes);
+}
+
 } // namespace
 
 class OverlayWindowTest : public QObject {
@@ -121,6 +131,18 @@ private Q_SLOTS:
             QQmlComponent component(&engine, viewUrl(view));
             QVERIFY2(!component.isError(), qPrintable(component.errorString()));
         }
+    }
+
+    void selfCheck() {
+        FILE *out = std::tmpfile();
+        FILE *err = std::tmpfile();
+        QCOMPARE(runSelfCheck(builtinViews(false), QStringLiteral("1.2.3"), out, err), 0);
+        QCOMPARE(contents(out), QStringLiteral("ok 1.2.3 qt %1\n").arg(QString::fromLatin1(qVersion())));
+        QCOMPARE(runSelfCheck({QStringLiteral("Missing.qml")}, QStringLiteral("1.2.3"), out, err), 1);
+        QVERIFY(contents(err).startsWith(QStringLiteral("self-check failed:\n")));
+        QVERIFY(contents(err).contains(QStringLiteral("Missing.qml")));
+        std::fclose(out);
+        std::fclose(err);
     }
 
     void textProviders() {

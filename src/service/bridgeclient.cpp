@@ -63,8 +63,8 @@ BridgeFeatures featuresFromIntrospection(const QString &xml) {
 
 BridgeClient::BridgeClient(const QDBusConnection &bus, int timeoutMs, QObject *parent)
     : QObject(parent), m_bus(bus), m_timeoutMs(timeoutMs) {
-    m_watcher = new QDBusServiceWatcher(QLatin1String(kBridgeService), bus,
-                                        QDBusServiceWatcher::WatchForOwnerChange, this);
+    const QString service = QLatin1String(kBridgeService);
+    m_watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) { setOwner(owner); });
     m_bus.connect(QLatin1String(kBridgeService), QLatin1String(kBridgePath),

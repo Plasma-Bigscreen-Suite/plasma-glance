@@ -50,4 +50,13 @@ Registration registerOnBus(QDBusConnection &bus, QObject *service) {
     return reply.isValid() ? Registration::NameTaken : Registration::Failed;
 }
 
+int reportRegistration(Registration registration, FILE *out, FILE *err) {
+    if (registration == Registration::NameTaken) {
+        std::fprintf(out, "plasma-glance is already running\n");
+        return 0;
+    }
+    std::fprintf(err, "plasma-glance-service: cannot register on the session bus\n");
+    return 3;
+}
+
 } // namespace glance

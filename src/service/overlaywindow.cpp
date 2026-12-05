@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 #include <QQuickItem>
@@ -33,6 +34,23 @@ public:
 };
 
 } // namespace
+
+int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FILE *err) {
+    QQmlEngine engine;
+    QuickOverlayWindow window;
+    QStringList errors = window.errors();
+    for (const QString &view : views) {
+        QQmlComponent component(&engine, viewUrl(view));
+        for (const QQmlError &error : component.errors())
+            errors.append(error.toString());
+    }
+    if (!errors.isEmpty()) {
+        std::fprintf(err, "self-check failed:\n%s\n", qPrintable(errors.join(QLatin1Char('\n'))));
+        return 1;
+    }
+    std::fprintf(out, "ok %s qt %s\n", qPrintable(version), qVersion());
+    return 0;
+}
 
 bool isBackKey(int key) {
     return key == Qt::Key_Escape || key == Qt::Key_Back;

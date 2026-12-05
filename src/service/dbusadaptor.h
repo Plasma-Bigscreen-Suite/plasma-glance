@@ -1,6 +1,8 @@
 // org.bigscreen.Glance at /org/bigscreen/Glance (contracts, section 1).
 #pragma once
 
+#include <cstdio>
+
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -45,5 +47,9 @@ enum class Registration { Registered, NameTaken, Failed };
 
 // Registers the object, then the name without queueing.
 Registration registerOnBus(QDBusConnection &bus, QObject *service);
+
+// Prints why a registration did not succeed and returns the exit status: 0 when another instance
+// already runs (starting twice is not an error), 3 when the bus refused.
+int reportRegistration(Registration registration, FILE *out, FILE *err);
 
 } // namespace glance
