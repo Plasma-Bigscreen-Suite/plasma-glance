@@ -13,20 +13,6 @@ namespace glance {
 
 namespace {
 
-// The error of a section 1 reply envelope, or nothing when it is `ok`.
-std::optional<Error> envelopeError(const QString &text) {
-    const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
-    if (reply.value(QStringLiteral("ok")) == QJsonValue(true))
-        return std::nullopt;
-    const QJsonObject error = reply.value(QStringLiteral("error")).toObject();
-    const auto code = errorCodeFromName(error.value(QStringLiteral("code")).toString());
-    if (!code)
-        return Error{ErrorCode::Unavailable,
-                     QStringLiteral("the bridge gave an answer that is not understood")};
-    // The bridge's own fixed message, cut short; it never carries a secret.
-    return Error{*code, error.value(QStringLiteral("message")).toString().left(200)};
-}
-
 Error callError(const QDBusMessage &reply) {
     const QString name = reply.errorName();
     if (name == QLatin1String("org.freedesktop.DBus.Error.NoReply") ||
@@ -170,7 +156,8 @@ void BridgeClient::forward(const QJsonObject &request, std::function<void(std::o
             done(callError(reply));
             return;
         }
-        done(envelopeError(reply.arguments().value(0).toString()));
+        done(envelopeError(reply.arguments().value(0).toString(),
+                           QStringLiteral("the bridge gave an answer that is not understood")));
     });
 }
 
@@ -196,7 +183,8 @@ void BridgeClient::control(const QJsonObject &command, std::function<void(std::o
             done(callError(reply));
             return;
         }
-        done(envelopeError(reply.arguments().value(0).toString()));
+        done(envelopeError(reply.arguments().value(0).toString(),
+                           QStringLiteral("the bridge gave an answer that is not understood")));
     });
 }
 

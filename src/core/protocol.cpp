@@ -33,6 +33,18 @@ QString encodeReply(const QJsonObject &reply) {
     return QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact));
 }
 
+std::optional<Error> envelopeError(const QString &text, const QString &notUnderstood) {
+    const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
+    if (reply.value(QStringLiteral("ok")) == QJsonValue(true))
+        return std::nullopt;
+    const QJsonObject error = reply.value(QStringLiteral("error")).toObject();
+    const auto code = errorCodeFromName(error.value(QStringLiteral("code")).toString());
+    if (!code)
+        return Error{ErrorCode::Unavailable, notUnderstood};
+    // The component's own fixed message, cut short; it never carries a secret.
+    return Error{*code, error.value(QStringLiteral("message")).toString().left(200)};
+}
+
 ReplyCache::ReplyCache(int capacity) : m_capacity(capacity) {}
 
 const QString *ReplyCache::find(const QString &id) const {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "bridgeclient.h"
+#include "controlsbackend.h"
 #include "fakes.h"
 #include "glanceservice.h"
 #include "lockmonitor.h"
@@ -29,6 +30,8 @@ struct Harness {
         settings = std::make_unique<glance::SettingsStore>(dir.path());
         lock = std::make_unique<glance::LockMonitor>(QDBusConnection::sessionBus());
         bridge = std::make_unique<glance::BridgeClient>(QDBusConnection::sessionBus(), bridgeTimeoutMs);
+        controls = std::make_unique<glance::ControlsBackend>(QDBusConnection::sessionBus(), bridge.get(),
+                                                             settings.get(), bridgeTimeoutMs);
         glance::registerBuiltinProviders(providers, false);
         glance::PresenterDeps deps;
         deps.surface = &surface;
@@ -40,6 +43,7 @@ struct Harness {
         deps.context.network = &network;
         deps.context.execute = [this](const QJsonObject &request) { service->runOwn(request); };
         deps.context.bridge = bridge.get();
+        deps.context.controls = controls.get();
         deps.context.clock = [this] { return now; };
         deps.settleMs = 0;
         deps.lostRetryMs = 50;
@@ -81,6 +85,7 @@ struct Harness {
     std::unique_ptr<glance::SettingsStore> settings;
     std::unique_ptr<glance::LockMonitor> lock;
     std::unique_ptr<glance::BridgeClient> bridge;
+    std::unique_ptr<glance::ControlsBackend> controls;
     std::unique_ptr<glance::Presenter> presenter;
     std::unique_ptr<glance::GlanceService> service;
 };

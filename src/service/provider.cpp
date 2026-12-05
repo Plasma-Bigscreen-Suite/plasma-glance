@@ -2,6 +2,7 @@
 
 #include "providers/cameraprovider.h"
 #include "providers/camerasprovider.h"
+#include "providers/controlsprovider.h"
 #include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
 #include "providers/videoprovider.h"
@@ -51,8 +52,10 @@ QUrl viewUrl(const QString &file) {
 
 QStringList builtinViews(bool webEngine) {
     Q_UNUSED(webEngine);
-    return {QStringLiteral("Overlay.qml"), QStringLiteral("NotificationView.qml"),
-            QStringLiteral("SensorView.qml")};
+    return {QStringLiteral("Overlay.qml"),    QStringLiteral("NotificationView.qml"),
+            QStringLiteral("SensorView.qml"), QStringLiteral("PictureView.qml"),
+            QStringLiteral("CameraView.qml"), QStringLiteral("CamerasView.qml"),
+            QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml")};
 }
 
 void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
@@ -80,6 +83,10 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new VideoProvider(spec.content, !spec.muted, context, parent);
     };
     registry.add(QStringLiteral("video"), video);
+    const ProviderFactory controls = [](const ShowSpec &, const ProviderContext &context, QObject *parent) {
+        return new ControlsProvider(context, parent);
+    };
+    registry.add(QStringLiteral("tv-controls"), controls);
 }
 
 } // namespace glance

@@ -2,6 +2,7 @@
 add_library(glance_core STATIC
     core/engine.cpp
     core/experiences.cpp
+    core/controls.cpp
     core/geometry.cpp
     core/mjpeg.cpp
     core/protocol.cpp
@@ -22,6 +23,7 @@ target_link_libraries(glance_cli PUBLIC Qt6::Core Qt6::DBus)
 # The service: D-Bus endpoint, window, network and system adapters.
 add_library(glance_service_lib STATIC
     service/bridgeclient.cpp
+    service/controlsbackend.cpp
     service/dbusadaptor.cpp
     service/glanceservice.cpp
     service/layershellsurface.cpp
@@ -38,6 +40,7 @@ add_library(glance_service_lib STATIC
     service/provider.cpp
     service/providers/cameraprovider.cpp
     service/providers/camerasprovider.cpp
+    service/providers/controlsprovider.cpp
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp
     service/providers/videoprovider.cpp

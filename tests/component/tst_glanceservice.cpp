@@ -336,6 +336,24 @@ private Q_SLOTS:
         h.window.pressBack();
         QTRY_COMPARE(h.service->state(), QStringLiteral("passive"));
     }
+
+    void backClosesTvControls() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(command(QStringLiteral("a"), QStringLiteral("open"),
+                      {{QStringLiteral("experience"), QStringLiteral("tv-controls")}}));
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("ControlsView.qml"));
+        QCOMPARE(h.window.provider->status(), QStringLiteral("ready"));
+        QVERIFY(h.controls->active());
+        // The panel does not take Back: it closes the experience.
+        QVERIFY(!h.window.provider->handleKey(Qt::Key_Escape));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QVERIFY(!h.controls->active());
+    }
 };
 
 QTEST_MAIN(GlanceServiceTest)

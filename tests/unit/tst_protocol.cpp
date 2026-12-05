@@ -38,6 +38,23 @@ private Q_SLOTS:
                  QStringLiteral("m"));
     }
 
+    void envelopeErrors() {
+        const QString odd = QStringLiteral("odd");
+        QVERIFY(!envelopeError(encodeReply(okReply(QStringLiteral("a"), {})), odd));
+        const auto locked =
+            envelopeError(encodeReply(errorReply(QStringLiteral("a"),
+                                                 Error{ErrorCode::Locked, QString(300, QLatin1Char('m'))})),
+                          odd);
+        QCOMPARE(locked->code, ErrorCode::Locked);
+        QCOMPARE(locked->message, QString(200, QLatin1Char('m')));
+        for (const QString &text : {QStringLiteral("not json"), QStringLiteral("{\"ok\":false}"),
+                                    QStringLiteral("{\"ok\":false,\"error\":{\"code\":\"weird\"}}")}) {
+            const auto error = envelopeError(text, odd);
+            QCOMPARE(error->code, ErrorCode::Unavailable);
+            QCOMPARE(error->message, odd);
+        }
+    }
+
     void cacheKeepsTheLast128() {
         ReplyCache cache;
         for (int i = 0; i < 130; ++i)

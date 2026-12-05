@@ -40,6 +40,9 @@ struct Error {
 QJsonObject okReply(const QString &id, const QJsonObject &result);
 QJsonObject errorReply(const QString &id, const Error &error);
 QString encodeReply(const QJsonObject &reply);
+// The error in another component's reply envelope, or nothing when it is `ok`. An answer that is
+// not an envelope, or names a code outside the list, is `unavailable` with `notUnderstood`.
+std::optional<Error> envelopeError(const QString &text, const QString &notUnderstood);
 
 // Remembers the last replies by request id, so a repeated id is answered without acting again.
 class ReplyCache {

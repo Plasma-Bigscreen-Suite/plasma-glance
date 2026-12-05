@@ -163,6 +163,43 @@ private Q_SLOTS:
         QCOMPARE(activeTitle(), QStringLiteral("low"));
     }
 
+    void tvControlsOpensAndCloses() {
+        FakeBridge bridge;
+        bridge.snapshot = {
+            {QStringLiteral("now_playing"), QJsonObject{{QStringLiteral("title"), QStringLiteral("Film")}}}};
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        CliResult opened =
+            runCli({QStringLiteral("open"), QStringLiteral("--experience"), QStringLiteral("tv-controls")});
+        QCOMPARE(opened.exitCode, 0);
+        QCOMPARE(state().value(QStringLiteral("experience")).toString(), QStringLiteral("tv-controls"));
+        // Guard, not Begin: nothing is paused, the keyboard is taken after the answer.
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        QTRY_VERIFY(has(QStringLiteral("bridge.Guard")));
+        QVERIFY(!has(QStringLiteral("bridge.Begin")));
+        // The panel reads the bridge's status while it is open.
+        QTRY_VERIFY(has(QStringLiteral("bridge.Status")));
+        // Back closes it (Back reaches the service as a key; here the same step through dismiss).
+        QCOMPARE(runCli({QStringLiteral("dismiss")}).exitCode, 0);
+        QVERIFY(service.waitForLine(QStringLiteral("surface unmapped")));
+        QTRY_COMPARE(bridge.ended.size(), 1);
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+    }
+
+    void tvControlsRefusedWhenLocked() {
+        FakeScreenSaver saver(true);
+        QVERIFY(saver.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        QVERIFY(service.waitForLine(QStringLiteral("session locked")));
+        CliResult refused =
+            runCli({QStringLiteral("open"), QStringLiteral("--experience"), QStringLiteral("tv-controls")});
+        QCOMPARE(refused.exitCode, 1);
+        QCOMPARE(codeOf(refused.reply()), QStringLiteral("locked"));
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+    }
+
     void lockRefusal() {
         FakeScreenSaver saver;
         QVERIFY(saver.start());

@@ -1,5 +1,6 @@
 // plasma-glance-service: owns org.bigscreen.Glance on the session bus and shows the overlays.
 #include "bridgeclient.h"
+#include "controlsbackend.h"
 #include "dbusadaptor.h"
 #include "glanceservice.h"
 #include "lockmonitor.h"
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
     SettingsStore settings(SettingsStore::defaultDirectory());
     LockMonitor lock(bus);
     BridgeClient bridge(bus);
+    ControlsBackend controls(bus, &bridge, &settings);
     QNetworkAccessManager network;
     const std::unique_ptr<SurfaceBackend> surface = makeSurfaceBackend(QGuiApplication::platformName());
     qCInfo(lcSurface) << "surface backend" << surface->name();
@@ -71,6 +73,7 @@ int main(int argc, char **argv) {
     context.network = &network;
     context.settings = &settings;
     context.bridge = &bridge;
+    context.controls = &controls;
     context.clock = clock;
     context.media = [](QObject *parent) -> MediaBackend * { return new QtMediaBackend(parent); };
     GlanceService *service = nullptr;
