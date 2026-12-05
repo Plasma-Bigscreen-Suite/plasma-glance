@@ -64,4 +64,21 @@ Placement place(const QSize &screen, const ShowSpec &spec, Presentation presenta
     return placement;
 }
 
+QRect rectOf(const QSize &screen, const Placement &placement)
+{
+    const QSize &size = placement.size;
+    const QMargins &m = placement.margins;
+    int x = (screen.width() - size.width()) / 2;
+    int y = (screen.height() - size.height()) / 2;
+    if (placement.anchors.testFlag(Qt::LeftEdge))
+        x = m.left();
+    else if (placement.anchors.testFlag(Qt::RightEdge))
+        x = screen.width() - m.right() - size.width();
+    if (placement.anchors.testFlag(Qt::TopEdge))
+        y = m.top();
+    else if (placement.anchors.testFlag(Qt::BottomEdge))
+        y = screen.height() - m.bottom() - size.height();
+    return QRect(QPoint(x, y), size);
+}
+
 } // namespace glance

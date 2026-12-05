@@ -12,6 +12,15 @@ QString errorCodeName(ErrorCode code)
     return QString::fromLatin1(names[static_cast<int>(code)]);
 }
 
+std::optional<ErrorCode> errorCodeFromName(const QString &name)
+{
+    for (int i = 0; i <= static_cast<int>(ErrorCode::Internal); ++i) {
+        if (errorCodeName(static_cast<ErrorCode>(i)) == name)
+            return static_cast<ErrorCode>(i);
+    }
+    return std::nullopt;
+}
+
 QJsonObject okReply(const QString &id, const QJsonObject &result)
 {
     return {{QStringLiteral("id"), id}, {QStringLiteral("ok"), true}, {QStringLiteral("result"), result}};

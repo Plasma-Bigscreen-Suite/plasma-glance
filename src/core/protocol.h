@@ -7,6 +7,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace glance {
 
 inline constexpr int kProtocol = 1;
@@ -27,6 +29,8 @@ enum class ErrorCode {
 };
 
 QString errorCodeName(ErrorCode code);
+// The code of a name from the closed list; nothing for any other name.
+std::optional<ErrorCode> errorCodeFromName(const QString &name);
 
 struct Error {
     ErrorCode code = ErrorCode::Internal;

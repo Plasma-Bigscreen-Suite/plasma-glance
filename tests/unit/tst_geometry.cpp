@@ -112,6 +112,20 @@ private Q_SLOTS:
         QCOMPARE(p.size, QSize(1, 1));
     }
 
+    void rects()
+    {
+        const QSize screen(1920, 1080);
+        ShowSpec spec;
+        spec.width = 0.5;
+        spec.margin = 10;
+        QCOMPARE(rectOf(screen, place(screen, spec, Presentation::Passive, 0.05, 0)), QRect(950, 10, 960, 540));
+        spec.position = QStringLiteral("bottom_left");
+        QCOMPARE(rectOf(screen, place(screen, spec, Presentation::Passive, 0.05, 0)), QRect(10, 530, 960, 540));
+        spec.position = QStringLiteral("center");
+        QCOMPARE(rectOf(screen, place(screen, spec, Presentation::Passive, 0.05, 0)), QRect(480, 270, 960, 540));
+        QCOMPARE(rectOf(screen, place(screen, spec, Presentation::Fullscreen, 0.05, 0)), QRect(0, 0, 1920, 1080));
+    }
+
     void marginScalesFrom1080p()
     {
         ShowSpec spec;

@@ -5,6 +5,7 @@
 #include "request.h"
 
 #include <QMargins>
+#include <QRect>
 #include <QSize>
 
 namespace glance {
@@ -27,5 +28,8 @@ double referenceScale(const QSize &screen);
 // `autoHeight`: the height the content asks for at the 1080p reference, used by aspect "auto".
 Placement place(const QSize &screen, const ShowSpec &spec, Presentation presentation, double overscan,
                 int autoHeight);
+
+// The rectangle a placement covers on a screen, for platforms where the window places itself.
+QRect rectOf(const QSize &screen, const Placement &placement);
 
 } // namespace glance

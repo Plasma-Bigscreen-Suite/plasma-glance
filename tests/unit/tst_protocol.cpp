@@ -16,8 +16,11 @@ private Q_SLOTS:
                                    QStringLiteral("busy"),            QStringLiteral("unavailable"),
                                    QStringLiteral("locked"),          QStringLiteral("untrusted"),
                                    QStringLiteral("timeout"),         QStringLiteral("internal")};
-        for (int i = 0; i < expected.size(); ++i)
+        for (int i = 0; i < expected.size(); ++i) {
             QCOMPARE(errorCodeName(static_cast<ErrorCode>(i)), expected.at(i));
+            QCOMPARE(errorCodeFromName(expected.at(i)), std::optional<ErrorCode>(static_cast<ErrorCode>(i)));
+        }
+        QVERIFY(!errorCodeFromName(QStringLiteral("oops")));
     }
 
     void replies()
