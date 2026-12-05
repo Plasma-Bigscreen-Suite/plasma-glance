@@ -3,12 +3,15 @@
 # integration) its own private session bus: nothing a test does reaches the real session. Unit
 # tests get a bus address that cannot work, so they cannot reach one either.
 function(glance_test level name)
-    cmake_parse_arguments(ARG "" "" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(ARG "" "WRAPPER" "SOURCES;LIBRARIES" ${ARGN})
     add_executable(${name} ${ARG_SOURCES})
     target_link_libraries(${name} PRIVATE Qt6::Test ${ARG_LIBRARIES})
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/tests/support)
     if(level STREQUAL "unit")
         add_test(NAME ${name} COMMAND ${name})
+    elseif(ARG_WRAPPER)
+        # The wrapper starts its own session bus (and compositor).
+        add_test(NAME ${name} COMMAND sh ${ARG_WRAPPER} $<TARGET_FILE:${name}>)
     else()
         add_test(NAME ${name} COMMAND dbus-run-session -- $<TARGET_FILE:${name}>)
     endif()

@@ -41,7 +41,7 @@ jobs:
         with:
           checks: |
             clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
-            shellcheck: shellcheck ci/*.sh
+            shellcheck: shellcheck ci/*.sh tests/support/*.sh
             qmllint: sh ci/qmllint.sh
 
   unit:
@@ -100,6 +100,8 @@ jobs:
     env:
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
       CONTRACT_KIT: /opt/kit-venv/bin/bigscreen-contract
+      # A missing compositor fails the layer-shell test here instead of skipping it.
+      GLANCE_NO_KWIN_EXIT: 1
     permissions:
       contents: read
     outputs:
@@ -111,7 +113,7 @@ jobs:
         with:
           persist-credentials: false
       - name: KDE neon packages
-        run: sh ci/setup.sh build test kit
+        run: sh ci/setup.sh build test kwin kit
       - uses: shreyasajj/ci/actions/test-level@latest
         with:
           level: integration
