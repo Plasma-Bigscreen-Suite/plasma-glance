@@ -1,0 +1,53 @@
+#include "dbusadaptor.h"
+
+#include "glanceservice.h"
+
+#include <QDBusConnectionInterface>
+
+namespace glance {
+
+DBusAdaptor::DBusAdaptor(GlanceService *service, const QDBusConnection &bus, const QString &version)
+    : QDBusAbstractAdaptor(service), m_service(service), m_bus(bus), m_version(version) {
+    setAutoRelaySignals(false);
+    connect(service, &GlanceService::stateChanged, this, &DBusAdaptor::StateChanged);
+    connect(service, &GlanceService::stateNameChanged, this, &DBusAdaptor::announceState);
+}
+
+uint DBusAdaptor::protocol() const {
+    return kProtocol;
+}
+
+QString DBusAdaptor::state() const {
+    return m_service->state();
+}
+
+QString DBusAdaptor::Execute(const QString &request, const QDBusMessage &message) {
+    message.setDelayedReply(true);
+    QDBusConnection bus = m_bus;
+    m_service->execute(request.toUtf8(), message.service(), [bus, message](const QString &reply) mutable {
+        bus.send(message.createReply(reply));
+    });
+    return QString();
+}
+
+void DBusAdaptor::announceState(const QString &state) {
+    QDBusMessage signal = QDBusMessage::createSignal(QLatin1String(kGlancePath),
+                                                     QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                     QStringLiteral("PropertiesChanged"));
+    signal << QLatin1String(kGlanceService) << QVariantMap{{QStringLiteral("State"), state}} << QStringList();
+    m_bus.send(signal);
+}
+
+Registration registerOnBus(QDBusConnection &bus, QObject *service) {
+    if (!bus.registerObject(QLatin1String(kGlancePath), service, QDBusConnection::ExportAdaptors))
+        return Registration::Failed;
+    const QDBusReply<QDBusConnectionInterface::RegisterServiceReply> reply = bus.interface()->registerService(
+        QLatin1String(kGlanceService), QDBusConnectionInterface::DontQueueService,
+        QDBusConnectionInterface::DontAllowReplacement);
+    if (reply.isValid() && reply.value() == QDBusConnectionInterface::ServiceRegistered)
+        return Registration::Registered;
+    bus.unregisterObject(QLatin1String(kGlancePath));
+    return reply.isValid() ? Registration::NameTaken : Registration::Failed;
+}
+
+} // namespace glance

@@ -18,3 +18,28 @@ target_link_libraries(glance_core PUBLIC Qt6::Core)
 add_library(glance_cli STATIC cli/command.cpp)
 target_include_directories(glance_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/cli)
 target_link_libraries(glance_cli PUBLIC Qt6::Core)
+
+# The service: D-Bus endpoint, window, network and system adapters.
+add_library(glance_service_lib STATIC
+    service/bridgeclient.cpp
+    service/dbusadaptor.cpp
+    service/glanceservice.cpp
+    service/layershellsurface.cpp
+    service/lockmonitor.cpp
+    service/logging.cpp
+    service/overlaywindow.cpp
+    service/presenter.cpp
+    service/provider.cpp
+    service/providers/textprovider.cpp
+    service/settingsstore.cpp
+    service/surface.cpp
+    service/unixsignals.cpp
+)
+target_include_directories(glance_service_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/service)
+target_link_libraries(glance_service_lib PUBLIC
+    glance_core glance_views glance_viewsplugin
+    Qt6::Gui Qt6::Quick Qt6::Qml Qt6::DBus Qt6::Network Qt6::Multimedia LayerShellQt::Interface)
+
+add_executable(plasma-glance-service service/main.cpp)
+target_link_libraries(plasma-glance-service PRIVATE glance_service_lib)
+set_target_properties(plasma-glance-service PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)

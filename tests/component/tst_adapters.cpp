@@ -1,0 +1,408 @@
+#include "bridgeclient.h"
+#include "fakebridge.h"
+#include "fakescreensaver.h"
+#include "layershellsurface.h"
+#include "lockmonitor.h"
+#include "settingsstore.h"
+#include "surface.h"
+#include "unixsignals.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QWindow>
+
+#include <LayerShellQt/Window>
+
+#include <csignal>
+
+using namespace testing;
+using glance::BridgeClient;
+using glance::ErrorCode;
+
+namespace {
+
+std::optional<glance::Error> forwardOnce(BridgeClient &client, const QJsonObject &request = {}) {
+    std::optional<glance::Error> result;
+    bool done = false;
+    client.forward(request, [&](std::optional<glance::Error> error) {
+        result = error;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("forward never answered");
+    return result;
+}
+
+std::optional<glance::Error> controlOnce(BridgeClient &client, const QJsonObject &command) {
+    std::optional<glance::Error> result;
+    bool done = false;
+    client.control(command, [&](std::optional<glance::Error> error) {
+        result = error;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("control never answered");
+    return result;
+}
+
+std::optional<QJsonObject> statusOnce(BridgeClient &client) {
+    std::optional<QJsonObject> result;
+    bool done = false;
+    client.status([&](std::optional<QJsonObject> snapshot) {
+        result = snapshot;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("status never answered");
+    return result;
+}
+
+QString beginOnce(BridgeClient &client, glance::Interruption kind) {
+    QString result;
+    bool done = false;
+    client.begin(kind, QStringLiteral("test"), [&](const QString &id) {
+        result = id;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("begin never answered");
+    return result;
+}
+
+void write(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(bytes);
+}
+
+} // namespace
+
+class AdaptersTest : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void init() { clearCalls(); }
+
+    // ---- BridgeClient ----
+
+    void introspection() {
+        const auto all = glance::featuresFromIntrospection(QStringLiteral(
+            "<node><interface name=\"org.bigscreen.Bridge.Interruptions\"/>"
+            "<interface name=\"org.bigscreen.Bridge.Requests\"/><interface "
+            "name=\"org.bigscreen.Bridge.Control\"/>"
+            "<interface name=\"org.bigscreen.Bridge.Status\"/><interface name=\"org.example.Other\"/>"
+            "<node name=\"child\"/></node>"));
+        QVERIFY(all.interruptions && all.requests && all.control && all.status);
+        QCOMPARE(glance::featuresFromIntrospection(QStringLiteral("not xml")), glance::BridgeFeatures());
+    }
+
+    void absentBridge() {
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QCOMPARE(client.timeoutMs(), 1500);
+        QTest::qWait(50);
+        QVERIFY(!client.present());
+        QVERIFY(!client.isBridge(QString()));
+        QVERIFY(!client.isBridge(QStringLiteral(":1.1")));
+        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
+        QCOMPARE(controlOnce(client, {})->code, ErrorCode::Unavailable);
+        QVERIFY(!statusOnce(client));
+        client.end(QStringLiteral("x")); // goes nowhere and does not fail
+    }
+
+    void bridgeComesAndGoes() {
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QSignalSpy present(&client, &BridgeClient::presentChanged);
+        QSignalSpy features(&client, &BridgeClient::featuresChanged);
+        BridgeInterfaces interfaces;
+        interfaces.control = false;
+        FakeBridge bridge(interfaces);
+        QVERIFY(bridge.start());
+        QTRY_VERIFY(client.present());
+        QVERIFY(client.isBridge(bridge.uniqueName()));
+        QTRY_COMPARE(features.size(), 1);
+        QVERIFY(client.features().interruptions && client.features().requests && client.features().status);
+        QVERIFY(!client.features().control);
+        bridge.stop();
+        QTRY_VERIFY(!client.present());
+        QCOMPARE(present.size(), 2);
+        QCOMPARE(features.size(), 2);
+        QCOMPARE(client.features(), glance::BridgeFeatures());
+    }
+
+    void bridgeReplacedWithoutGap() {
+        FakeBridge first;
+        QVERIFY(first.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.features().control);
+        QSignalSpy present(&client, &BridgeClient::presentChanged);
+        QSignalSpy features(&client, &BridgeClient::featuresChanged);
+        BridgeInterfaces older;
+        older.control = false;
+        FakeBridge second(older, QStringLiteral("second-bridge"));
+        QVERIFY(second.startQueued());
+        first.stop();
+        QTRY_VERIFY(client.isBridge(second.uniqueName()));
+        // Still present throughout; the new owner is introspected again.
+        QTRY_VERIFY(!client.features().control);
+        QCOMPARE(present.size(), 0);
+        QCOMPARE(features.size(), 1);
+        // A third owner with the same interfaces changes nothing.
+        FakeBridge third(older, QStringLiteral("third-bridge"));
+        QVERIFY(third.startQueued());
+        second.stop();
+        QTRY_VERIFY(client.isBridge(third.uniqueName()));
+        QTest::qWait(100);
+        QCOMPARE(features.size(), 1);
+    }
+
+    void bridgeAlreadyRunning() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QTRY_VERIFY(client.features().control);
+    }
+
+    void interruptions() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QStringLiteral("i1"));
+        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QStringLiteral("i2"));
+        QCOMPARE(calls(), (QStringList{QStringLiteral("bridge.Begin"), QStringLiteral("bridge.Guard")}));
+        client.end(QStringLiteral("i1"));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.UnknownOwner");
+        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+    }
+
+    void beginTimesOut() {
+        FakeBridge bridge;
+        bridge.silentBegin = true;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 200);
+        QTRY_VERIFY(client.present());
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QString());
+        QVERIFY(timer.elapsed() < 2000);
+    }
+
+    void forwardEnvelopes() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 300);
+        QTRY_VERIFY(client.present());
+        QVERIFY(!forwardOnce(client, {{QStringLiteral("request_id"), QStringLiteral("r")}}));
+        QCOMPARE(bridge.requests, QStringList{QStringLiteral("{\"request_id\":\"r\"}")});
+
+        bridge.requestsReply = QStringLiteral(
+            "{\"id\":\"\",\"ok\":false,\"error\":{\"code\":\"unavailable\",\"message\":\"no\"}}");
+        auto error = forwardOnce(client);
+        QCOMPARE(error->code, ErrorCode::Unavailable);
+        QCOMPARE(error->message, QStringLiteral("no"));
+
+        bridge.requestsReply = QStringLiteral("{\"ok\":false,\"error\":{\"code\":\"made_up\"}}");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
+        bridge.requestsReply = QStringLiteral("not json");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
+
+        bridge.requestsReply = QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unsupported);
+        bridge.requestsReply = QStringLiteral("org.freedesktop.DBus.Error.UnknownInterface");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unsupported);
+        bridge.requestsReply = QStringLiteral("org.freedesktop.DBus.Error.UnknownObject");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unsupported);
+        bridge.requestsReply = QStringLiteral("org.freedesktop.DBus.Error.Timeout");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Timeout);
+        bridge.requestsReply = QStringLiteral("org.silent");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Timeout);
+        bridge.requestsReply = QStringLiteral("org.bigscreen.Bridge.Error.Failed");
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
+    }
+
+    void bridgeWithoutRequestsIsUnsupported() {
+        BridgeInterfaces interfaces;
+        interfaces.requests = false;
+        interfaces.control = false;
+        FakeBridge bridge(interfaces);
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QCOMPARE(forwardOnce(client)->code, ErrorCode::Unsupported);
+        QCOMPARE(controlOnce(client, {})->code, ErrorCode::Unsupported);
+    }
+
+    void controlAddsAnId() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QVERIFY(!controlOnce(client, {{QStringLiteral("command"), QStringLiteral("pause")}}));
+        const QJsonObject sent = QJsonDocument::fromJson(bridge.controls.first().toUtf8()).object();
+        QCOMPARE(sent.value(QStringLiteral("command")).toString(), QStringLiteral("pause"));
+        QCOMPARE(sent.value(QStringLiteral("id")).toString().size(), 36);
+        bridge.controlReply =
+            QStringLiteral("{\"id\":\"\",\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"x\"}}");
+        QCOMPARE(controlOnce(client, {})->code, ErrorCode::NotFound);
+    }
+
+    void statusSnapshot() {
+        FakeBridge bridge;
+        bridge.snapshot = {{QStringLiteral("volume"), 30}};
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QCOMPARE(statusOnce(client)->value(QStringLiteral("volume")).toInt(), 30);
+        QSignalSpy changed(&client, &BridgeClient::statusChanged);
+        bridge.announceStatus();
+        QVERIFY(changed.wait(5000));
+    }
+
+    // ---- LockMonitor ----
+
+    void lockWithoutScreenSaver() {
+        glance::LockMonitor monitor(QDBusConnection::sessionBus());
+        QTest::qWait(100);
+        QVERIFY(!monitor.locked());
+    }
+
+    void lockFollowsScreenSaver() {
+        glance::LockMonitor monitor(QDBusConnection::sessionBus());
+        QSignalSpy changed(&monitor, &glance::LockMonitor::lockedChanged);
+        // The screen saver starts after Glance, already locked.
+        FakeScreenSaver saver(true);
+        QVERIFY(saver.start());
+        QTRY_VERIFY(monitor.locked());
+        saver.setActive(false);
+        QTRY_VERIFY(!monitor.locked());
+        saver.setActive(false);
+        QTest::qWait(50);
+        QCOMPARE(changed.size(), 2);
+    }
+
+    // ---- SettingsStore ----
+
+    void settingsDefaultsWithoutFile() {
+        QTemporaryDir dir;
+        glance::SettingsStore store(dir.path() + QStringLiteral("/missing"));
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/missing")));
+        QCOMPARE(store.path(), dir.path() + QStringLiteral("/missing/settings.json"));
+        QVERIFY(store.settings().trustedOrigins.isEmpty());
+        QVERIFY(store.settings().warnings.isEmpty());
+    }
+
+    void settingsReloadWhenCreatedAndChanged() {
+        QTemporaryDir dir;
+        glance::SettingsStore store(dir.path());
+        QSignalSpy changed(&store, &glance::SettingsStore::changed);
+        write(store.path(), "{\"trusted_origins\": [\"https://a.lan\"]}");
+        QTRY_COMPARE(store.settings().trustedOrigins.size(), 1);
+        // Editors replace the file: write a new one and rename it over the old.
+        write(dir.path() + QStringLiteral("/new.json"),
+              "{\"trusted_origins\": [\"https://a.lan\", \"https://b.lan\"]}");
+        QFile::remove(store.path());
+        QFile::rename(dir.path() + QStringLiteral("/new.json"), store.path());
+        QTRY_COMPARE(store.settings().trustedOrigins.size(), 2);
+        // A change of the file in place.
+        write(store.path(), "{\"trusted_origins\": []}");
+        QTRY_COMPARE(store.settings().trustedOrigins.size(), 0);
+        QVERIFY(changed.size() >= 3);
+    }
+
+    void settingsTooLarge() {
+        QTemporaryDir dir;
+        write(dir.path() + QStringLiteral("/settings.json"),
+              "{\"trusted_origins\": [\"https://a.lan\"], \"x\": \"" + QByteArray(70 * 1024, 'x') + "\"}");
+        glance::SettingsStore store(dir.path());
+        QVERIFY(store.settings().trustedOrigins.isEmpty());
+        QCOMPARE(store.settings().warnings.size(), 1);
+        QVERIFY(store.settings().warnings.first().contains(QStringLiteral("64 KiB")));
+    }
+
+    void settingsDefaultDirectory() {
+        const QByteArray old = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", "/nowhere/config");
+        QCOMPARE(glance::SettingsStore::defaultDirectory(), QStringLiteral("/nowhere/config/plasma-glance"));
+        qputenv("XDG_CONFIG_HOME", old);
+    }
+
+    // ---- Surfaces ----
+
+    void backendByPlatform() {
+        QCOMPARE(glance::makeSurfaceBackend(QStringLiteral("offscreen"))->name(), QStringLiteral("plain"));
+        QCOMPARE(glance::makeSurfaceBackend(QStringLiteral("wayland"))->name(),
+                 QStringLiteral("layer-shell"));
+    }
+
+    void plainSurface() {
+        QWindow window;
+        glance::PlainSurface surface;
+        surface.attach(&window);
+        QVERIFY(window.flags().testFlag(Qt::FramelessWindowHint));
+        glance::Placement placement;
+        placement.anchors = Qt::TopEdge | Qt::RightEdge;
+        placement.margins = QMargins(0, 10, 20, 0);
+        placement.size = QSize(300, 200);
+        surface.configure(&window, placement, false);
+        QVERIFY(window.flags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(window.flags().testFlag(Qt::WindowDoesNotAcceptFocus));
+        QCOMPARE(window.size(), QSize(300, 200));
+        surface.configure(&window, placement, true);
+        QVERIFY(!window.flags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(!window.flags().testFlag(Qt::WindowDoesNotAcceptFocus));
+    }
+
+    // Only the requested layer-shell state is checked here; what KWin does with it is measured on
+    // the television (see the manual test script).
+    void layerShellState() {
+        QWindow window;
+        glance::LayerShellSurface surface;
+        surface.attach(&window);
+        LayerShellQt::Window *layer = LayerShellQt::Window::get(&window);
+        QCOMPARE(layer->layer(), LayerShellQt::Window::LayerOverlay);
+        QCOMPARE(layer->scope(), QStringLiteral("plasma-glance"));
+        QCOMPARE(layer->exclusionZone(), -1);
+        QVERIFY(!layer->closeOnDismissed());
+        glance::Placement placement;
+        placement.anchors = Qt::TopEdge | Qt::RightEdge;
+        placement.margins = QMargins(0, 10, 20, 0);
+        placement.size = QSize(300, 200);
+        surface.configure(&window, placement, false);
+        QCOMPARE(layer->anchors(), LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop |
+                                                                 LayerShellQt::Window::AnchorRight));
+        QCOMPARE(layer->margins(), placement.margins);
+        QCOMPARE(layer->desiredSize(), QSize(300, 200));
+        QCOMPARE(layer->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
+        QVERIFY(!layer->activateOnShow());
+        QVERIFY(window.flags().testFlag(Qt::WindowTransparentForInput));
+        placement.anchors = Qt::TopEdge | Qt::BottomEdge | Qt::LeftEdge | Qt::RightEdge;
+        surface.configure(&window, placement, true);
+        QCOMPARE(layer->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityExclusive);
+        QVERIFY(layer->activateOnShow());
+        QVERIFY(!window.flags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(layer->anchors().testFlag(LayerShellQt::Window::AnchorBottom));
+        QVERIFY(layer->anchors().testFlag(LayerShellQt::Window::AnchorLeft));
+    }
+
+    // ---- UnixSignals ----
+
+    void signalsQuit() {
+        glance::UnixSignals handler;
+        QSignalSpy quit(&handler, &glance::UnixSignals::quitRequested);
+        ::raise(SIGTERM);
+        QVERIFY(quit.wait(5000));
+        ::raise(SIGINT);
+        QVERIFY(quit.wait(5000));
+    }
+};
+
+QTEST_MAIN(AdaptersTest)
+#include "tst_adapters.moc"

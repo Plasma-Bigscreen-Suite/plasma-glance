@@ -1,0 +1,88 @@
+// Execute: parse, answer repeats from the cache, run the command on the engine, keep get_state
+// and the State property current (contracts, sections 1 and 2).
+#pragma once
+
+#include "engine.h"
+#include "experiences.h"
+#include "protocol.h"
+#include "request.h"
+
+#include <QJsonObject>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+
+#include <functional>
+
+namespace glance {
+
+class BridgeClient;
+class LockMonitor;
+class Presenter;
+class SettingsStore;
+
+inline constexpr int kMaxForwards = 4;
+// After the bridge delivered a request, how long Glance waits for Home Assistant's answer before it
+// shows the camera as unavailable (contracts, section 6).
+inline constexpr int kForwardGiveUpMs = 10000;
+
+struct ServiceDeps {
+    Clock clock;
+    SettingsStore *settings = nullptr;
+    LockMonitor *lock = nullptr;
+    BridgeClient *bridge = nullptr;
+    Presenter *presenter = nullptr;
+    bool webEngine = false;
+    QString version;
+    QString idPrefix;
+    int forwardGiveUpMs = kForwardGiveUpMs;
+};
+
+class GlanceService : public QObject {
+    Q_OBJECT
+
+public:
+    using Reply = std::function<void(const QString &json)>;
+
+    explicit GlanceService(ServiceDeps deps, QObject *parent = nullptr);
+
+    // Always answers through `reply`: at once, except for requests forwarded to Home Assistant.
+    void execute(const QByteArray &request, const QString &sender, Reply reply);
+    // idle, passive, interactive or fullscreen.
+    QString state() const { return m_engine.stateName(); }
+    // The whole get_state result.
+    QJsonObject stateJson() const;
+    Engine &engine() { return m_engine; }
+
+Q_SIGNALS:
+    // The get_state result really changed.
+    void stateChanged();
+    void stateNameChanged(const QString &state);
+
+private:
+    struct Forward {
+        QStringList entities;
+        quint64 serial = 0;
+    };
+
+    void dispatch(const ParseResult &parsed, Origin origin, Reply reply);
+    void forward(const ParseResult &parsed, Reply reply);
+    Origin originOf(const QString &sender, const Request &request);
+    void finish(const QString &id, const QJsonObject &reply, const Reply &callback);
+    void changed();
+    void announce();
+    void giveUp(quint64 serial);
+
+    ServiceDeps m_deps;
+    ExperienceRegistry m_registry;
+    Engine m_engine;
+    ReplyCache m_cache;
+    QSet<QString> m_pending;
+    QList<Forward> m_forwards;
+    quint64 m_serial = 0;
+    QTimer m_expiry;
+    QString m_announced;
+    QString m_announcedState = QStringLiteral("idle");
+};
+
+} // namespace glance

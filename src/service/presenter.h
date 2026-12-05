@@ -1,0 +1,77 @@
+// Executes the steps of core/transition against the window, the surface backend, the bridge and the
+// content providers, one transition at a time. Commands that arrive while it waits for the bridge
+// are coalesced: when a transition ends it plans again from what is really on screen.
+#pragma once
+
+#include "overlaywindow.h"
+#include "provider.h"
+#include "surface.h"
+#include "transition.h"
+
+#include <QObject>
+#include <QPointer>
+#include <QStringList>
+
+namespace glance {
+
+class BridgeClient;
+class SettingsStore;
+
+// Flip to false once applying keyboard interactivity to a mapped surface has been measured on the
+// television; until then a change between passive and focused unmaps and maps again.
+inline constexpr bool kRemapOnFocusChange = true;
+
+struct PresenterDeps {
+    SurfaceBackend *surface = nullptr;
+    OverlayWindow *window = nullptr;
+    BridgeClient *bridge = nullptr;
+    const ProviderRegistry *providers = nullptr;
+    const SettingsStore *settings = nullptr;
+    ProviderContext context;
+    int settleMs = 150;
+    bool remapOnFocusChange = kRemapOnFocusChange;
+    // How long to wait for an output after the window was lost.
+    int lostRetryMs = 2000;
+};
+
+class Presenter : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Presenter(PresenterDeps deps, QObject *parent = nullptr);
+
+    void setEngine(Engine *engine) { m_engine = engine; }
+    // Call after anything that may have changed the engine.
+    void reconcile();
+    bool holdsInterruption() const { return !m_held.isEmpty(); }
+    const Visible &applied() const { return m_applied; }
+    ContentProvider *provider() const { return m_provider; }
+
+Q_SIGNALS:
+    void interruptionChanged();
+    // Back that the content did not consume.
+    void backRequested();
+
+private:
+    // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.
+    void run(QList<Step> steps, const Visible &target, QStringList heldBefore);
+    void finish(const Visible &applied);
+    void configure(const Overlay &overlay, Presentation presentation);
+    void logSurface(bool exclusive) const;
+    void endLater(const QStringList &ids);
+    void onLost();
+    void resume();
+
+    PresenterDeps m_deps;
+    Engine *m_engine = nullptr;
+    Visible m_applied;
+    bool m_busy = false;
+    bool m_attached = false;
+    bool m_mapped = false;
+    // The window was lost with its output; nothing is shown until an output is back.
+    bool m_suspended = false;
+    QStringList m_held;
+    QPointer<ContentProvider> m_provider;
+};
+
+} // namespace glance

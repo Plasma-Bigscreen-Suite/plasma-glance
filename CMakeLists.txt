@@ -23,6 +23,7 @@ endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml DBus Network Multimedia)
 find_package(LayerShellQt 6.0 REQUIRED)
+qt_standard_project_setup(REQUIRES 6.8)
 if(GLANCE_WEBENGINE)
     find_package(Qt6 6.8 REQUIRED COMPONENTS WebEngineQuick)
 endif()
@@ -39,6 +40,7 @@ if(GLANCE_COVERAGE)
     add_link_options(--coverage)
 endif()
 
+add_subdirectory(qml)
 add_subdirectory(src)
 
 if(BUILD_TESTING)

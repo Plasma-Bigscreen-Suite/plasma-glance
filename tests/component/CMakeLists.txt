@@ -1,0 +1,15 @@
+# The service's parts on a private session bus, with fakes for the bridge, the screen saver, the
+# surface backend and (except tst_overlaywindow) the overlay window.
+add_library(glance_test_support STATIC
+    ${PROJECT_SOURCE_DIR}/tests/support/fakebridge.cpp
+    ${PROJECT_SOURCE_DIR}/tests/support/fakebridge.h
+    ${PROJECT_SOURCE_DIR}/tests/support/fakes.h
+    ${PROJECT_SOURCE_DIR}/tests/support/fakescreensaver.h
+    ${PROJECT_SOURCE_DIR}/tests/support/harness.h
+    ${PROJECT_SOURCE_DIR}/tests/support/seq.h)
+target_include_directories(glance_test_support PUBLIC ${PROJECT_SOURCE_DIR}/tests/support)
+target_link_libraries(glance_test_support PUBLIC glance_service_lib Qt6::Test)
+
+foreach(name adapters dbusadaptor glanceservice overlaywindow presenter)
+    glance_test(component component_${name} SOURCES tst_${name}.cpp LIBRARIES glance_test_support)
+endforeach()
