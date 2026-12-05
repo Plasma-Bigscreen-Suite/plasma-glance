@@ -99,6 +99,7 @@ jobs:
       image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     env:
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
+      CONTRACT_KIT: /opt/kit-venv/bin/bigscreen-contract
     permissions:
       contents: read
     outputs:
@@ -110,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
       - name: KDE neon packages
-        run: sh ci/setup.sh build test
+        run: sh ci/setup.sh build test kit
       - uses: shreyasajj/ci/actions/test-level@latest
         with:
           level: integration

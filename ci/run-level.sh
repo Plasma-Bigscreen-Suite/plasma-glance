@@ -14,5 +14,14 @@ find build -name '*.gcda' -delete
 status=0
 ctest --test-dir build -L "$level" --output-on-failure \
       --output-junit "$(realpath "$CI_RESULTS_DIR")/$level.xml" || status=$?
+# The suite's contract kit against the real service, when installed ($CONTRACT_KIT): it starts its
+# own dbus-daemon, a fake bridge and screen saver, and the service with fresh HOME and XDG folders.
+if [ "$level" = integration ] && [ -n "${CONTRACT_KIT:-}" ]; then
+    mkdir -p build/kit-config/plasma-glance
+    printf '{"trusted_origins": ["http://127.0.0.1:8123"]}\n' >build/kit-config/plasma-glance/settings.json
+    "$CONTRACT_KIT" check glance --launch "build/bin/plasma-glance-service" \
+        --trusted-origin http://127.0.0.1:8123 --env "XDG_CONFIG_HOME=$(realpath build/kit-config)" \
+        --junitxml "$(realpath "$CI_RESULTS_DIR")/contract.xml" || status=$?
+fi
 "${GCOVR:-gcovr}" --config ci/gcovr.cfg --cobertura "$CI_COVERAGE_DIR/coverage.xml" --print-summary build
 exit "$status"
