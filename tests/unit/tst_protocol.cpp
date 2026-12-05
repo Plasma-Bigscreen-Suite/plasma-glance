@@ -9,13 +9,12 @@ class ProtocolTest : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void errorCodesAreTheClosedList()
-    {
-        const QStringList expected{QStringLiteral("invalid_request"), QStringLiteral("unsupported"),
-                                   QStringLiteral("not_ready"),       QStringLiteral("not_found"),
-                                   QStringLiteral("busy"),            QStringLiteral("unavailable"),
-                                   QStringLiteral("locked"),          QStringLiteral("untrusted"),
-                                   QStringLiteral("timeout"),         QStringLiteral("internal")};
+    void errorCodesAreTheClosedList() {
+        const QStringList expected{
+            QStringLiteral("invalid_request"), QStringLiteral("unsupported"), QStringLiteral("not_ready"),
+            QStringLiteral("not_found"),       QStringLiteral("busy"),        QStringLiteral("unavailable"),
+            QStringLiteral("locked"),          QStringLiteral("untrusted"),   QStringLiteral("timeout"),
+            QStringLiteral("internal")};
         for (int i = 0; i < expected.size(); ++i) {
             QCOMPARE(errorCodeName(static_cast<ErrorCode>(i)), expected.at(i));
             QCOMPARE(errorCodeFromName(expected.at(i)), std::optional<ErrorCode>(static_cast<ErrorCode>(i)));
@@ -23,8 +22,7 @@ private Q_SLOTS:
         QVERIFY(!errorCodeFromName(QStringLiteral("oops")));
     }
 
-    void replies()
-    {
+    void replies() {
         const QString ok = encodeReply(okReply(QStringLiteral("a"), {{QStringLiteral("x"), 1}}));
         QCOMPARE(QJsonDocument::fromJson(ok.toUtf8()).object(),
                  QJsonObject({{QStringLiteral("id"), QStringLiteral("a")},
@@ -40,8 +38,7 @@ private Q_SLOTS:
                  QStringLiteral("m"));
     }
 
-    void cacheKeepsTheLast128()
-    {
+    void cacheKeepsTheLast128() {
         ReplyCache cache;
         for (int i = 0; i < 130; ++i)
             cache.insert(QString::number(i), QStringLiteral("reply %1").arg(i));
@@ -52,8 +49,7 @@ private Q_SLOTS:
         QCOMPARE(*cache.find(QStringLiteral("129")), QStringLiteral("reply 129"));
     }
 
-    void firstReplyWins()
-    {
+    void firstReplyWins() {
         ReplyCache cache(2);
         cache.insert(QStringLiteral("a"), QStringLiteral("first"));
         cache.insert(QStringLiteral("a"), QStringLiteral("second"));

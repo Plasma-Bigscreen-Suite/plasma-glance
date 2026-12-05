@@ -10,16 +10,14 @@ constexpr int kMaxUrlLength = 2048;
 
 // Only plain words survive in a logged path ("api", "hls", "camera_proxy_stream"). Tokens, entity
 // ids ("camera.front_door") and file names are replaced.
-bool plainWord(const QString &segment)
-{
+bool plainWord(const QString &segment) {
     static const QRegularExpression word(QStringLiteral("^[a-z_]{1,32}$"));
     return segment.isEmpty() || word.match(segment).hasMatch();
 }
 
 } // namespace
 
-QString originOf(const QUrl &url)
-{
+QString originOf(const QUrl &url) {
     const QString scheme = url.scheme().toLower();
     const bool http = scheme == QLatin1String("http");
     if ((!http && scheme != QLatin1String("https")) || url.host().isEmpty())
@@ -28,8 +26,7 @@ QString originOf(const QUrl &url)
     return QStringLiteral("%1://%2:%3").arg(scheme, url.host().toLower()).arg(port);
 }
 
-QString normalizeOrigin(const QString &text)
-{
+QString normalizeOrigin(const QString &text) {
     const QUrl url(text, QUrl::StrictMode);
     if (!url.isValid() || !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment())
         return {};
@@ -38,8 +35,7 @@ QString normalizeOrigin(const QString &text)
     return originOf(url);
 }
 
-UrlVerdict checkUrl(const QString &text, const QStringList &trustedOrigins, QUrl *url)
-{
+UrlVerdict checkUrl(const QString &text, const QStringList &trustedOrigins, QUrl *url) {
     if (text.isEmpty() || text.size() > kMaxUrlLength)
         return UrlVerdict::Invalid;
     const QUrl parsed(text, QUrl::StrictMode);
@@ -55,8 +51,7 @@ UrlVerdict checkUrl(const QString &text, const QStringList &trustedOrigins, QUrl
     return UrlVerdict::Ok;
 }
 
-QString redactUrl(const QString &text)
-{
+QString redactUrl(const QString &text) {
     const QUrl url(text);
     const QString origin = originOf(url);
     if (origin.isEmpty())

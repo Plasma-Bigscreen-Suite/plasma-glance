@@ -8,8 +8,7 @@ using namespace glance;
 namespace {
 
 ShowSpec spec(int priority = 50, int duration = 30, Presentation presentation = Presentation::Passive,
-              const QString &key = QString())
-{
+              const QString &key = QString()) {
     ShowSpec s;
     s.content.type = QStringLiteral("notification");
     s.content.title = QStringLiteral("t%1").arg(priority);
@@ -20,8 +19,7 @@ ShowSpec spec(int priority = 50, int duration = 30, Presentation presentation = 
     return s;
 }
 
-ShowSpec experience(const QString &id = QStringLiteral("tv-controls"))
-{
+ShowSpec experience(const QString &id = QStringLiteral("tv-controls")) {
     ShowSpec s = spec(50, 0, Presentation::Fullscreen);
     s.content.type = id;
     s.content.experience = id;
@@ -34,15 +32,18 @@ class EngineTest : public QObject {
     Q_OBJECT
 
     qint64 m_now = 1'700'000'000'000;
-    Engine engine() { return Engine([this] { return m_now; }, QStringLiteral("t")); }
+    Engine engine() {
+        return Engine([this] { return m_now; }, QStringLiteral("t"));
+    }
 
-    static QString idOf(const Outcome &outcome) { return outcome.result.value(QStringLiteral("overlay_id")).toString(); }
+    static QString idOf(const Outcome &outcome) {
+        return outcome.result.value(QStringLiteral("overlay_id")).toString();
+    }
 
 private Q_SLOTS:
     void init() { m_now = 1'700'000'000'000; }
 
-    void idleState()
-    {
+    void idleState() {
         Engine e = engine();
         QCOMPARE(e.stateName(), QStringLiteral("idle"));
         QVERIFY(!e.active());
@@ -61,10 +62,10 @@ private Q_SLOTS:
         QVERIFY(e.locked());
     }
 
-    void showAndExpire()
-    {
+    void showAndExpire() {
         Engine e = engine();
-        const Outcome shown = e.show(spec(50, 30, Presentation::Passive, QStringLiteral("door")), Origin::Automation);
+        const Outcome shown =
+            e.show(spec(50, 30, Presentation::Passive, QStringLiteral("door")), Origin::Automation);
         QVERIFY(!shown.error);
         QCOMPARE(idOf(shown), QStringLiteral("t-1"));
         QCOMPARE(e.stateName(), QStringLiteral("passive"));
@@ -87,28 +88,31 @@ private Q_SLOTS:
         QCOMPARE(e.stateName(), QStringLiteral("idle"));
     }
 
-    void untilDismissed()
-    {
+    void untilDismissed() {
         Engine e = engine();
         e.show(spec(50, 0), Origin::Automation);
         QCOMPARE(e.msUntilExpiry(), -1);
-        QVERIFY(e.stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("expires_at")).isNull());
-        QVERIFY(e.stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("key")).isNull());
+        QVERIFY(e.stateJson()
+                    .value(QStringLiteral("active"))
+                    .toObject()
+                    .value(QStringLiteral("expires_at"))
+                    .isNull());
+        QVERIFY(
+            e.stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("key")).isNull());
         m_now += 3'600'000;
         QVERIFY(!e.expire());
     }
 
-    void titleMayBeNull()
-    {
+    void titleMayBeNull() {
         Engine e = engine();
         ShowSpec s = spec();
         s.content.title.clear();
         e.show(s, Origin::Automation);
-        QVERIFY(e.stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("title")).isNull());
+        QVERIFY(
+            e.stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("title")).isNull());
     }
 
-    void equalPriorityQueuesFifo()
-    {
+    void equalPriorityQueuesFifo() {
         Engine e = engine();
         const QString first = idOf(e.show(spec(50), Origin::Automation));
         const QString second = idOf(e.show(spec(50), Origin::Automation));
@@ -126,8 +130,7 @@ private Q_SLOTS:
         QCOMPARE(e.msUntilExpiry(), 30000);
     }
 
-    void queueHoldsEight()
-    {
+    void queueHoldsEight() {
         Engine e = engine();
         e.show(spec(), Origin::Automation);
         for (int i = 0; i < kMaxQueued; ++i)
@@ -138,8 +141,7 @@ private Q_SLOTS:
         QCOMPARE(e.queue().size(), kMaxQueued);
     }
 
-    void higherPriorityPreemptsWithRemainingTime()
-    {
+    void higherPriorityPreemptsWithRemainingTime() {
         Engine e = engine();
         const QString low = idOf(e.show(spec(10, 30), Origin::Automation));
         m_now += 10000;
@@ -153,8 +155,7 @@ private Q_SLOTS:
         QCOMPARE(e.msUntilExpiry(), 20000);
     }
 
-    void preemptedGoesToTheHeadEvenWhenFull()
-    {
+    void preemptedGoesToTheHeadEvenWhenFull() {
         Engine e = engine();
         const QString low = idOf(e.show(spec(10), Origin::Automation));
         for (int i = 0; i < kMaxQueued; ++i)
@@ -164,8 +165,7 @@ private Q_SLOTS:
         QCOMPARE(e.queue().first().id, low);
     }
 
-    void personsFullscreenExperienceIsNeverPreempted()
-    {
+    void personsFullscreenExperienceIsNeverPreempted() {
         Engine e = engine();
         const QString controls = idOf(e.show(experience(), Origin::Person));
         QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
@@ -181,8 +181,7 @@ private Q_SLOTS:
         QCOMPARE(other.active()->id, higher);
     }
 
-    void expandedByAPersonIsProtected()
-    {
+    void expandedByAPersonIsProtected() {
         Engine e = engine();
         const QString first = idOf(e.show(spec(10), Origin::Automation));
         QVERIFY(!e.expand(QString(), Origin::Person).error);
@@ -197,10 +196,10 @@ private Q_SLOTS:
         QCOMPARE(automated.active()->id, two);
     }
 
-    void keyReplacesInPlace()
-    {
+    void keyReplacesInPlace() {
         Engine e = engine();
-        const QString door = idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("door")), Origin::Automation));
+        const QString door =
+            idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("door")), Origin::Automation));
         m_now += 20000;
         ShowSpec again = spec(50, 60, Presentation::Passive, QStringLiteral("door"));
         again.content.title = QStringLiteral("again");
@@ -209,7 +208,8 @@ private Q_SLOTS:
         QCOMPARE(e.msUntilExpiry(), 60000);
         QVERIFY(e.queue().isEmpty());
 
-        const QString queued = idOf(e.show(spec(10, 30, Presentation::Passive, QStringLiteral("q")), Origin::Automation));
+        const QString queued =
+            idOf(e.show(spec(10, 30, Presentation::Passive, QStringLiteral("q")), Origin::Automation));
         ShowSpec replacement = spec(20, 0, Presentation::Passive, QStringLiteral("q"));
         QCOMPARE(idOf(e.show(replacement, Origin::Person)), queued);
         QCOMPARE(e.queue().size(), 1);
@@ -222,13 +222,14 @@ private Q_SLOTS:
         e.show(spec(50, 0, Presentation::Passive, QStringLiteral("door")), Origin::Automation);
         QCOMPARE(e.msUntilExpiry(), -1);
         // A different key is a new overlay.
-        QVERIFY(idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("other")), Origin::Automation)) != door);
+        QVERIFY(idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("other")),
+                            Origin::Automation)) != door);
     }
 
-    void keyReplaceKeepsExpansion()
-    {
+    void keyReplaceKeepsExpansion() {
         Engine e = engine();
-        const QString id = idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation));
+        const QString id =
+            idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation));
         QVERIFY(!e.expand(id, Origin::Person).error);
         ShowSpec again = spec(50, 30, Presentation::Passive, QStringLiteral("k"));
         again.content.title = QStringLiteral("refreshed");
@@ -240,8 +241,7 @@ private Q_SLOTS:
         QCOMPARE(e.active()->revision, 1);
     }
 
-    void keyReplaceOfUnexpandedResetsTimer()
-    {
+    void keyReplaceOfUnexpandedResetsTimer() {
         Engine e = engine();
         e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Person);
         m_now += 10000;
@@ -251,8 +251,7 @@ private Q_SLOTS:
         QCOMPARE(e.active()->revision, 1);
     }
 
-    void keyReplaceNotExpandableCollapses()
-    {
+    void keyReplaceNotExpandableCollapses() {
         Engine e = engine();
         e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation);
         e.expand(QString(), Origin::Person);
@@ -263,8 +262,7 @@ private Q_SLOTS:
         QVERIFY(!e.active()->person);
     }
 
-    void expandMinimizeToggle()
-    {
+    void expandMinimizeToggle() {
         Engine e = engine();
         const QString id = idOf(e.show(spec(50, 30), Origin::Automation));
         m_now += 10000;
@@ -290,8 +288,7 @@ private Q_SLOTS:
         QCOMPARE(e.stateName(), QStringLiteral("passive"));
     }
 
-    void directlyOpenedFullscreenIsDismissedByMinimize()
-    {
+    void directlyOpenedFullscreenIsDismissedByMinimize() {
         Engine e = engine();
         e.show(experience(), Origin::Person);
         const QString waiting = idOf(e.show(spec(), Origin::Automation));
@@ -309,8 +306,7 @@ private Q_SLOTS:
         QCOMPARE(back.stateName(), QStringLiteral("idle"));
     }
 
-    void interactiveExpandsAndReturns()
-    {
+    void interactiveExpandsAndReturns() {
         Engine e = engine();
         e.show(spec(50, 0, Presentation::Interactive), Origin::Person);
         QCOMPARE(e.stateName(), QStringLiteral("interactive"));
@@ -323,8 +319,7 @@ private Q_SLOTS:
         QCOMPARE(e.stateName(), QStringLiteral("idle"));
     }
 
-    void notExpandable()
-    {
+    void notExpandable() {
         Engine e = engine();
         ShowSpec s = spec();
         s.expandable = false;
@@ -334,8 +329,7 @@ private Q_SLOTS:
         QCOMPARE(e.toggle(Origin::Person).error->code, ErrorCode::InvalidRequest);
     }
 
-    void targetsByIdOnlyTheVisibleOverlay()
-    {
+    void targetsByIdOnlyTheVisibleOverlay() {
         Engine e = engine();
         e.show(spec(), Origin::Automation);
         const QString waiting = idOf(e.show(spec(), Origin::Automation));
@@ -347,8 +341,7 @@ private Q_SLOTS:
         QCOMPARE(outcome.error->message, QStringLiteral("no such overlay"));
     }
 
-    void dismissById()
-    {
+    void dismissById() {
         Engine e = engine();
         const QString first = idOf(e.show(spec(), Origin::Automation));
         const QString second = idOf(e.show(spec(), Origin::Automation));
@@ -364,8 +357,7 @@ private Q_SLOTS:
         QVERIFY(e.queue().isEmpty());
     }
 
-    void lockingDismissesAndRefuses()
-    {
+    void lockingDismissesAndRefuses() {
         Engine e = engine();
         e.show(spec(), Origin::Automation);
         e.show(spec(), Origin::Automation);
@@ -379,12 +371,12 @@ private Q_SLOTS:
         QVERIFY(!e.show(spec(), Origin::Person).error);
     }
 
-    void lockedContentTypes()
-    {
+    void lockedContentTypes() {
         Content content;
-        for (const QString &type : {QStringLiteral("camera"), QStringLiteral("cameras"), QStringLiteral("image"),
-                                    QStringLiteral("video"), QStringLiteral("dashboard"), QStringLiteral("tv-controls"),
-                                    QStringLiteral("sensor")}) {
+        for (const QString &type :
+             {QStringLiteral("camera"), QStringLiteral("cameras"), QStringLiteral("image"),
+              QStringLiteral("video"), QStringLiteral("dashboard"), QStringLiteral("tv-controls"),
+              QStringLiteral("sensor")}) {
             content.type = type;
             QVERIFY(refusedWhileLocked(content));
         }
@@ -397,8 +389,7 @@ private Q_SLOTS:
         QVERIFY(refusedWhileLocked(content));
     }
 
-    void preemptionKeepsExpandedPresentationPaused()
-    {
+    void preemptionKeepsExpandedPresentationPaused() {
         Engine e = engine();
         const QString low = idOf(e.show(spec(10, 30), Origin::Automation));
         e.expand(low, Origin::Automation);

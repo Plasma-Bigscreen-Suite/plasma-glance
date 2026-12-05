@@ -6,15 +6,13 @@ namespace glance {
 
 namespace {
 
-QJsonValue orNull(const QString &text)
-{
+QJsonValue orNull(const QString &text) {
     return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
 }
 
 } // namespace
 
-bool refusedWhileLocked(const Content &content)
-{
+bool refusedWhileLocked(const Content &content) {
     // A notification is refused when it carries text; the parser requires a title, so in practice
     // every one does. Sensors always show labels and values.
     if (content.type == QLatin1String("notification"))
@@ -24,18 +22,15 @@ bool refusedWhileLocked(const Content &content)
 
 Engine::Engine(Clock clock, QString idPrefix) : m_clock(std::move(clock)), m_idPrefix(std::move(idPrefix)) {}
 
-Outcome Engine::fail(ErrorCode code, const QString &message) const
-{
+Outcome Engine::fail(ErrorCode code, const QString &message) const {
     return Outcome{Error{code, message}, {}};
 }
 
-Outcome Engine::ok(const QJsonObject &result) const
-{
+Outcome Engine::ok(const QJsonObject &result) const {
     return Outcome{std::nullopt, result};
 }
 
-void Engine::pause(Overlay &overlay) const
-{
+void Engine::pause(Overlay &overlay) const {
     if (overlay.runningSince < 0)
         return;
     if (overlay.remainingMs >= 0)
@@ -43,14 +38,12 @@ void Engine::pause(Overlay &overlay) const
     overlay.runningSince = -1;
 }
 
-void Engine::resume(Overlay &overlay) const
-{
+void Engine::resume(Overlay &overlay) const {
     if (overlay.runningSince < 0)
         overlay.runningSince = m_clock();
 }
 
-void Engine::activate(Overlay overlay)
-{
+void Engine::activate(Overlay overlay) {
     // The time only runs while the overlay is shown as it was asked for; an expanded one waits.
     if (overlay.expanded())
         pause(overlay);
@@ -59,15 +52,13 @@ void Engine::activate(Overlay overlay)
     m_active = overlay;
 }
 
-void Engine::promoteNext()
-{
+void Engine::promoteNext() {
     m_active.reset();
     if (!m_queue.isEmpty())
         activate(m_queue.takeFirst());
 }
 
-void Engine::enqueue(const Overlay &overlay)
-{
+void Engine::enqueue(const Overlay &overlay) {
     // Highest priority first; first-in first-out within a priority.
     qsizetype index = 0;
     while (index < m_queue.size() && m_queue.at(index).spec.priority >= overlay.spec.priority)
@@ -75,8 +66,7 @@ void Engine::enqueue(const Overlay &overlay)
     m_queue.insert(index, overlay);
 }
 
-Outcome Engine::show(const ShowSpec &spec, Origin origin)
-{
+Outcome Engine::show(const ShowSpec &spec, Origin origin) {
     if (m_locked && refusedWhileLocked(spec.content))
         return fail(ErrorCode::Locked, QStringLiteral("the session is locked"));
 
@@ -138,8 +128,7 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin)
     return ok({{QStringLiteral("overlay_id"), overlay.id}});
 }
 
-Overlay *Engine::findVisibleOrFail(const QString &overlayId, Outcome *failure)
-{
+Overlay *Engine::findVisibleOrFail(const QString &overlayId, Outcome *failure) {
     if (!m_active) {
         *failure = fail(ErrorCode::NotFound, QStringLiteral("nothing is shown"));
         return nullptr;
@@ -157,8 +146,7 @@ Overlay *Engine::findVisibleOrFail(const QString &overlayId, Outcome *failure)
     return &*m_active;
 }
 
-Outcome Engine::expand(const QString &overlayId, Origin origin)
-{
+Outcome Engine::expand(const QString &overlayId, Origin origin) {
     Outcome failure;
     Overlay *overlay = findVisibleOrFail(overlayId, &failure);
     if (!overlay)
@@ -174,8 +162,7 @@ Outcome Engine::expand(const QString &overlayId, Origin origin)
     return ok();
 }
 
-Outcome Engine::minimize(const QString &overlayId)
-{
+Outcome Engine::minimize(const QString &overlayId) {
     Outcome failure;
     Overlay *overlay = findVisibleOrFail(overlayId, &failure);
     if (!overlay)
@@ -192,8 +179,7 @@ Outcome Engine::minimize(const QString &overlayId)
     return ok();
 }
 
-Outcome Engine::dismiss(const QString &overlayId, bool all)
-{
+Outcome Engine::dismiss(const QString &overlayId, bool all) {
     if (all) {
         m_queue.clear();
         m_active.reset();
@@ -209,12 +195,11 @@ Outcome Engine::dismiss(const QString &overlayId, bool all)
             return ok();
         }
     }
-    return fail(ErrorCode::NotFound, overlayId.isEmpty() ? QStringLiteral("nothing is shown")
-                                                         : QStringLiteral("no such overlay"));
+    return fail(ErrorCode::NotFound,
+                overlayId.isEmpty() ? QStringLiteral("nothing is shown") : QStringLiteral("no such overlay"));
 }
 
-Outcome Engine::toggle(Origin origin)
-{
+Outcome Engine::toggle(Origin origin) {
     if (!m_active)
         return fail(ErrorCode::NotFound, QStringLiteral("nothing is shown"));
     if (m_active->focused())
@@ -222,23 +207,20 @@ Outcome Engine::toggle(Origin origin)
     return expand(QString(), origin);
 }
 
-bool Engine::expire()
-{
+bool Engine::expire() {
     if (!m_active || msUntilExpiry() != 0)
         return false;
     promoteNext();
     return true;
 }
 
-qint64 Engine::msUntilExpiry() const
-{
+qint64 Engine::msUntilExpiry() const {
     if (!m_active || m_active->remainingMs < 0 || m_active->runningSince < 0)
         return -1;
     return qMax<qint64>(0, m_active->remainingMs - (m_clock() - m_active->runningSince));
 }
 
-bool Engine::setLocked(bool locked)
-{
+bool Engine::setLocked(bool locked) {
     m_locked = locked;
     if (!locked || (!m_active && m_queue.isEmpty()))
         return false;
@@ -247,13 +229,11 @@ bool Engine::setLocked(bool locked)
     return true;
 }
 
-QString Engine::stateName() const
-{
+QString Engine::stateName() const {
     return m_active ? presentationName(m_active->presentation) : QStringLiteral("idle");
 }
 
-QJsonObject Engine::stateJson() const
-{
+QJsonObject Engine::stateJson() const {
     QJsonValue active(QJsonValue::Null);
     QJsonValue experience(QJsonValue::Null);
     if (m_active) {

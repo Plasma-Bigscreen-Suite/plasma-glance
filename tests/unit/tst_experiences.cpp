@@ -9,27 +9,27 @@ class ExperiencesTest : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void builtIns()
-    {
+    void builtIns() {
         const ExperienceRegistry registry;
         QStringList ids;
         for (const ExperienceInfo &info : registry.all())
             ids.append(info.id);
-        QCOMPARE(ids, (QStringList{QStringLiteral("camera"), QStringLiteral("cameras"), QStringLiteral("tv-controls"),
-                                   QStringLiteral("image"), QStringLiteral("video")}));
+        QCOMPARE(ids, (QStringList{QStringLiteral("camera"), QStringLiteral("cameras"),
+                                   QStringLiteral("tv-controls"), QStringLiteral("image"),
+                                   QStringLiteral("video")}));
         QVERIFY(!registry.find(QStringLiteral("dashboard")));
         QVERIFY(registry.leftOut(QStringLiteral("dashboard")));
         QVERIFY(!registry.leftOut(QStringLiteral("nope")));
         QVERIFY(!registry.find(QStringLiteral("nope")));
     }
 
-    void policies()
-    {
+    void policies() {
         const ExperienceRegistry registry;
         const ExperienceInfo *controls = registry.find(QStringLiteral("tv-controls"));
         QVERIFY(controls->needsKeyboard);
         QCOMPARE(controls->interruption, QStringLiteral("never"));
-        QCOMPARE(controls->presentations, (QStringList{QStringLiteral("interactive"), QStringLiteral("fullscreen")}));
+        QCOMPARE(controls->presentations,
+                 (QStringList{QStringLiteral("interactive"), QStringLiteral("fullscreen")}));
         QVERIFY(controls->refusedWhileLocked);
         QCOMPARE(controls->dismissal, QStringLiteral("back"));
         const ExperienceInfo *video = registry.find(QStringLiteral("video"));
@@ -42,8 +42,7 @@ private Q_SLOTS:
         QCOMPARE(camera->requiredParams, QStringList{QStringLiteral("entity")});
     }
 
-    void json()
-    {
+    void json() {
         const ExperienceRegistry registry(true);
         const QJsonArray list = registry.toJson();
         QCOMPARE(list.size(), 6);
@@ -53,8 +52,8 @@ private Q_SLOTS:
         QCOMPARE(dashboard.value(QStringLiteral("presentations")).toArray(),
                  (QJsonArray{QStringLiteral("interactive"), QStringLiteral("fullscreen")}));
         QVERIFY(!registry.leftOut(QStringLiteral("dashboard")));
-        QCOMPARE(list.first().toObject().keys(),
-                 (QStringList{QStringLiteral("id"), QStringLiteral("params"), QStringLiteral("presentations")}));
+        QCOMPARE(list.first().toObject().keys(), (QStringList{QStringLiteral("id"), QStringLiteral("params"),
+                                                              QStringLiteral("presentations")}));
     }
 };
 

@@ -11,30 +11,29 @@ namespace {
 const QString kHa = QStringLiteral("https://ha.local:8123");
 const QString kHls = QStringLiteral("https://ha.local:8123/api/hls/abc123/master_playlist.m3u8");
 
-QByteArray json(const QJsonObject &object)
-{
+QByteArray json(const QJsonObject &object) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
-QJsonObject cameraContent()
-{
+QJsonObject cameraContent() {
     return {{QStringLiteral("type"), QStringLiteral("camera")},
             {QStringLiteral("entity"), QStringLiteral("camera.front_door")},
             {QStringLiteral("title"), QStringLiteral("Front door")},
             {QStringLiteral("snapshot_interval"), 10},
             {QStringLiteral("sources"),
-             QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("hls")}, {QStringLiteral("url"), kHls}},
-                        QJsonObject{{QStringLiteral("kind"), QStringLiteral("snapshot")},
-                                    {QStringLiteral("url"), kHa + QStringLiteral("/api/camera_proxy/camera.x?authSig=1")}}}}};
+             QJsonArray{
+                 QJsonObject{{QStringLiteral("kind"), QStringLiteral("hls")}, {QStringLiteral("url"), kHls}},
+                 QJsonObject{{QStringLiteral("kind"), QStringLiteral("snapshot")},
+                             {QStringLiteral("url"),
+                              kHa + QStringLiteral("/api/camera_proxy/camera.x?authSig=1")}}}}};
 }
 
-QJsonObject notification()
-{
-    return {{QStringLiteral("type"), QStringLiteral("notification")}, {QStringLiteral("title"), QStringLiteral("Hi")}};
+QJsonObject notification() {
+    return {{QStringLiteral("type"), QStringLiteral("notification")},
+            {QStringLiteral("title"), QStringLiteral("Hi")}};
 }
 
-QJsonObject show(const QJsonObject &content, const QJsonObject &extra = {})
-{
+QJsonObject show(const QJsonObject &content, const QJsonObject &extra = {}) {
     QJsonObject request{{QStringLiteral("id"), QStringLiteral("r1")},
                         {QStringLiteral("command"), QStringLiteral("show")},
                         {QStringLiteral("content"), content}};
@@ -44,8 +43,7 @@ QJsonObject show(const QJsonObject &content, const QJsonObject &extra = {})
 }
 
 QJsonObject open(const QString &experience, const QJsonValue &params = QJsonValue::Undefined,
-                 const QJsonObject &extra = {})
-{
+                 const QJsonObject &extra = {}) {
     QJsonObject request{{QStringLiteral("id"), QStringLiteral("r1")},
                         {QStringLiteral("command"), QStringLiteral("open")},
                         {QStringLiteral("experience"), experience}};
@@ -64,22 +62,20 @@ class RequestTest : public QObject {
     ExperienceRegistry m_registry;
     ExperienceRegistry m_webRegistry{true};
 
-    ParseResult parse(const QJsonObject &object, bool web = false)
-    {
+    ParseResult parse(const QJsonObject &object, bool web = false) {
         return parseRequest(json(object), ParseContext{{kHa}, web ? &m_webRegistry : &m_registry});
     }
 
 private Q_SLOTS:
-    void commandNamesAreTheContractsList()
-    {
-        QCOMPARE(commandNames(), (QStringList{QStringLiteral("show"), QStringLiteral("open"), QStringLiteral("expand"),
-                                              QStringLiteral("minimize"), QStringLiteral("dismiss"),
-                                              QStringLiteral("toggle"), QStringLiteral("get_state")}));
+    void commandNamesAreTheContractsList() {
+        QCOMPARE(commandNames(),
+                 (QStringList{QStringLiteral("show"), QStringLiteral("open"), QStringLiteral("expand"),
+                              QStringLiteral("minimize"), QStringLiteral("dismiss"), QStringLiteral("toggle"),
+                              QStringLiteral("get_state")}));
         QCOMPARE(presentationName(Presentation::Interactive), QStringLiteral("interactive"));
     }
 
-    void envelopeRejections_data()
-    {
+    void envelopeRejections_data() {
         QTest::addColumn<QByteArray>("text");
         QTest::addColumn<QString>("code");
         QTest::addColumn<QString>("id");
@@ -87,24 +83,25 @@ private Q_SLOTS:
         QTest::newRow("array") << QByteArray("[]") << "invalid_request" << "";
         QTest::newRow("too large") << QByteArray(16 * 1024 + 1, ' ') << "invalid_request" << "";
         QTest::newRow("no id") << QByteArray(R"({"command":"toggle"})") << "invalid_request" << "";
-        QTest::newRow("numeric id") << QByteArray(R"({"id":5,"command":"toggle"})") << "invalid_request" << "";
+        QTest::newRow("numeric id") << QByteArray(R"({"id":5,"command":"toggle"})") << "invalid_request"
+                                    << "";
         QTest::newRow("empty id") << QByteArray(R"({"id":"","command":"toggle"})") << "invalid_request" << "";
         QTest::newRow("long id") << (R"({"id":")" + QByteArray(129, 'a') + R"(","command":"toggle"})")
                                  << "invalid_request" << "";
         QTest::newRow("no command") << QByteArray(R"({"id":"a"})") << "invalid_request" << "a";
-        QTest::newRow("unknown command") << QByteArray(R"({"id":"a","command":"reboot"})") << "unsupported" << "a";
-        QTest::newRow("unknown argument") << QByteArray(R"({"id":"a","command":"toggle","x":1})")
-                                          << "invalid_request" << "a";
-        QTest::newRow("all not bool") << QByteArray(R"({"id":"a","command":"dismiss","all":1})")
-                                      << "invalid_request" << "a";
-        QTest::newRow("overlay id type") << QByteArray(R"({"id":"a","command":"expand","overlay_id":3})")
-                                         << "invalid_request" << "a";
-        QTest::newRow("get_state args") << QByteArray(R"({"id":"a","command":"get_state","all":true})")
-                                        << "invalid_request" << "a";
+        QTest::newRow("unknown command")
+            << QByteArray(R"({"id":"a","command":"reboot"})") << "unsupported" << "a";
+        QTest::newRow("unknown argument")
+            << QByteArray(R"({"id":"a","command":"toggle","x":1})") << "invalid_request" << "a";
+        QTest::newRow("all not bool")
+            << QByteArray(R"({"id":"a","command":"dismiss","all":1})") << "invalid_request" << "a";
+        QTest::newRow("overlay id type")
+            << QByteArray(R"({"id":"a","command":"expand","overlay_id":3})") << "invalid_request" << "a";
+        QTest::newRow("get_state args")
+            << QByteArray(R"({"id":"a","command":"get_state","all":true})") << "invalid_request" << "a";
     }
 
-    void envelopeRejections()
-    {
+    void envelopeRejections() {
         QFETCH(QByteArray, text);
         QFETCH(QString, code);
         QFETCH(QString, id);
@@ -115,8 +112,7 @@ private Q_SLOTS:
         QVERIFY(!result.error->message.isEmpty());
     }
 
-    void simpleCommands()
-    {
+    void simpleCommands() {
         ParseResult result = parseRequest(R"({"id":"a","command":"dismiss","all":true,"overlay_id":"x"})",
                                           ParseContext{{kHa}, &m_registry});
         QVERIFY(!result.error);
@@ -135,8 +131,7 @@ private Q_SLOTS:
         QCOMPARE(result.request.id, QStringLiteral("b"));
     }
 
-    void showCameraWithDefaults()
-    {
+    void showCameraWithDefaults() {
         const ParseResult result = parse(show(cameraContent()));
         QVERIFY2(!result.error, qPrintable(result.error ? result.error->message : QString()));
         const ShowSpec &spec = result.request.show;
@@ -165,8 +160,7 @@ private Q_SLOTS:
         QVERIFY(!result.request.arguments.contains(QStringLiteral("id")));
     }
 
-    void showEveryOption()
-    {
+    void showEveryOption() {
         const QJsonObject extra{{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
                                 {QStringLiteral("position"), QStringLiteral("bottom_left")},
                                 {QStringLiteral("width"), 0.5},
@@ -200,8 +194,7 @@ private Q_SLOTS:
         QCOMPARE(spec.key, QStringLiteral("door.bell-1_x"));
     }
 
-    void cameraByEntityOnlyNeedsResolving()
-    {
+    void cameraByEntityOnlyNeedsResolving() {
         const QJsonObject content{{QStringLiteral("type"), QStringLiteral("camera")},
                                   {QStringLiteral("entity"), QStringLiteral("camera.garage")}};
         const ParseResult result = parse(show(content));
@@ -211,8 +204,7 @@ private Q_SLOTS:
         QCOMPARE(result.request.show.content.cameras.first().snapshotInterval, 5);
     }
 
-    void textContentDefaultsToAutoAspect()
-    {
+    void textContentDefaultsToAutoAspect() {
         ParseResult result = parse(show(notification()));
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.aspect, QStringLiteral("auto"));
@@ -227,8 +219,7 @@ private Q_SLOTS:
         QCOMPARE(result.request.show.content.icon, QStringLiteral("dialog-information"));
     }
 
-    void controlCharactersRejected_data()
-    {
+    void controlCharactersRejected_data() {
         QTest::addColumn<QJsonObject>("content");
         QTest::addColumn<bool>("accepted");
         auto note = [](const QString &key, const QString &value) {
@@ -237,24 +228,29 @@ private Q_SLOTS:
             return n;
         };
         auto sensor = [](const QString &key, const QString &value) {
-            QJsonObject item{{QStringLiteral("label"), QStringLiteral("l")}, {QStringLiteral("value"), QStringLiteral("v")}};
+            QJsonObject item{{QStringLiteral("label"), QStringLiteral("l")},
+                             {QStringLiteral("value"), QStringLiteral("v")}};
             item.insert(key, value);
             return QJsonObject{{QStringLiteral("type"), QStringLiteral("sensor")},
                                {QStringLiteral("title"), QStringLiteral("S")},
                                {QStringLiteral("items"), QJsonArray{item}}};
         };
-        QTest::newRow("title bell") << note(QStringLiteral("title"), QStringLiteral("a\x07" "b")) << false;
+        QTest::newRow("title bell") << note(QStringLiteral("title"), QStringLiteral("a\x07"
+                                                                                    "b"))
+                                    << false;
         QTest::newRow("title newline") << note(QStringLiteral("title"), QStringLiteral("a\nb")) << false;
         QTest::newRow("label newline") << sensor(QStringLiteral("label"), QStringLiteral("a\nb")) << false;
-        QTest::newRow("value delete") << sensor(QStringLiteral("value"), QStringLiteral("a\x7f" "b")) << false;
+        QTest::newRow("value delete") << sensor(QStringLiteral("value"), QStringLiteral("a\x7f"
+                                                                                        "b"))
+                                      << false;
         QTest::newRow("unit nul") << sensor(QStringLiteral("unit"), QString(QChar(0))) << false;
         QTest::newRow("message tab") << note(QStringLiteral("message"), QStringLiteral("a\tb")) << false;
         QTest::newRow("message newline") << note(QStringLiteral("message"), QStringLiteral("a\nb")) << true;
-        QTest::newRow("rich text is just text") << note(QStringLiteral("title"), QStringLiteral("<img src=x>")) << true;
+        QTest::newRow("rich text is just text")
+            << note(QStringLiteral("title"), QStringLiteral("<img src=x>")) << true;
     }
 
-    void controlCharactersRejected()
-    {
+    void controlCharactersRejected() {
         QFETCH(QJsonObject, content);
         QFETCH(bool, accepted);
         const ParseResult result = parse(show(content));
@@ -263,8 +259,7 @@ private Q_SLOTS:
             QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
     }
 
-    void sensorContent()
-    {
+    void sensorContent() {
         const QJsonObject content{
             {QStringLiteral("type"), QStringLiteral("sensor")},
             {QStringLiteral("title"), QStringLiteral("Climate")},
@@ -283,8 +278,7 @@ private Q_SLOTS:
         QVERIFY(parsed.items.at(1).unit.isEmpty());
     }
 
-    void imageAndVideo()
-    {
+    void imageAndVideo() {
         for (const QString &type : {QStringLiteral("image"), QStringLiteral("video")}) {
             const QJsonObject content{{QStringLiteral("type"), type},
                                       {QStringLiteral("url"), kHa + QStringLiteral("/local/a.jpg")},
@@ -297,8 +291,7 @@ private Q_SLOTS:
         }
     }
 
-    void contentRejections_data()
-    {
+    void contentRejections_data() {
         QTest::addColumn<QJsonObject>("request");
         QTest::addColumn<QString>("code");
 
@@ -317,19 +310,26 @@ private Q_SLOTS:
         QTest::newRow("content missing") << QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")},
                                                         {QStringLiteral("command"), QStringLiteral("show")}}
                                          << "invalid_request";
-        QTest::newRow("content not object") << with(show({}), QStringLiteral("content"), 3) << "invalid_request";
-        QTest::newRow("type unknown") << show({{QStringLiteral("type"), QStringLiteral("web")}}) << "invalid_request";
-        QTest::newRow("type missing") << show({{QStringLiteral("title"), QStringLiteral("x")}}) << "invalid_request";
-        QTest::newRow("camera no entity") << show(without(camera, QStringLiteral("entity"))) << "invalid_request";
+        QTest::newRow("content not object")
+            << with(show({}), QStringLiteral("content"), 3) << "invalid_request";
+        QTest::newRow("type unknown")
+            << show({{QStringLiteral("type"), QStringLiteral("web")}}) << "invalid_request";
+        QTest::newRow("type missing")
+            << show({{QStringLiteral("title"), QStringLiteral("x")}}) << "invalid_request";
+        QTest::newRow("camera no entity")
+            << show(without(camera, QStringLiteral("entity"))) << "invalid_request";
         QTest::newRow("camera bad entity")
-            << show(with(camera, QStringLiteral("entity"), QStringLiteral("light.kitchen"))) << "invalid_request";
+            << show(with(camera, QStringLiteral("entity"), QStringLiteral("light.kitchen")))
+            << "invalid_request";
         QTest::newRow("camera entity with space")
-            << show(with(camera, QStringLiteral("entity"), QStringLiteral("camera.a b"))) << "invalid_request";
-        QTest::newRow("camera unknown field") << show(with(camera, QStringLiteral("x"), 1)) << "invalid_request";
-        QTest::newRow("camera empty sources") << show(with(camera, QStringLiteral("sources"), QJsonArray()))
-                                              << "invalid_request";
-        QTest::newRow("camera sources not list") << show(with(camera, QStringLiteral("sources"), 1))
-                                                 << "invalid_request";
+            << show(with(camera, QStringLiteral("entity"), QStringLiteral("camera.a b")))
+            << "invalid_request";
+        QTest::newRow("camera unknown field")
+            << show(with(camera, QStringLiteral("x"), 1)) << "invalid_request";
+        QTest::newRow("camera empty sources")
+            << show(with(camera, QStringLiteral("sources"), QJsonArray())) << "invalid_request";
+        QTest::newRow("camera sources not list")
+            << show(with(camera, QStringLiteral("sources"), 1)) << "invalid_request";
         QTest::newRow("camera source not object")
             << show(with(camera, QStringLiteral("sources"), QJsonArray{1})) << "invalid_request";
         QTest::newRow("camera source bad kind")
@@ -338,7 +338,8 @@ private Q_SLOTS:
                                                 {QStringLiteral("url"), kHls}}}))
             << "invalid_request";
         QTest::newRow("camera source no kind")
-            << show(with(camera, QStringLiteral("sources"), QJsonArray{QJsonObject{{QStringLiteral("url"), kHls}}}))
+            << show(with(camera, QStringLiteral("sources"),
+                         QJsonArray{QJsonObject{{QStringLiteral("url"), kHls}}}))
             << "invalid_request";
         QTest::newRow("camera source extra field")
             << show(with(camera, QStringLiteral("sources"),
@@ -348,28 +349,32 @@ private Q_SLOTS:
             << "invalid_request";
         QTest::newRow("camera source untrusted")
             << show(with(camera, QStringLiteral("sources"),
-                         QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("hls")},
-                                                {QStringLiteral("url"), QStringLiteral("https://evil.example/x")}}}))
+                         QJsonArray{
+                             QJsonObject{{QStringLiteral("kind"), QStringLiteral("hls")},
+                                         {QStringLiteral("url"), QStringLiteral("https://evil.example/x")}}}))
             << "untrusted";
-        QTest::newRow("snapshot interval 0") << show(with(camera, QStringLiteral("snapshot_interval"), 0))
-                                             << "invalid_request";
-        QTest::newRow("snapshot interval 61") << show(with(camera, QStringLiteral("snapshot_interval"), 61))
-                                              << "invalid_request";
-        QTest::newRow("snapshot interval fraction") << show(with(camera, QStringLiteral("snapshot_interval"), 2.5))
-                                                    << "invalid_request";
-        QTest::newRow("title empty") << show(with(camera, QStringLiteral("title"), QString())) << "invalid_request";
-        QTest::newRow("title not string") << show(with(camera, QStringLiteral("title"), 1)) << "invalid_request";
+        QTest::newRow("snapshot interval 0")
+            << show(with(camera, QStringLiteral("snapshot_interval"), 0)) << "invalid_request";
+        QTest::newRow("snapshot interval 61")
+            << show(with(camera, QStringLiteral("snapshot_interval"), 61)) << "invalid_request";
+        QTest::newRow("snapshot interval fraction")
+            << show(with(camera, QStringLiteral("snapshot_interval"), 2.5)) << "invalid_request";
+        QTest::newRow("title empty") << show(with(camera, QStringLiteral("title"), QString()))
+                                     << "invalid_request";
+        QTest::newRow("title not string")
+            << show(with(camera, QStringLiteral("title"), 1)) << "invalid_request";
         QTest::newRow("image no url") << show(without(image, QStringLiteral("url"))) << "invalid_request";
-        QTest::newRow("image file url") << show(with(image, QStringLiteral("url"), QStringLiteral("file:///etc/passwd")))
-                                        << "invalid_request";
+        QTest::newRow("image file url")
+            << show(with(image, QStringLiteral("url"), QStringLiteral("file:///etc/passwd")))
+            << "invalid_request";
         QTest::newRow("image user info")
             << show(with(image, QStringLiteral("url"), QStringLiteral("https://u:p@ha.local:8123/a.png")))
             << "invalid_request";
-        QTest::newRow("image other port") << show(with(image, QStringLiteral("url"), QStringLiteral("https://ha.local/a")))
-                                          << "untrusted";
+        QTest::newRow("image other port")
+            << show(with(image, QStringLiteral("url"), QStringLiteral("https://ha.local/a"))) << "untrusted";
         QTest::newRow("image extra") << show(with(image, QStringLiteral("muted"), true)) << "invalid_request";
-        QTest::newRow("notification no title") << show({{QStringLiteral("type"), QStringLiteral("notification")}})
-                                               << "invalid_request";
+        QTest::newRow("notification no title")
+            << show({{QStringLiteral("type"), QStringLiteral("notification")}}) << "invalid_request";
         QTest::newRow("notification long message")
             << show(with(notification(), QStringLiteral("message"), QString(501, QLatin1Char('m'))))
             << "invalid_request";
@@ -387,8 +392,8 @@ private Q_SLOTS:
                                                 {QStringLiteral("value"), QStringLiteral("b")}},
                                     1, 2, 3, 4, 5, 6, 7, 8}))
             << "invalid_request";
-        QTest::newRow("sensor item not object") << show(with(sensor, QStringLiteral("items"), QJsonArray{1}))
-                                                << "invalid_request";
+        QTest::newRow("sensor item not object")
+            << show(with(sensor, QStringLiteral("items"), QJsonArray{1})) << "invalid_request";
         QTest::newRow("sensor numeric value")
             << show(with(sensor, QStringLiteral("items"),
                          QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("a")},
@@ -400,12 +405,11 @@ private Q_SLOTS:
                                                 {QStringLiteral("value"), QStringLiteral("b")},
                                                 {QStringLiteral("icon"), QStringLiteral("c")}}}))
             << "invalid_request";
-        QTest::newRow("experience unknown")
-            << show({{QStringLiteral("type"), QStringLiteral("experience")},
-                     {QStringLiteral("experience"), QStringLiteral("nope")}})
-            << "not_found";
-        QTest::newRow("experience missing id") << show({{QStringLiteral("type"), QStringLiteral("experience")}})
-                                               << "invalid_request";
+        QTest::newRow("experience unknown") << show({{QStringLiteral("type"), QStringLiteral("experience")},
+                                                     {QStringLiteral("experience"), QStringLiteral("nope")}})
+                                            << "not_found";
+        QTest::newRow("experience missing id")
+            << show({{QStringLiteral("type"), QStringLiteral("experience")}}) << "invalid_request";
         QTest::newRow("experience extra")
             << show({{QStringLiteral("type"), QStringLiteral("experience")},
                      {QStringLiteral("experience"), QStringLiteral("tv-controls")},
@@ -417,8 +421,7 @@ private Q_SLOTS:
             << "invalid_request";
     }
 
-    void contentRejections()
-    {
+    void contentRejections() {
         QFETCH(QJsonObject, request);
         QFETCH(QString, code);
         const ParseResult result = parse(request);
@@ -427,8 +430,7 @@ private Q_SLOTS:
         QCOMPARE(result.id, QStringLiteral("r1"));
     }
 
-    void optionRejections_data()
-    {
+    void optionRejections_data() {
         QTest::addColumn<QString>("key");
         QTest::addColumn<QJsonValue>("value");
         QTest::newRow("presentation") << "presentation" << QJsonValue(QStringLiteral("big"));
@@ -454,8 +456,7 @@ private Q_SLOTS:
         QTest::newRow("unknown") << "colour" << QJsonValue(QStringLiteral("red"));
     }
 
-    void optionRejections()
-    {
+    void optionRejections() {
         QFETCH(QString, key);
         QFETCH(QJsonValue, value);
         const ParseResult result = parse(show(notification(), {{key, value}}));
@@ -463,8 +464,7 @@ private Q_SLOTS:
         QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
     }
 
-    void openExperiences()
-    {
+    void openExperiences() {
         ParseResult result = parse(open(QStringLiteral("tv-controls")));
         QVERIFY(!result.error);
         QCOMPARE(result.request.command, Command::Open);
@@ -489,7 +489,8 @@ private Q_SLOTS:
         QVERIFY(!result.request.show.pauseMedia);
         QVERIFY(result.request.show.muted);
 
-        result = parse(open(QStringLiteral("camera"), QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.a")}},
+        result = parse(open(QStringLiteral("camera"),
+                            QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.a")}},
                             {{QStringLiteral("pause_media"), true}}));
         QVERIFY(!result.error);
         QVERIFY(result.request.show.pauseMedia);
@@ -501,18 +502,19 @@ private Q_SLOTS:
         QVERIFY(result.request.show.pauseMedia);
         QVERIFY(!result.request.show.muted);
 
-        result = parse(open(QStringLiteral("image"), QJsonObject{{QStringLiteral("url"), kHa + QStringLiteral("/i.jpg")}},
+        result = parse(open(QStringLiteral("image"),
+                            QJsonObject{{QStringLiteral("url"), kHa + QStringLiteral("/i.jpg")}},
                             {{QStringLiteral("presentation"), QStringLiteral("passive")}}));
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.presentation, Presentation::Passive);
     }
 
-    void openCamerasGrid()
-    {
+    void openCamerasGrid() {
         QJsonArray cameras;
         for (int i = 0; i < 3; ++i)
             cameras.append(QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.c%1").arg(i)}});
-        ParseResult result = parse(open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), cameras}}));
+        ParseResult result =
+            parse(open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), cameras}}));
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.cameras.size(), 3);
         QVERIFY(result.request.needsResolve);
@@ -527,7 +529,8 @@ private Q_SLOTS:
         result = parse(open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), seven}}));
         QVERIFY(result.error);
 
-        result = parse(open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), QJsonArray{cameras.first(), 1}}}));
+        result = parse(open(QStringLiteral("cameras"),
+                            QJsonObject{{QStringLiteral("cameras"), QJsonArray{cameras.first(), 1}}}));
         QVERIFY(result.error);
         QCOMPARE(result.error->message, QStringLiteral("params.cameras must be an object"));
 
@@ -541,8 +544,7 @@ private Q_SLOTS:
         QVERIFY(result.error);
     }
 
-    void openRejections_data()
-    {
+    void openRejections_data() {
         QTest::addColumn<QJsonObject>("request");
         QTest::addColumn<QString>("code");
         QTest::newRow("unknown experience") << open(QStringLiteral("browser")) << "not_found";
@@ -552,32 +554,35 @@ private Q_SLOTS:
                                                       {QStringLiteral("command"), QStringLiteral("open")}}
                                        << "invalid_request";
         QTest::newRow("params not object") << open(QStringLiteral("image"), 4) << "invalid_request";
-        QTest::newRow("tv-controls params") << open(QStringLiteral("tv-controls"), QJsonObject{{QStringLiteral("a"), 1}})
-                                            << "invalid_request";
+        QTest::newRow("tv-controls params")
+            << open(QStringLiteral("tv-controls"), QJsonObject{{QStringLiteral("a"), 1}})
+            << "invalid_request";
         QTest::newRow("tv-controls passive")
             << open(QStringLiteral("tv-controls"), QJsonValue::Undefined,
                     {{QStringLiteral("presentation"), QStringLiteral("passive")}})
             << "invalid_request";
-        QTest::newRow("tv-controls pause media")
-            << open(QStringLiteral("tv-controls"), QJsonValue::Undefined, {{QStringLiteral("pause_media"), true}})
-            << "invalid_request";
+        QTest::newRow("tv-controls pause media") << open(QStringLiteral("tv-controls"), QJsonValue::Undefined,
+                                                         {{QStringLiteral("pause_media"), true}})
+                                                 << "invalid_request";
         QTest::newRow("image untrusted")
-            << open(QStringLiteral("image"), QJsonObject{{QStringLiteral("url"), QStringLiteral("http://x.org/a")}})
+            << open(QStringLiteral("image"),
+                    QJsonObject{{QStringLiteral("url"), QStringLiteral("http://x.org/a")}})
             << "untrusted";
-        QTest::newRow("image url missing") << open(QStringLiteral("image"), QJsonObject()) << "invalid_request";
+        QTest::newRow("image url missing")
+            << open(QStringLiteral("image"), QJsonObject()) << "invalid_request";
         QTest::newRow("camera params not object")
             << open(QStringLiteral("camera"), QJsonValue::Undefined) << "invalid_request";
         QTest::newRow("camera typed params")
-            << open(QStringLiteral("camera"), QJsonObject{{QStringLiteral("type"), QStringLiteral("camera")},
-                                                          {QStringLiteral("entity"), QStringLiteral("camera.a")}})
+            << open(QStringLiteral("camera"),
+                    QJsonObject{{QStringLiteral("type"), QStringLiteral("camera")},
+                                {QStringLiteral("entity"), QStringLiteral("camera.a")}})
             << "invalid_request";
-        QTest::newRow("unknown option") << open(QStringLiteral("tv-controls"), QJsonValue::Undefined,
-                                                {{QStringLiteral("width"), 0.5}})
-                                        << "invalid_request";
+        QTest::newRow("unknown option")
+            << open(QStringLiteral("tv-controls"), QJsonValue::Undefined, {{QStringLiteral("width"), 0.5}})
+            << "invalid_request";
     }
 
-    void openRejections()
-    {
+    void openRejections() {
         QFETCH(QJsonObject, request);
         QFETCH(QString, code);
         const ParseResult result = parse(request);
@@ -585,18 +590,17 @@ private Q_SLOTS:
         QCOMPARE(errorCodeName(result.error->code), code);
     }
 
-    void dashboardWithWebEngine()
-    {
+    void dashboardWithWebEngine() {
         const ParseResult result =
-            parse(open(QStringLiteral("dashboard"), QJsonObject{{QStringLiteral("url"), kHa + QStringLiteral("/lovelace")}}),
+            parse(open(QStringLiteral("dashboard"),
+                       QJsonObject{{QStringLiteral("url"), kHa + QStringLiteral("/lovelace")}}),
                   true);
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.type, QStringLiteral("dashboard"));
         QCOMPARE(result.request.show.presentation, Presentation::Fullscreen);
     }
 
-    void showExperienceContent()
-    {
+    void showExperienceContent() {
         const QJsonObject content{{QStringLiteral("type"), QStringLiteral("experience")},
                                   {QStringLiteral("experience"), QStringLiteral("image")},
                                   {QStringLiteral("params"), QJsonObject{{QStringLiteral("url"), kHa}}}};

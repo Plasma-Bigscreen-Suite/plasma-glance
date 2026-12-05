@@ -14,8 +14,7 @@ namespace {
 constexpr int kMaxCameras = 12;
 constexpr int kMaxOrigins = 32;
 
-QStringList stringList(const QJsonValue &value, const QString &name, QStringList *warnings)
-{
+QStringList stringList(const QJsonValue &value, const QString &name, QStringList *warnings) {
     QStringList out;
     if (!value.isArray())
         warnings->append(name + QStringLiteral(": must be a list of strings"));
@@ -31,8 +30,7 @@ QStringList stringList(const QJsonValue &value, const QString &name, QStringList
 
 } // namespace
 
-Settings parseSettings(const QByteArray &json)
-{
+Settings parseSettings(const QByteArray &json) {
     Settings settings;
     if (json.trimmed().isEmpty())
         return settings;
@@ -50,8 +48,10 @@ Settings parseSettings(const QByteArray &json)
             for (const QString &entry : stringList(value, key, &settings.warnings)) {
                 const QString origin = normalizeOrigin(entry);
                 if (origin.isEmpty())
-                    settings.warnings.append(key + QStringLiteral(": ignored an entry that is not an origin"));
-                else if (settings.trustedOrigins.size() < kMaxOrigins && !settings.trustedOrigins.contains(origin))
+                    settings.warnings.append(key +
+                                             QStringLiteral(": ignored an entry that is not an origin"));
+                else if (settings.trustedOrigins.size() < kMaxOrigins &&
+                         !settings.trustedOrigins.contains(origin))
                     settings.trustedOrigins.append(origin);
             }
         } else if (key == QLatin1String("overscan")) {
@@ -69,7 +69,8 @@ Settings parseSettings(const QByteArray &json)
         } else if (key == QLatin1String("cameras")) {
             for (const QString &entry : stringList(value, key, &settings.warnings)) {
                 if (!entity.match(entry).hasMatch())
-                    settings.warnings.append(key + QStringLiteral(": ignored an entry that is not a camera entity"));
+                    settings.warnings.append(
+                        key + QStringLiteral(": ignored an entry that is not a camera entity"));
                 else if (settings.cameras.size() < kMaxCameras && !settings.cameras.contains(entry))
                     settings.cameras.append(entry);
             }
@@ -80,8 +81,7 @@ Settings parseSettings(const QByteArray &json)
     return settings;
 }
 
-int motionDuration(const QString &motion)
-{
+int motionDuration(const QString &motion) {
     if (motion == QLatin1String("none"))
         return 0;
     return motion == QLatin1String("reduced") ? 120 : 240;

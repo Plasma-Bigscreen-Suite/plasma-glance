@@ -1,8 +1,8 @@
 #include "command.h"
 
 #include <QHash>
-#include <QRegularExpression>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUrl>
 #include <QUrlQuery>
@@ -23,8 +23,10 @@ const QHash<QString, QSet<QString>> kOptions{
     {QStringLiteral("show"),
      {QStringLiteral("camera"), QStringLiteral("image"), QStringLiteral("video"), QStringLiteral("notify"),
       QStringLiteral("message"), QStringLiteral("icon"), QStringLiteral("title"), QStringLiteral("mode"),
-      QStringLiteral("position"), QStringLiteral("duration"), QStringLiteral("priority"), QStringLiteral("key")}},
-    {QStringLiteral("open"), {QStringLiteral("experience"), QStringLiteral("camera"), QStringLiteral("mode")}},
+      QStringLiteral("position"), QStringLiteral("duration"), QStringLiteral("priority"),
+      QStringLiteral("key")}},
+    {QStringLiteral("open"),
+     {QStringLiteral("experience"), QStringLiteral("camera"), QStringLiteral("mode")}},
     {QStringLiteral("expand"), {QStringLiteral("overlay")}},
     {QStringLiteral("minimize"), {QStringLiteral("overlay")}},
     {QStringLiteral("dismiss"), {QStringLiteral("overlay"), QStringLiteral("all")}},
@@ -32,22 +34,19 @@ const QHash<QString, QSet<QString>> kOptions{
     {QStringLiteral("state"), {}},
 };
 
-Parsed failure(const QString &message)
-{
+Parsed failure(const QString &message) {
     Parsed parsed;
     parsed.error = message;
     return parsed;
 }
 
-bool wholeNumber(const QString &text, int *value)
-{
+bool wholeNumber(const QString &text, int *value) {
     bool ok = false;
     *value = text.toInt(&ok);
     return ok;
 }
 
-Parsed build(const QString &command, const QHash<QString, QString> &options)
-{
+Parsed build(const QString &command, const QHash<QString, QString> &options) {
     Parsed parsed;
     parsed.action = Action::Execute;
     QJsonObject &request = parsed.request;
@@ -88,8 +87,8 @@ Parsed build(const QString &command, const QHash<QString, QString> &options)
         return parsed;
 
     QStringList kinds;
-    for (const QString &kind :
-         {QStringLiteral("camera"), QStringLiteral("image"), QStringLiteral("video"), QStringLiteral("notify")}) {
+    for (const QString &kind : {QStringLiteral("camera"), QStringLiteral("image"), QStringLiteral("video"),
+                                QStringLiteral("notify")}) {
         if (options.contains(kind))
             kinds.append(kind);
     }
@@ -125,13 +124,13 @@ Parsed build(const QString &command, const QHash<QString, QString> &options)
 
 } // namespace
 
-Parsed parseArguments(const QStringList &arguments)
-{
+Parsed parseArguments(const QStringList &arguments) {
     Parsed parsed;
     if (arguments.isEmpty())
         return failure(QStringLiteral("no command given"));
     const QString command = arguments.first();
-    if (command == QLatin1String("help") || command == QLatin1String("--help") || command == QLatin1String("-h"))
+    if (command == QLatin1String("help") || command == QLatin1String("--help") ||
+        command == QLatin1String("-h"))
         return parsed;
     if (command == QLatin1String("version") || command == QLatin1String("--version")) {
         parsed.action = Action::Version;
@@ -175,13 +174,11 @@ Parsed parseArguments(const QStringList &arguments)
     return build(command, options);
 }
 
-bool isUrl(const QString &argument)
-{
+bool isUrl(const QString &argument) {
     return argument.startsWith(kScheme + QLatin1Char(':'), Qt::CaseInsensitive);
 }
 
-Parsed parseUrl(const QString &text)
-{
+Parsed parseUrl(const QString &text) {
     if (text.size() > kMaxUrlLength)
         return failure(QStringLiteral("the link is too long"));
     const QUrl url(text, QUrl::StrictMode);
@@ -223,8 +220,7 @@ Parsed parseUrl(const QString &text)
     return parseArguments(arguments);
 }
 
-QString usage()
-{
+QString usage() {
     return QStringLiteral(
         "Usage: plasma-glance COMMAND [OPTIONS]\n"
         "\n"

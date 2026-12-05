@@ -8,8 +8,7 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void defaults()
-    {
+    void defaults() {
         for (const QByteArray &text : {QByteArray(), QByteArray("  \n"), QByteArray("{}")}) {
             const Settings settings = parseSettings(text);
             QVERIFY(settings.trustedOrigins.isEmpty());
@@ -20,20 +19,24 @@ private Q_SLOTS:
         }
     }
 
-    void everySetting()
-    {
-        const Settings settings = parseSettings("{ \"trusted_origins\": [\"https://HA.local:8123/\", \"http://10.0.0.2\", \"https://ha.local:8123\"], \"overscan\": 0.0, \"motion\": \"reduced\", \"cameras\": [\"camera.front_door\", \"camera.garage\", \"camera.front_door\"] }");
-        QCOMPARE(settings.trustedOrigins,
-                 (QStringList{QStringLiteral("https://ha.local:8123"), QStringLiteral("http://10.0.0.2:80")}));
+    void everySetting() {
+        const Settings settings =
+            parseSettings("{ \"trusted_origins\": [\"https://HA.local:8123/\", \"http://10.0.0.2\", "
+                          "\"https://ha.local:8123\"], \"overscan\": 0.0, \"motion\": \"reduced\", "
+                          "\"cameras\": [\"camera.front_door\", \"camera.garage\", \"camera.front_door\"] }");
+        QCOMPARE(settings.trustedOrigins, (QStringList{QStringLiteral("https://ha.local:8123"),
+                                                       QStringLiteral("http://10.0.0.2:80")}));
         QCOMPARE(settings.overscan, 0.0);
         QCOMPARE(settings.motion, QStringLiteral("reduced"));
-        QCOMPARE(settings.cameras, (QStringList{QStringLiteral("camera.front_door"), QStringLiteral("camera.garage")}));
+        QCOMPARE(settings.cameras,
+                 (QStringList{QStringLiteral("camera.front_door"), QStringLiteral("camera.garage")}));
         QVERIFY(settings.warnings.isEmpty());
     }
 
-    void badValuesFallBackWithWarnings()
-    {
-        const Settings settings = parseSettings("{ \"trusted_origins\": [\"ftp://x\", 3, \"https://a.b/path\"], \"overscan\": 0.5, \"motion\": \"fast\", \"cameras\": \"camera.x\", \"colour\": \"red\" }");
+    void badValuesFallBackWithWarnings() {
+        const Settings settings =
+            parseSettings("{ \"trusted_origins\": [\"ftp://x\", 3, \"https://a.b/path\"], \"overscan\": 0.5, "
+                          "\"motion\": \"fast\", \"cameras\": \"camera.x\", \"colour\": \"red\" }");
         QVERIFY(settings.trustedOrigins.isEmpty());
         QCOMPARE(settings.overscan, 0.05);
         QCOMPARE(settings.motion, QStringLiteral("full"));
@@ -41,15 +44,13 @@ private Q_SLOTS:
         QCOMPARE(settings.warnings.size(), 7);
     }
 
-    void badCameraEntries()
-    {
+    void badCameraEntries() {
         const Settings settings = parseSettings(R"({"cameras": ["light.x", 4, "camera.ok"]})");
         QCOMPARE(settings.cameras, QStringList{QStringLiteral("camera.ok")});
         QCOMPARE(settings.warnings.size(), 2);
     }
 
-    void limits()
-    {
+    void limits() {
         QByteArray origins = "[";
         QByteArray cameras = "[";
         for (int i = 0; i < 40; ++i) {
@@ -64,15 +65,13 @@ private Q_SLOTS:
         QCOMPARE(settings.cameras.size(), 12);
     }
 
-    void notAnObject()
-    {
+    void notAnObject() {
         const Settings settings = parseSettings("[1]");
         QCOMPARE(settings.warnings.size(), 1);
         QCOMPARE(settings.motion, QStringLiteral("full"));
     }
 
-    void motionDurations()
-    {
+    void motionDurations() {
         QCOMPARE(motionDuration(QStringLiteral("full")), 240);
         QCOMPARE(motionDuration(QStringLiteral("reduced")), 120);
         QCOMPARE(motionDuration(QStringLiteral("none")), 0);

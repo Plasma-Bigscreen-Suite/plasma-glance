@@ -10,8 +10,7 @@ constexpr qsizetype kMaxHeaderBytes = 4096;
 
 } // namespace
 
-QByteArray MjpegParser::boundaryFrom(const QByteArray &contentType)
-{
+QByteArray MjpegParser::boundaryFrom(const QByteArray &contentType) {
     const QList<QByteArray> fields = contentType.split(';');
     if (fields.first().trimmed().toLower() != "multipart/x-mixed-replace")
         return {};
@@ -28,12 +27,9 @@ QByteArray MjpegParser::boundaryFrom(const QByteArray &contentType)
 }
 
 MjpegParser::MjpegParser(const QByteArray &boundary, qsizetype maxPartBytes)
-    : m_delimiter(boundary.startsWith("--") ? boundary : "--" + boundary), m_maxPartBytes(maxPartBytes)
-{
-}
+    : m_delimiter(boundary.startsWith("--") ? boundary : "--" + boundary), m_maxPartBytes(maxPartBytes) {}
 
-bool MjpegParser::feed(const QByteArray &data)
-{
+bool MjpegParser::feed(const QByteArray &data) {
     if (m_failed)
         return false;
     m_buffer.append(data);
@@ -42,14 +38,12 @@ bool MjpegParser::feed(const QByteArray &data)
     return !m_failed;
 }
 
-QList<QByteArray> MjpegParser::takeParts()
-{
+QList<QByteArray> MjpegParser::takeParts() {
     return std::exchange(m_parts, {});
 }
 
 // Takes one part off the front of the buffer. False when more bytes are needed or on failure.
-bool MjpegParser::step()
-{
+bool MjpegParser::step() {
     const qsizetype start = m_buffer.indexOf(m_delimiter);
     if (start < 0) {
         // Bytes before the first delimiter (a preamble) are dropped, but a delimiter may be split

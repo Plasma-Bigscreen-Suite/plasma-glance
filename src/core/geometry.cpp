@@ -6,14 +6,12 @@ namespace glance {
 
 namespace {
 
-int round(double value)
-{
+int round(double value) {
     return static_cast<int>(std::lround(value));
 }
 
 // Height over width of a fixed aspect; 0 for "auto".
-double ratioOf(const QString &aspect)
-{
+double ratioOf(const QString &aspect) {
     if (aspect == QLatin1String("16:9"))
         return 9.0 / 16.0;
     if (aspect == QLatin1String("4:3"))
@@ -25,14 +23,12 @@ double ratioOf(const QString &aspect)
 
 } // namespace
 
-double referenceScale(const QSize &screen)
-{
+double referenceScale(const QSize &screen) {
     return screen.height() > 0 ? static_cast<double>(screen.height()) / kReferenceHeight : 1.0;
 }
 
 Placement place(const QSize &screen, const ShowSpec &spec, Presentation presentation, double overscan,
-                int autoHeight)
-{
+                int autoHeight) {
     if (presentation == Presentation::Fullscreen) {
         return {Qt::TopEdge | Qt::BottomEdge | Qt::LeftEdge | Qt::RightEdge, QMargins(), screen};
     }
@@ -60,12 +56,12 @@ Placement place(const QSize &screen, const ShowSpec &spec, Presentation presenta
     const bool top = position.startsWith(QLatin1String("top"));
     const bool left = position.endsWith(QLatin1String("left"));
     placement.anchors = (top ? Qt::TopEdge : Qt::BottomEdge) | (left ? Qt::LeftEdge : Qt::RightEdge);
-    placement.margins = QMargins(left ? marginX : 0, top ? marginY : 0, left ? 0 : marginX, top ? 0 : marginY);
+    placement.margins =
+        QMargins(left ? marginX : 0, top ? marginY : 0, left ? 0 : marginX, top ? 0 : marginY);
     return placement;
 }
 
-QRect rectOf(const QSize &screen, const Placement &placement)
-{
+QRect rectOf(const QSize &screen, const Placement &placement) {
     const QSize &size = placement.size;
     const QMargins &m = placement.margins;
     int x = (screen.width() - size.width()) / 2;

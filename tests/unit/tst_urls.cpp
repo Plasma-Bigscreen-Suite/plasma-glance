@@ -8,16 +8,16 @@ class UrlsTest : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void origins()
-    {
-        QCOMPARE(originOf(QUrl(QStringLiteral("HTTPS://Ha.Local/x"))), QStringLiteral("https://ha.local:443"));
-        QCOMPARE(originOf(QUrl(QStringLiteral("http://ha.local:8123/x"))), QStringLiteral("http://ha.local:8123"));
+    void origins() {
+        QCOMPARE(originOf(QUrl(QStringLiteral("HTTPS://Ha.Local/x"))),
+                 QStringLiteral("https://ha.local:443"));
+        QCOMPARE(originOf(QUrl(QStringLiteral("http://ha.local:8123/x"))),
+                 QStringLiteral("http://ha.local:8123"));
         QCOMPARE(originOf(QUrl(QStringLiteral("ftp://ha.local/x"))), QString());
         QCOMPARE(originOf(QUrl(QStringLiteral("http:///x"))), QString());
     }
 
-    void normalize_data()
-    {
+    void normalize_data() {
         QTest::addColumn<QString>("entry");
         QTest::addColumn<QString>("origin");
         QTest::newRow("bare") << "https://ha.local:8123" << "https://ha.local:8123";
@@ -30,15 +30,13 @@ private Q_SLOTS:
         QTest::newRow("scheme") << "ws://ha.local" << "";
     }
 
-    void normalize()
-    {
+    void normalize() {
         QFETCH(QString, entry);
         QFETCH(QString, origin);
         QCOMPARE(normalizeOrigin(entry), origin);
     }
 
-    void check_data()
-    {
+    void check_data() {
         QTest::addColumn<QString>("url");
         QTest::addColumn<int>("verdict");
         QTest::newRow("trusted") << "https://ha.local:8123/api/x?authSig=1" << int(UrlVerdict::Ok);
@@ -54,8 +52,7 @@ private Q_SLOTS:
         QTest::newRow("broken") << "https://ha local:8123/" << int(UrlVerdict::Invalid);
     }
 
-    void check()
-    {
+    void check() {
         QFETCH(QString, url);
         QFETCH(int, verdict);
         QUrl parsed;
@@ -64,20 +61,19 @@ private Q_SLOTS:
         QCOMPARE(int(checkUrl(url, {QStringLiteral("https://ha.local:8123")})), verdict);
     }
 
-    void redact_data()
-    {
+    void redact_data() {
         QTest::addColumn<QString>("url");
         QTest::addColumn<QString>("logged");
         QTest::newRow("hls") << "https://ha.local:8123/api/hls/9f8e7d6c5b4a/master_playlist.m3u8"
                              << "https://ha.local:8123/api/hls/***/***";
-        QTest::newRow("signed") << "https://u:p@ha.local:8123/api/camera_proxy_stream/camera.front_door?authSig=abc#x"
-                                << "https://ha.local:8123/api/camera_proxy_stream/***";
+        QTest::newRow("signed")
+            << "https://u:p@ha.local:8123/api/camera_proxy_stream/camera.front_door?authSig=abc#x"
+            << "https://ha.local:8123/api/camera_proxy_stream/***";
         QTest::newRow("root") << "http://ha.local" << "http://ha.local:80";
         QTest::newRow("not http") << "file:///etc/passwd" << "<redacted>";
     }
 
-    void redact()
-    {
+    void redact() {
         QFETCH(QString, url);
         QFETCH(QString, logged);
         QCOMPARE(redactUrl(url), logged);

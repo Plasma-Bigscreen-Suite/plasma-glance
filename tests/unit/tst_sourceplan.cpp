@@ -8,8 +8,7 @@ class SourcePlanTest : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void backoffGrowsToThirtySeconds()
-    {
+    void backoffGrowsToThirtySeconds() {
         QCOMPARE(backoffMs(0), 1000);
         QCOMPARE(backoffMs(1), 2000);
         QCOMPARE(backoffMs(4), 16000);
@@ -17,9 +16,9 @@ private Q_SLOTS:
         QCOMPARE(backoffMs(50), 30000);
     }
 
-    void triesEachSourceThenWaits()
-    {
-        SourcePlan plan({{QStringLiteral("hls"), QUrl()}, {QStringLiteral("mjpeg"), QUrl()},
+    void triesEachSourceThenWaits() {
+        SourcePlan plan({{QStringLiteral("hls"), QUrl()},
+                         {QStringLiteral("mjpeg"), QUrl()},
                          {QStringLiteral("snapshot"), QUrl()}});
         QCOMPARE(plan.current()->kind, QStringLiteral("hls"));
         QCOMPARE(plan.failed(), 0);
@@ -40,8 +39,7 @@ private Q_SLOTS:
         QCOMPARE(plan.failed(), 1000);
     }
 
-    void noSources()
-    {
+    void noSources() {
         SourcePlan plan({});
         QVERIFY(!plan.current());
         QCOMPARE(plan.failed(), 1000);

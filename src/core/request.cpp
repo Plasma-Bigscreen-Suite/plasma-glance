@@ -25,21 +25,18 @@ public:
     const std::optional<Error> &error() const { return m_error; }
     bool has(const QString &key) const { return m_object.contains(key); }
 
-    void fail(ErrorCode code, const QString &message)
-    {
+    void fail(ErrorCode code, const QString &message) {
         if (!m_error)
             m_error = Error{code, message};
     }
 
-    void invalid(const QString &key, const QString &problem)
-    {
+    void invalid(const QString &key, const QString &problem) {
         fail(ErrorCode::InvalidRequest, QStringLiteral("%1%2 %3").arg(m_where, key, problem));
     }
 
     // Text never carries control characters (U+0000..U+001F, U+007F); `allowNewline` lets "\n"
     // through for multi-line messages. Text is shown as plain text, never interpreted.
-    QString string(const QString &key, bool required, int minimum, int maximum, bool allowNewline = false)
-    {
+    QString string(const QString &key, bool required, int minimum, int maximum, bool allowNewline = false) {
         const QJsonValue value = take(key);
         if (value.isUndefined()) {
             if (required)
@@ -60,8 +57,7 @@ public:
         return text;
     }
 
-    QString pattern(const QString &key, bool required, const QRegularExpression &expression)
-    {
+    QString pattern(const QString &key, bool required, const QRegularExpression &expression) {
         const QString text = string(key, required, 1, 256);
         if (!text.isEmpty() && !expression.match(text).hasMatch()) {
             invalid(key, QStringLiteral("has characters or a form that is not allowed"));
@@ -70,8 +66,7 @@ public:
         return text;
     }
 
-    QString choice(const QString &key, const QStringList &options, const QString &fallback)
-    {
+    QString choice(const QString &key, const QStringList &options, const QString &fallback) {
         const QJsonValue value = take(key);
         if (value.isUndefined())
             return fallback;
@@ -82,8 +77,7 @@ public:
         return value.toString();
     }
 
-    double number(const QString &key, double minimum, double maximum, double fallback)
-    {
+    double number(const QString &key, double minimum, double maximum, double fallback) {
         const QJsonValue value = take(key);
         if (value.isUndefined())
             return fallback;
@@ -94,8 +88,7 @@ public:
         return value.toDouble();
     }
 
-    int integer(const QString &key, int minimum, int maximum, int fallback)
-    {
+    int integer(const QString &key, int minimum, int maximum, int fallback) {
         const QJsonValue value = take(key);
         if (value.isUndefined())
             return fallback;
@@ -107,8 +100,7 @@ public:
         return static_cast<int>(number);
     }
 
-    bool boolean(const QString &key, bool fallback)
-    {
+    bool boolean(const QString &key, bool fallback) {
         const QJsonValue value = take(key);
         if (value.isUndefined())
             return fallback;
@@ -119,8 +111,7 @@ public:
         return value.toBool();
     }
 
-    QJsonObject object(const QString &key, bool required)
-    {
+    QJsonObject object(const QString &key, bool required) {
         const QJsonValue value = take(key);
         if (value.isUndefined() && !required)
             return {};
@@ -129,8 +120,7 @@ public:
         return value.toObject();
     }
 
-    QJsonArray array(const QString &key, int minimum, int maximum)
-    {
+    QJsonArray array(const QString &key, int minimum, int maximum) {
         const QJsonValue value = take(key);
         const QJsonArray list = value.toArray();
         if (!value.isArray() || list.size() < minimum || list.size() > maximum) {
@@ -140,8 +130,7 @@ public:
         return list;
     }
 
-    QUrl url(const QString &key, const QStringList &trustedOrigins)
-    {
+    QUrl url(const QString &key, const QStringList &trustedOrigins) {
         const QJsonValue value = take(key);
         QUrl url;
         if (!value.isString()) {
@@ -163,19 +152,18 @@ public:
     }
 
     // Call last: every field that was not read is unknown.
-    void finish()
-    {
+    void finish() {
         for (auto it = m_object.constBegin(); it != m_object.constEnd(); ++it) {
             if (!m_seen.contains(it.key())) {
-                fail(ErrorCode::InvalidRequest, m_where + it.key().left(64) + QStringLiteral(" is not a known field"));
+                fail(ErrorCode::InvalidRequest,
+                     m_where + it.key().left(64) + QStringLiteral(" is not a known field"));
                 return;
             }
         }
     }
 
 private:
-    QJsonValue take(const QString &key)
-    {
+    QJsonValue take(const QString &key) {
         m_seen.insert(key);
         return m_object.value(key);
     }
@@ -186,15 +174,13 @@ private:
     std::optional<Error> m_error;
 };
 
-QString title(Fields &fields)
-{
+QString title(Fields &fields) {
     return fields.has(QStringLiteral("title")) ? fields.string(QStringLiteral("title"), true, 1, 200)
                                                : QString();
 }
 
 std::optional<Error> parseCamera(const QJsonValue &value, const QString &where, const ParseContext &context,
-                                 Camera *camera, bool *needsResolve, bool typed)
-{
+                                 Camera *camera, bool *needsResolve, bool typed) {
     if (!value.isObject())
         return Error{ErrorCode::InvalidRequest, where.chopped(1) + QStringLiteral(" must be an object")};
     Fields fields(value.toObject(), where);
@@ -207,7 +193,8 @@ std::optional<Error> parseCamera(const QJsonValue &value, const QString &where, 
     if (!fields.has(QStringLiteral("sources"))) {
         *needsResolve = true;
     } else {
-        static const QStringList kinds{QStringLiteral("hls"), QStringLiteral("mjpeg"), QStringLiteral("snapshot")};
+        static const QStringList kinds{QStringLiteral("hls"), QStringLiteral("mjpeg"),
+                                       QStringLiteral("snapshot")};
         const QJsonArray sources = fields.array(QStringLiteral("sources"), 1, 8);
         for (const QJsonValue &entry : sources) {
             if (!entry.isObject()) {
@@ -230,17 +217,15 @@ std::optional<Error> parseCamera(const QJsonValue &value, const QString &where, 
     return fields.error();
 }
 
-std::optional<Error> parseMedia(Fields &fields, const ParseContext &context, Content *content)
-{
+std::optional<Error> parseMedia(Fields &fields, const ParseContext &context, Content *content) {
     content->url = fields.url(QStringLiteral("url"), context.trustedOrigins);
     content->title = title(fields);
     fields.finish();
     return fields.error();
 }
 
-std::optional<Error> resolveExperience(const QString &id, const QJsonObject &params, const ParseContext &context,
-                                       Content *content, bool *needsResolve)
-{
+std::optional<Error> resolveExperience(const QString &id, const QJsonObject &params,
+                                       const ParseContext &context, Content *content, bool *needsResolve) {
     const ExperienceInfo *info = context.registry->find(id);
     if (!info) {
         if (context.registry->leftOut(id))
@@ -262,7 +247,8 @@ std::optional<Error> resolveExperience(const QString &id, const QJsonObject &par
         const QJsonArray cameras = fields.array(QStringLiteral("cameras"), 2, 6);
         for (const QJsonValue &entry : cameras) {
             Camera camera;
-            const auto error = parseCamera(entry, QStringLiteral("params.cameras."), context, &camera, needsResolve, false);
+            const auto error =
+                parseCamera(entry, QStringLiteral("params.cameras."), context, &camera, needsResolve, false);
             if (error)
                 return error;
             content->cameras.append(camera);
@@ -279,8 +265,7 @@ std::optional<Error> resolveExperience(const QString &id, const QJsonObject &par
 }
 
 std::optional<Error> parseContent(const QJsonObject &object, const ParseContext &context, Content *content,
-                                  bool *needsResolve)
-{
+                                  bool *needsResolve) {
     const QString where = QStringLiteral("content.");
     const QString type = object.value(QStringLiteral("type")).toString();
     if (type == QLatin1String("camera")) {
@@ -334,39 +319,39 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
     return fields.error();
 }
 
-Presentation presentationOf(const QString &name)
-{
+Presentation presentationOf(const QString &name) {
     return static_cast<Presentation>(kPresentations.indexOf(name));
 }
 
 // The presentation must be one the experience supports.
-void checkPresentation(Fields &fields, const ShowSpec &spec, const ParseContext &context)
-{
+void checkPresentation(Fields &fields, const ShowSpec &spec, const ParseContext &context) {
     const ExperienceInfo *info = context.registry->find(spec.content.experience);
     if (info && !info->presentations.contains(presentationName(spec.presentation)))
         fields.invalid(QStringLiteral("presentation"), QStringLiteral("is not supported by this experience"));
 }
 
-std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Request *request)
-{
+std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Request *request) {
     ShowSpec &spec = request->show;
     const QJsonObject content = fields.object(QStringLiteral("content"), true);
     if (fields.failed())
         return fields.error();
     if (const auto error = parseContent(content, context, &spec.content, &request->needsResolve))
         return error;
-    const bool text = spec.content.type == QLatin1String("notification") || spec.content.type == QLatin1String("sensor");
+    const bool text =
+        spec.content.type == QLatin1String("notification") || spec.content.type == QLatin1String("sensor");
     static const QRegularExpression key(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
-    spec.presentation = presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.first()));
+    spec.presentation =
+        presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.first()));
     spec.position = fields.choice(QStringLiteral("position"),
                                   {QStringLiteral("top_right"), QStringLiteral("top_left"),
                                    QStringLiteral("bottom_right"), QStringLiteral("bottom_left"),
                                    QStringLiteral("center")},
                                   spec.position);
     spec.width = fields.number(QStringLiteral("width"), 0.10, 1.0, spec.width);
-    spec.aspect = fields.choice(QStringLiteral("aspect"),
-                                {QStringLiteral("16:9"), QStringLiteral("4:3"), QStringLiteral("1:1"), QStringLiteral("auto")},
-                                text ? QStringLiteral("auto") : spec.aspect);
+    spec.aspect = fields.choice(
+        QStringLiteral("aspect"),
+        {QStringLiteral("16:9"), QStringLiteral("4:3"), QStringLiteral("1:1"), QStringLiteral("auto")},
+        text ? QStringLiteral("auto") : spec.aspect);
     spec.margin = fields.integer(QStringLiteral("margin"), 0, 400, spec.margin);
     spec.radius = fields.integer(QStringLiteral("radius"), 0, 64, spec.radius);
     spec.opacity = fields.number(QStringLiteral("opacity"), 0.2, 1.0, spec.opacity);
@@ -384,8 +369,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     return fields.error();
 }
 
-std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Request *request)
-{
+std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Request *request) {
     ShowSpec &spec = request->show;
     const QString id = fields.string(QStringLiteral("experience"), true, 1, 64);
     const QJsonObject params = fields.object(QStringLiteral("params"), false);
@@ -394,12 +378,14 @@ std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Requ
     if (const auto error = resolveExperience(id, params, context, &spec.content, &request->needsResolve))
         return error;
     const ExperienceInfo *info = context.registry->find(id);
-    spec.presentation = presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.last()));
+    spec.presentation =
+        presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.last()));
     spec.position = QStringLiteral("center");
     spec.width = 0.5;
     spec.duration = 0;
     spec.muted = info->audio != QLatin1String("on");
-    spec.pauseMedia = fields.boolean(QStringLiteral("pause_media"), info->interruption == QLatin1String("optional_on"));
+    spec.pauseMedia =
+        fields.boolean(QStringLiteral("pause_media"), info->interruption == QLatin1String("optional_on"));
     if (spec.pauseMedia && info->interruption == QLatin1String("never"))
         fields.invalid(QStringLiteral("pause_media"), QStringLiteral("is not available for this experience"));
     checkPresentation(fields, spec, context);
@@ -409,19 +395,17 @@ std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Requ
 
 } // namespace
 
-QString presentationName(Presentation presentation)
-{
+QString presentationName(Presentation presentation) {
     return kPresentations.at(static_cast<int>(presentation));
 }
 
-QStringList commandNames()
-{
-    return {QStringLiteral("show"),    QStringLiteral("open"),   QStringLiteral("expand"),   QStringLiteral("minimize"),
-            QStringLiteral("dismiss"), QStringLiteral("toggle"), QStringLiteral("get_state")};
+QStringList commandNames() {
+    return {QStringLiteral("show"),     QStringLiteral("open"),    QStringLiteral("expand"),
+            QStringLiteral("minimize"), QStringLiteral("dismiss"), QStringLiteral("toggle"),
+            QStringLiteral("get_state")};
 }
 
-ParseResult parseRequest(const QByteArray &text, const ParseContext &context)
-{
+ParseResult parseRequest(const QByteArray &text, const ParseContext &context) {
     ParseResult result;
     const auto reject = [&result](ErrorCode code, const QString &message) {
         result.error = Error{code, message};
@@ -435,7 +419,8 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context)
     const QJsonObject object = document.object();
     const QJsonValue id = object.value(QStringLiteral("id"));
     if (!id.isString() || id.toString().isEmpty() || id.toString().size() > 128)
-        return reject(ErrorCode::InvalidRequest, QStringLiteral("id must be a string of 1 to 128 characters"));
+        return reject(ErrorCode::InvalidRequest,
+                      QStringLiteral("id must be a string of 1 to 128 characters"));
     result.id = id.toString();
     result.request.id = result.id;
     const QJsonValue command = object.value(QStringLiteral("command"));
