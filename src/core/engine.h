@@ -1,0 +1,97 @@
+// The overlay queue and the presentation state machine (contracts, section 2). Pure: time comes from
+// an injected clock, and nothing here maps a window or talks to D-Bus.
+#pragma once
+
+#include "request.h"
+
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+
+#include <functional>
+#include <optional>
+
+namespace glance {
+
+inline constexpr int kMaxQueued = 8;
+
+// Milliseconds since the Unix epoch.
+using Clock = std::function<qint64()>;
+
+// Who asked: a person (remote, voice, command line) or an automation (Home Assistant through the
+// bridge). A focused overlay a person opened or expanded is never preempted.
+enum class Origin { Person, Automation };
+
+struct Overlay {
+    QString id;
+    ShowSpec spec;
+    // The presentation it is shown in now; differs from spec.presentation while expanded.
+    Presentation presentation = Presentation::Passive;
+    // A person opened or expanded it.
+    bool person = false;
+    // Time left before it is dismissed; -1: until dismissed. Counts down only while `running`.
+    qint64 remainingMs = -1;
+    // Clock time at which `remainingMs` was last measured while running; -1 while paused.
+    qint64 runningSince = -1;
+
+    bool focused() const { return presentation != Presentation::Passive; }
+    bool expanded() const { return presentation != spec.presentation; }
+};
+
+struct Outcome {
+    std::optional<Error> error;
+    QJsonObject result;
+};
+
+// Content the contract refuses while the session is locked (section 9): everything that shows a
+// picture, a stream, controls, or text. Every overlay type in version 1 falls in one of those.
+bool refusedWhileLocked(const Content &content);
+
+class Engine {
+public:
+    Engine(Clock clock, QString idPrefix);
+
+    Outcome show(const ShowSpec &spec, Origin origin);
+    Outcome expand(const QString &overlayId, Origin origin);
+    Outcome minimize(const QString &overlayId);
+    Outcome dismiss(const QString &overlayId, bool all);
+    Outcome toggle(Origin origin);
+    // Back on the remote: one step back, the same as minimize of the visible overlay.
+    Outcome back() { return minimize(QString()); }
+
+    // Dismisses the visible overlay when its time ran out. True when it did.
+    bool expire();
+    // Milliseconds until the visible overlay runs out; -1 when it never does.
+    qint64 msUntilExpiry() const;
+
+    // Locking dismisses everything; while locked every show is refused. True when that changed
+    // what is shown.
+    bool setLocked(bool locked);
+    bool locked() const { return m_locked; }
+
+    const Overlay *active() const { return m_active ? &*m_active : nullptr; }
+    const QList<Overlay> &queue() const { return m_queue; }
+    // idle, passive, interactive or fullscreen.
+    QString stateName() const;
+    // The part of get_state this class owns: state, active, queued, experience.
+    QJsonObject stateJson() const;
+
+private:
+    Outcome fail(ErrorCode code, const QString &message) const;
+    Outcome ok(const QJsonObject &result = {}) const;
+    void pause(Overlay &overlay) const;
+    void resume(Overlay &overlay) const;
+    void activate(Overlay overlay);
+    void promoteNext();
+    void enqueue(const Overlay &overlay);
+    Overlay *findVisibleOrFail(const QString &overlayId, Outcome *failure);
+
+    Clock m_clock;
+    QString m_idPrefix;
+    int m_counter = 0;
+    bool m_locked = false;
+    std::optional<Overlay> m_active;
+    QList<Overlay> m_queue;
+};
+
+} // namespace glance
