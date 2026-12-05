@@ -8,6 +8,7 @@ add_library(glance_core STATIC
     core/request.cpp
     core/settings.cpp
     core/sourceplan.cpp
+    core/transition.cpp
     core/urls.cpp
 )
 target_include_directories(glance_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)

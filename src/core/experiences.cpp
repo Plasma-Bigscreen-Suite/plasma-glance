@@ -11,70 +11,52 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
     const QStringList camera{QStringLiteral("entity"), QStringLiteral("title"), QStringLiteral("sources"),
                              QStringLiteral("snapshot_interval")};
     const QStringList media{QStringLiteral("url"), QStringLiteral("title")};
-    const QString back = QStringLiteral("back");
-    m_entries = {
-        {QStringLiteral("camera"),
-         QStringLiteral("camera"),
-         camera,
-         {QStringLiteral("entity")},
-         any,
-         false,
-         QStringLiteral("optional_off"),
-         QStringLiteral("muted"),
-         back,
-         true},
-        {QStringLiteral("cameras"),
-         QStringLiteral("cameras"),
-         {QStringLiteral("cameras")},
-         {QStringLiteral("cameras")},
-         any,
-         false,
-         QStringLiteral("optional_off"),
-         QStringLiteral("none"),
-         back,
-         true},
-        {QStringLiteral("tv-controls"),
-         QStringLiteral("tv-controls"),
-         {},
-         {},
-         focused,
-         true,
-         QStringLiteral("never"),
-         QStringLiteral("none"),
-         back,
-         true},
-        {QStringLiteral("image"),
-         QStringLiteral("image"),
-         media,
-         {QStringLiteral("url")},
-         any,
-         false,
-         QStringLiteral("never"),
-         QStringLiteral("none"),
-         back,
-         true},
-        {QStringLiteral("video"),
-         QStringLiteral("video"),
-         media,
-         {QStringLiteral("url")},
-         any,
-         false,
-         QStringLiteral("optional_on"),
-         QStringLiteral("on"),
-         back,
-         true},
-    };
+
+    ExperienceInfo entry;
+    entry.dismissal = QStringLiteral("back");
+    entry.refusedWhileLocked = true;
+
+    entry.id = entry.contentType = QStringLiteral("camera");
+    entry.params = camera;
+    entry.requiredParams = {QStringLiteral("entity")};
+    entry.presentations = any;
+    entry.needsKeyboard = false;
+    entry.interruption = QStringLiteral("optional_off");
+    entry.audio = QStringLiteral("muted");
+    m_entries.append(entry);
+
+    entry.id = entry.contentType = QStringLiteral("cameras");
+    entry.params = entry.requiredParams = {QStringLiteral("cameras")};
+    entry.audio = QStringLiteral("none");
+    m_entries.append(entry);
+
+    entry.id = entry.contentType = QStringLiteral("tv-controls");
+    entry.params = entry.requiredParams = {};
+    entry.presentations = focused;
+    entry.needsKeyboard = true;
+    entry.interruption = QStringLiteral("never");
+    m_entries.append(entry);
+
+    entry.id = entry.contentType = QStringLiteral("image");
+    entry.params = media;
+    entry.requiredParams = {QStringLiteral("url")};
+    entry.presentations = any;
+    entry.needsKeyboard = false;
+    m_entries.append(entry);
+
+    entry.id = entry.contentType = QStringLiteral("video");
+    entry.interruption = QStringLiteral("optional_on");
+    entry.audio = QStringLiteral("on");
+    m_entries.append(entry);
+
     if (webEngine) {
-        m_entries.append({QStringLiteral("dashboard"),
-                          QStringLiteral("dashboard"),
-                          {QStringLiteral("url")},
-                          {QStringLiteral("url")},
-                          focused,
-                          true,
-                          QStringLiteral("optional_off"),
-                          QStringLiteral("muted"),
-                          back,
-                          true});
+        entry.id = entry.contentType = QStringLiteral("dashboard");
+        entry.params = {QStringLiteral("url")};
+        entry.presentations = focused;
+        entry.needsKeyboard = true;
+        entry.interruption = QStringLiteral("optional_off");
+        entry.audio = QStringLiteral("muted");
+        m_entries.append(entry);
     }
 }
 
