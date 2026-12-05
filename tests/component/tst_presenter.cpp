@@ -254,6 +254,8 @@ private Q_SLOTS:
         QVERIFY(h.window.provider->view().isEmpty());
         QCOMPARE(h.window.provider->autoHeight(), 0);
         QVERIFY(!h.window.provider->handleKey(Qt::Key_Return));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QVERIFY(!h.window.provider);
     }
 
     void replacingContentReloads() {

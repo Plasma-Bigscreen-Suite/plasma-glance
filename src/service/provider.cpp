@@ -1,5 +1,6 @@
 #include "provider.h"
 
+#include "providers/cameraprovider.h"
 #include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
 
@@ -64,6 +65,10 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new PictureProvider(spec.content, context.network, context.settings, parent);
     };
     registry.add(QStringLiteral("image"), picture);
+    const ProviderFactory camera = [](const ShowSpec &spec, const ProviderContext &context, QObject *parent) {
+        return new CameraProvider(spec.content.cameras.value(0), !spec.muted, context, parent);
+    };
+    registry.add(QStringLiteral("camera"), camera);
 }
 
 } // namespace glance

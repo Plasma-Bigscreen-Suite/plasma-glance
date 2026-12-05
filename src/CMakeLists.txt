@@ -27,10 +27,16 @@ add_library(glance_service_lib STATIC
     service/layershellsurface.cpp
     service/lockmonitor.cpp
     service/logging.cpp
+    service/media/framesource.h
+    service/media/hlssource.cpp
     service/media/httpfetch.cpp
+    service/media/mediabackend.cpp
+    service/media/mjpegsource.cpp
+    service/media/snapshotsource.cpp
     service/overlaywindow.cpp
     service/presenter.cpp
     service/provider.cpp
+    service/providers/cameraprovider.cpp
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp
     service/settingsstore.cpp

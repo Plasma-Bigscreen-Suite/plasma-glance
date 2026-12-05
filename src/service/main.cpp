@@ -4,6 +4,7 @@
 #include "glanceservice.h"
 #include "lockmonitor.h"
 #include "logging.h"
+#include "media/mediabackend.h"
 #include "overlaywindow.h"
 #include "presenter.h"
 #include "provider.h"
@@ -71,6 +72,7 @@ int main(int argc, char **argv) {
     context.settings = &settings;
     context.bridge = &bridge;
     context.clock = clock;
+    context.media = [](QObject *parent) -> MediaBackend * { return new QtMediaBackend(parent); };
     PresenterDeps presenterDeps;
     presenterDeps.surface = surface.get();
     presenterDeps.window = &window;
