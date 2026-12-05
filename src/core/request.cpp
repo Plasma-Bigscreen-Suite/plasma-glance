@@ -13,6 +13,12 @@ namespace glance {
 
 namespace {
 
+// Overlay and experience ids (contracts, section 1).
+const QRegularExpression &idPattern() {
+    static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9_.:-]{1,128}$"));
+    return pattern;
+}
+
 const QStringList kPresentations{QStringLiteral("passive"), QStringLiteral("interactive"),
                                  QStringLiteral("fullscreen")};
 
@@ -294,7 +300,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
         static const QRegularExpression icon(QStringLiteral("^[A-Za-z0-9_.-]{1,128}$"));
         content->title = fields.string(QStringLiteral("title"), true, 1, 200);
         if (fields.has(QStringLiteral("message")))
-            content->message = fields.string(QStringLiteral("message"), true, 0, 500, true);
+            content->message = fields.string(QStringLiteral("message"), true, 1, 500, true);
         content->icon = fields.pattern(QStringLiteral("icon"), false, icon);
     } else if (type == QLatin1String("sensor")) {
         content->title = fields.string(QStringLiteral("title"), true, 1, 200);
@@ -316,7 +322,7 @@ std::optional<Error> parseContent(const QJsonObject &object, const ParseContext 
             content->items.append(parsed);
         }
     } else if (type == QLatin1String("experience")) {
-        const QString id = fields.string(QStringLiteral("experience"), true, 1, 128);
+        const QString id = fields.pattern(QStringLiteral("experience"), true, idPattern());
         const QJsonObject params = fields.object(QStringLiteral("params"), false);
         fields.finish();
         if (fields.failed())
@@ -381,7 +387,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
 
 std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Request *request) {
     ShowSpec &spec = request->show;
-    const QString id = fields.string(QStringLiteral("experience"), true, 1, 128);
+    const QString id = fields.pattern(QStringLiteral("experience"), true, idPattern());
     const QJsonObject params = fields.object(QStringLiteral("params"), false);
     if (fields.failed())
         return fields.error();
@@ -459,7 +465,7 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context) {
     case Command::Expand:
     case Command::Minimize:
         if (fields.has(QStringLiteral("overlay_id")))
-            result.request.overlayId = fields.string(QStringLiteral("overlay_id"), true, 1, 128);
+            result.request.overlayId = fields.pattern(QStringLiteral("overlay_id"), true, idPattern());
         [[fallthrough]];
     case Command::Toggle:
     case Command::GetState:

@@ -97,6 +97,14 @@ private Q_SLOTS:
             << QByteArray(R"({"id":"a","command":"dismiss","all":1})") << "invalid_request" << "a";
         QTest::newRow("overlay id type")
             << QByteArray(R"({"id":"a","command":"expand","overlay_id":3})") << "invalid_request" << "a";
+        // A badly formed id is invalid; only a well-formed unknown one is not_found (by the engine).
+        QTest::newRow("overlay id form")
+            << QByteArray(R"({"id":"a","command":"minimize","overlay_id":"a b"})") << "invalid_request"
+            << "a";
+        QTest::newRow("overlay id long")
+            << QByteArray("{\"id\":\"a\",\"command\":\"dismiss\",\"overlay_id\":\"") + QByteArray(129, 'x') +
+                   "\"}"
+            << "invalid_request" << "a";
         QTest::newRow("get_state args")
             << QByteArray(R"({"id":"a","command":"get_state","all":true})") << "invalid_request" << "a";
     }
@@ -395,6 +403,8 @@ private Q_SLOTS:
         QTest::newRow("image extra") << show(with(image, QStringLiteral("muted"), true)) << "invalid_request";
         QTest::newRow("notification no title")
             << show({{QStringLiteral("type"), QStringLiteral("notification")}}) << "invalid_request";
+        QTest::newRow("notification empty message")
+            << show(with(notification(), QStringLiteral("message"), QString())) << "invalid_request";
         QTest::newRow("notification long message")
             << show(with(notification(), QStringLiteral("message"), QString(501, QLatin1Char('m'))))
             << "invalid_request";
@@ -572,6 +582,7 @@ private Q_SLOTS:
         QTest::addColumn<QJsonObject>("request");
         QTest::addColumn<QString>("code");
         QTest::newRow("unknown experience") << open(QStringLiteral("browser")) << "not_found";
+        QTest::newRow("experience id form") << open(QStringLiteral("no/such")) << "invalid_request";
         QTest::newRow("dashboard without web engine")
             << open(QStringLiteral("dashboard"), QJsonObject{{QStringLiteral("url"), kHa}}) << "unsupported";
         QTest::newRow("no experience") << QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")},
