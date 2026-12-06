@@ -147,6 +147,53 @@ private Q_SLOTS:
                 service.indexOf(QStringLiteral("media interruption ended")));
     }
 
+    // Contracts, section 5: End follows as soon as no surface has the keyboard, not when the
+    // overlay is finally dismissed; a later expand takes a fresh interruption.
+    void minimizeEndsBeforeTheNextBegin() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50, {{QStringLiteral("duration"), 0}}));
+        QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
+        execute({{QStringLiteral("id"), QStringLiteral("e1")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QTRY_VERIFY(state().value(QStringLiteral("interruption")).toBool());
+        execute({{QStringLiteral("id"), QStringLiteral("m1")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
+        QVERIFY(!state().value(QStringLiteral("interruption")).toBool());
+        // Expanded again at once: the first interruption has ended before the next one begins.
+        execute({{QStringLiteral("id"), QStringLiteral("e2")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QTRY_COMPARE(bridge.interruptions, 2);
+        QTRY_VERIFY(state().value(QStringLiteral("interruption")).toBool());
+        QTRY_VERIFY(indexOf(QStringLiteral("bridge.End i1")) >= 0);
+        QVERIFY(indexOf(QStringLiteral("bridge.End i1")) <
+                calls().lastIndexOf(QStringLiteral("bridge.Guard")));
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    void toggleBackToPassiveEnds() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50, {{QStringLiteral("duration"), 0}}));
+        QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
+        execute({{QStringLiteral("id"), QStringLiteral("t1")},
+                 {QStringLiteral("command"), QStringLiteral("toggle")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QTRY_VERIFY(state().value(QStringLiteral("interruption")).toBool());
+        execute({{QStringLiteral("id"), QStringLiteral("t2")},
+                 {QStringLiteral("command"), QStringLiteral("toggle")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
+        QVERIFY(!state().value(QStringLiteral("interruption")).toBool());
+        // The End went out with the passive surface, not later: stopping now loses nothing.
+        QCOMPARE(service.stop(), 0);
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
     void queueAndPriority() {
         ServiceProcess service;
         QVERIFY(service.startReady());

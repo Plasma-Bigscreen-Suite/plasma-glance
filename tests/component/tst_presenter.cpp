@@ -106,6 +106,62 @@ private Q_SLOTS:
         QVERIFY(before(QStringLiteral("window.show"), QStringLiteral("bridge.End")));
     }
 
+    void minimizeThenExpandTakesANewGuard() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(notify(QStringLiteral("a")));
+        h.run(command(QStringLiteral("b"), QStringLiteral("expand")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("c"), QStringLiteral("minimize")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("d"), QStringLiteral("expand")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(bridge.interruptions, 2);
+        QVERIFY(indexOf(QStringLiteral("bridge.End i1")) <
+                calls().lastIndexOf(QStringLiteral("bridge.Guard")));
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    void toggleFromFullscreenEnds() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(notify(QStringLiteral("a")));
+        h.run(command(QStringLiteral("b"), QStringLiteral("toggle")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("c"), QStringLiteral("toggle")));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.presenter->holdsInterruption());
+    }
+
+    // The kit's g2 checks toggle back before the bridge has answered the Guard.
+    void toggleBackBeforeTheGuardAnswersEnds() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(notify(QStringLiteral("a")));
+        bridge.holdBegin = true;
+        h.run(command(QStringLiteral("b"), QStringLiteral("toggle")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        h.run(command(QStringLiteral("c"), QStringLiteral("toggle")));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        bridge.holdBegin = false;
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("d"), QStringLiteral("toggle")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(bridge.interruptions, 2);
+        h.run(command(QStringLiteral("e"), QStringLiteral("minimize")));
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
     void guardBecomesPause() {
         FakeBridge bridge;
         QVERIFY(bridge.start());

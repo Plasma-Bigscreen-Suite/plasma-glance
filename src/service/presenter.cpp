@@ -86,7 +86,7 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
         case Step::EndInterruption:
             for (const QString &id : heldBefore)
                 m_held.removeAll(id);
-            endLater(heldBefore);
+            endNow(heldBefore);
             break;
         }
     }
@@ -98,7 +98,7 @@ void Presenter::finish(const Visible &applied) {
     m_busy = false;
     // Interruptions are held only while a surface has the keyboard.
     if (!m_applied.focused() && !m_held.isEmpty()) {
-        endLater(std::exchange(m_held, {}));
+        endNow(std::exchange(m_held, {}));
     }
     reconcile();
 }
@@ -124,16 +124,15 @@ void Presenter::logSurface(bool exclusive) const {
     qCInfo(lcSurface) << (exclusive ? "surface exclusive" : "surface passive");
 }
 
-void Presenter::endLater(const QStringList &ids) {
+void Presenter::endNow(const QStringList &ids) {
     if (ids.isEmpty())
         return;
     Q_EMIT interruptionChanged();
-    // After the keyboard was given back, let the compositor settle focus first.
-    QPointer<BridgeClient> bridge = m_deps.bridge;
-    QTimer::singleShot(m_deps.settleMs, this, [bridge, ids] {
-        for (const QString &id : ids)
-            bridge->end(id);
-    });
+    // Contracts, section 5: End as soon as no surface has the keyboard, so a player that paused on
+    // focus loss is free again, and before any later Begin. Never deferred: a deferred End can
+    // arrive after the next Begin, or be lost when the service stops.
+    for (const QString &id : ids)
+        m_deps.bridge->end(id);
 }
 
 void Presenter::onLost() {

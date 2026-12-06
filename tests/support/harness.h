@@ -45,7 +45,6 @@ struct Harness {
         deps.context.bridge = bridge.get();
         deps.context.controls = controls.get();
         deps.context.clock = [this] { return now; };
-        deps.settleMs = 0;
         deps.lostRetryMs = 50;
         presenter = std::make_unique<glance::Presenter>(deps);
         service = std::make_unique<glance::GlanceService>(glance::ServiceDeps{

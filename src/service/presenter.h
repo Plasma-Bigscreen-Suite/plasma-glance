@@ -28,7 +28,6 @@ struct PresenterDeps {
     const ProviderRegistry *providers = nullptr;
     const SettingsStore *settings = nullptr;
     ProviderContext context;
-    int settleMs = 150;
     bool remapOnFocusChange = kRemapOnFocusChange;
     // How long to wait for an output after the window was lost.
     int lostRetryMs = 2000;
@@ -60,7 +59,8 @@ private:
     void finish(const Visible &applied);
     void configure(const Overlay &overlay, Presentation presentation);
     void logSurface(bool exclusive) const;
-    void endLater(const QStringList &ids);
+    // Ends the interruptions at once: the surface has already given the keyboard back.
+    void endNow(const QStringList &ids);
     void onLost();
     void resume();
 
