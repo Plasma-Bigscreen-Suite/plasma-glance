@@ -50,6 +50,10 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool previewShown READ previewShown NOTIFY focusChanged)
     Q_PROPERTY(QRectF previewRect READ previewRect NOTIFY rowsChanged)
     Q_PROPERTY(double textScale READ textScale NOTIFY rowsChanged)
+    // The Updates section's card: lines {"label", "value"} (installed, waiting, last check), shown
+    // beside its rows.
+    Q_PROPERTY(bool updateInfoShown READ updateInfoShown NOTIFY focusChanged)
+    Q_PROPERTY(QVariantList updateInfo READ updateInfo NOTIFY rowsChanged)
     // The window follows the motion and overscan settings too.
     Q_PROPERTY(int motionMs READ motionMs NOTIFY rowsChanged)
     Q_PROPERTY(double overscan READ overscan NOTIFY rowsChanged)
@@ -77,6 +81,8 @@ public:
     bool previewShown() const;
     QRectF previewRect() const;
     double textScale() const;
+    bool updateInfoShown() const;
+    QVariantList updateInfo() const;
     int motionMs() const;
     double overscan() const;
     QColor accent() const;

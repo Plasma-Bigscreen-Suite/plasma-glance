@@ -52,6 +52,7 @@ add_library(glance_service_lib STATIC
     service/surface.cpp
     service/unixsignals.cpp
     service/updatetimer.cpp
+    service/updatetriggers.cpp
 )
 target_include_directories(glance_service_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/service)
 target_link_libraries(glance_service_lib PUBLIC

@@ -46,6 +46,7 @@ What is installed:
 ```
 ~/.local/share/plasma-glance/releases/<version>/   the binaries and their files
 ~/.local/share/plasma-glance/current               link to the release in use
+~/.local/share/plasma-glance/update-state.json     what the last update did, and a staged release
 ~/.local/bin/plasma-glance                         the command and link handler
 ~/.config/systemd/user/plasma-glance.service       the service, started with the session
 ~/.config/systemd/user/plasma-glance-update.{service,timer}
@@ -58,7 +59,7 @@ What is installed:
 A new release is unpacked and checked (`plasma-glance-service --self-check`) before anything
 installed is touched. After switching, the installer waits for the service to answer on D-Bus; if
 it does not, the previous release is put back and the new one is recorded in `failed-version`, so
-the nightly update does not try it again.
+no update tries it again.
 
 ### Uninstall
 
@@ -70,10 +71,37 @@ This stops the service and removes everything above except `~/.config/plasma-gla
 
 ### Updates
 
-A systemd user timer runs `plasma-glance update` every night at 04:40 (within half an hour). It
-installs the latest release when it is newer than the one installed and has not failed before.
-While Glance shows something it leaves the release staged and tries again five minutes later.
-`plasma-glance update` can also be run by hand.
+Glance never switches releases while it shows something. When an update has to wait, the new
+release stays staged and is switched to at the next of the moments below at which Glance is idle.
+
+`plasma-glance update` runs:
+
+- every night at 04:40, started by the user timer `plasma-glance-update.timer` (systemd delays it
+  by up to half an hour so not every television asks GitHub at once); a night missed while the
+  computer was off or asleep is made up when it is next on;
+- 2 minutes after every start of the session (boot or login), started by the same timer. The
+  same random delay of up to half an hour applies, so this run comes 2 to 32 minutes after the
+  start;
+- when the computer wakes from suspend (the television's power button suspends it): the Glance
+  service hears logind's `PrepareForSleep(false)` on the system bus and starts
+  `plasma-glance-update.service`. Without a system bus or logind there is no such run;
+- when Glance becomes idle after showing something, if a staged release is waiting: the Glance
+  service starts `plasma-glance-update.service`, at most once every 10 minutes;
+- when you choose Update now in Glance Settings, or run `plasma-glance update` by hand.
+
+Each run first switches to a staged release that is waiting (from its own copy, without the
+network); otherwise it asks GitHub for the latest release and installs it when it is newer than
+the installed one and has not failed here before. A run that fails (for example with no network)
+or has to wait is tried again five minutes later, at most four times an hour. A staged release is
+forgotten only when it is switched to, when a release at least as new is installed some other way,
+or when it fails its check.
+
+What the last run did is kept in `~/.local/share/plasma-glance/update-state.json` (the time, the
+result, and the staged release with the reason it waits). Glance Settings shows it.
+
+With the timer off (`--no-auto-update`, `systemctl --user disable --now plasma-glance-update.timer`
+or the Nightly update switch in Glance Settings) none of the automatic runs happen: not at night,
+not at the start of the session, not on wake and not when Glance becomes idle.
 
 ## Use
 

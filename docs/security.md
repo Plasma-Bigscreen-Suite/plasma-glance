@@ -78,4 +78,9 @@ GitHub account: `SHA256SUMS` comes from the same place as the files it lists, so
 in a release is the trust placed in this repository and HTTPS to GitHub.
 
 A new release is checked before it is switched to; if the service does not come up, the previous
-release is put back and the failed one is never tried again.
+release is put back and the failed one is never tried again. A release that had to wait is
+switched to later from the copy staged under `~/.local/share/plasma-glance/releases/`, which was
+checked against `SHA256SUMS` when it was downloaded; it is not downloaded again. The Glance
+service only starts `plasma-glance-update.service` through the user's systemd (on wake from
+suspend, and when it becomes idle while a release waits); it listens to logind on the system bus
+and calls nothing there.

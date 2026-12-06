@@ -186,37 +186,46 @@ build_from_source() {
     self_check || cannot_build "the binaries it built do not start"
 }
 
-# 1-2. Stage.
-problem=$(prebuilt_problem)
-if [ -z "$problem" ]; then
-    mkdir -p "$stage"
-    cp -R "$release/bin" "$release/share" "$stage/"
-    if ! self_check; then
-        problem="they do not start here"
-    fi
-fi
-if [ -z "$problem" ]; then
-    say "Using the prebuilt binaries of Plasma Glance $version."
-else
-    [ -z "$release" ] || say "Not using the prebuilt binaries: $problem."
-    build_from_source
-fi
-
-# 3. Keep the staged release under its version.
 target=$data/releases/$version
 current=$(readlink "$data/current" 2>/dev/null || true)
-if [ -e "$target" ]; then
-    if [ "$current" = "$target" ]; then
-        rm -rf "$target.old"
-        mv "$target" "$target.old"
-        mv "$stage" "$target"
-        rm -rf "$target.old"
+if [ -n "$release" ] && [ -d "$target" ] && [ "$release" = "$(CDPATH='' cd -- "$target" && pwd)" ]; then
+    # 1-3. This is the release an earlier update staged and could not switch to: switch to it as it is.
+    if ! QT_QPA_PLATFORM=offscreen "$target/bin/plasma-glance-service" --self-check >/dev/null 2>&1; then
+        printf '%s\n' "$version" >"$data/failed-version"
+        fail "the staged Plasma Glance $version does not start here"
+    fi
+    say "Switching to the staged Plasma Glance $version."
+else
+    # 1-2. Stage.
+    problem=$(prebuilt_problem)
+    if [ -z "$problem" ]; then
+        mkdir -p "$stage"
+        cp -R "$release/bin" "$release/share" "$stage/"
+        if ! self_check; then
+            problem="they do not start here"
+        fi
+    fi
+    if [ -z "$problem" ]; then
+        say "Using the prebuilt binaries of Plasma Glance $version."
     else
-        rm -rf "$target"
+        [ -z "$release" ] || say "Not using the prebuilt binaries: $problem."
+        build_from_source
+    fi
+
+    # 3. Keep the staged release under its version.
+    if [ -e "$target" ]; then
+        if [ "$current" = "$target" ]; then
+            rm -rf "$target.old"
+            mv "$target" "$target.old"
+            mv "$stage" "$target"
+            rm -rf "$target.old"
+        else
+            rm -rf "$target"
+            mv "$stage" "$target"
+        fi
+    else
         mv "$stage" "$target"
     fi
-else
-    mv "$stage" "$target"
 fi
 
 # 4. Never switch under a person watching something.

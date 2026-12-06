@@ -7,12 +7,14 @@
 #include "harness.h"
 #include "iconimages.h"
 #include "settingswindow.h"
+#include "stubhome.h"
 #include "updatetimer.h"
 
 #include <QDir>
 #include <QIcon>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QTemporaryDir>
 
 using namespace testing;
 using glance::SettingsWindow;
@@ -22,7 +24,16 @@ namespace {
 struct Fixture {
     Fixture() : harness(1500, R"({"motion": "none"})") {
         QVERIFY(systemd.start());
-        updates = std::make_unique<glance::UpdateTimer>(QDBusConnection::sessionBus(), 2000);
+        // The updater staged a release last night and could not switch to it.
+        glance::UpdateRecord record;
+        record.checked = QStringLiteral("2026-12-06T04:41:00Z");
+        record.result = QStringLiteral("Found v1.3.0, staged");
+        record.staged = QStringLiteral("v1.3.0");
+        record.reason = QStringLiteral("waiting until nothing is showing");
+        QVERIFY(writeFile(data.path() + QStringLiteral("/update-state.json"),
+                          glance::updateRecordToJson(record)));
+        updates = std::make_unique<glance::UpdateTimer>(QDBusConnection::sessionBus(), 2000, data.path(),
+                                                        QStringLiteral("1.2.3"));
         QTRY_VERIFY(updates->state() == glance::UpdateTimer::State::On);
         window = std::make_unique<SettingsWindow>(*harness.settings, *harness.service, *harness.bridge,
                                                   *updates, *harness.lock);
@@ -41,6 +52,7 @@ struct Fixture {
 
     FakeSystemd systemd;
     Harness harness;
+    QTemporaryDir data;
     std::unique_ptr<glance::UpdateTimer> updates;
     std::unique_ptr<SettingsWindow> window;
 };
@@ -268,6 +280,12 @@ private Q_SLOTS:
         QTRY_COMPARE(f.updates->state(), glance::UpdateTimer::State::Off);
         key(view, Qt::Key_Down);
         checkFocus(view);
+        auto *updateCard = view->rootObject()->findChild<QQuickItem *>(QStringLiteral("settingsUpdateInfo"));
+        QVERIFY(updateCard && updateCard->isVisible());
+        QCOMPARE(model->rows().at(1).toMap().value(QStringLiteral("hint")).toString(),
+                 QStringLiteral("Switch to the staged v1.3.0 now"));
+        QCOMPARE(model->updateInfo().at(1).toMap().value(QStringLiteral("value")).toString(),
+                 QStringLiteral("v1.3.0, automatic updates are off"));
         shoot(view, QStringLiteral("09-updates"));
 
         // Try and reset.

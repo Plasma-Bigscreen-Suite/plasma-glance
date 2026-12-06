@@ -1,6 +1,9 @@
 // The updater's decisions and calls with a fake process runner; no network, no installer.
 #include "stubhome.h"
+#include "update.h"
 #include "updater.h"
+
+#include <QDateTime>
 
 using namespace testing;
 using namespace glance::cli;
@@ -34,6 +37,8 @@ private:
         QStringLiteral("https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/tag/v0.2.0");
     int curlExit = 0;
     int getExit = 0;
+    // The installer writes failed-version, as install.sh does when it rolls back.
+    bool rollBack = false;
     FILE *out = nullptr;
     FILE *err = nullptr;
 
@@ -42,12 +47,31 @@ private:
             calls.append({program, arguments, env.value(QStringLiteral("PLASMA_GLANCE_VERSION"))});
             if (program == QLatin1String("curl"))
                 return ProcessResult{curlExit, latest};
+            if (rollBack)
+                writeFile(dir.path() + QStringLiteral("/failed-version"), "0.2.0\n");
             return ProcessResult{getExit, QStringLiteral("installer output\n")};
         };
     }
 
     int update(const QString &installed = QStringLiteral("0.1.0")) {
         return runUpdate(installed, dir.path(), fake(), out, err);
+    }
+
+    glance::UpdateRecord record() const {
+        return glance::parseUpdateRecord(readFile(dir.path() + QStringLiteral("/update-state.json")));
+    }
+
+    QString stagedInstaller() const {
+        return dir.path() + QStringLiteral("/releases/0.2.0/share/plasma-glance/install.sh");
+    }
+
+    // A release an earlier run staged and could not switch to.
+    void stage(const QString &tag) {
+        glance::UpdateRecord waiting;
+        waiting.staged = tag;
+        waiting.reason = QStringLiteral("waiting until nothing is showing");
+        writeFile(dir.path() + QStringLiteral("/update-state.json"), glance::updateRecordToJson(waiting));
+        writeFile(stagedInstaller(), "true\n");
     }
 
 private Q_SLOTS:
@@ -57,10 +81,13 @@ private Q_SLOTS:
             QStringLiteral("https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/tag/v0.2.0");
         curlExit = 0;
         getExit = 0;
+        rollBack = false;
         out = std::tmpfile();
         err = std::tmpfile();
         writeFile(dir.path() + QStringLiteral("/get.sh"), "true\n");
         QFile::remove(dir.path() + QStringLiteral("/failed-version"));
+        QFile::remove(dir.path() + QStringLiteral("/update-state.json"));
+        QDir(dir.path() + QStringLiteral("/releases")).removeRecursively();
     }
 
     void cleanup() {
@@ -126,6 +153,99 @@ private Q_SLOTS:
         latest = QStringLiteral("https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/latest");
         QCOMPARE(update(), 1);
         QVERIFY(contents(err).contains(QStringLiteral("cannot tell which release")));
+    }
+
+    void busyRemembersTheStagedRelease() {
+        getExit = 75;
+        QCOMPARE(update(), 75);
+        const glance::UpdateRecord record = this->record();
+        QCOMPARE(record.staged, QStringLiteral("v0.2.0"));
+        QCOMPARE(record.reason, QStringLiteral("waiting until nothing is showing"));
+        QCOMPARE(record.result, QStringLiteral("Found v0.2.0, staged"));
+        QVERIFY(QDateTime::fromString(record.checked, Qt::ISODate).isValid());
+    }
+
+    void recordsEveryResult() {
+        QCOMPARE(update(QStringLiteral("0.2.0")), 0);
+        QCOMPARE(record().result, QStringLiteral("Up to date (latest: v0.2.0)"));
+        QCOMPARE(update(), 0);
+        QCOMPARE(record().result, QStringLiteral("Updated to v0.2.0"));
+        QVERIFY(record().staged.isEmpty());
+        curlExit = 6;
+        QCOMPARE(update(), 1);
+        QCOMPARE(record().result, QStringLiteral("Could not reach GitHub"));
+        curlExit = 0;
+        writeFile(dir.path() + QStringLiteral("/failed-version"), "0.2.0\n");
+        QCOMPARE(update(), 0);
+        QCOMPARE(record().result, QStringLiteral("v0.2.0 did not work here before; staying on 0.1.0"));
+        QFile::remove(dir.path() + QStringLiteral("/get.sh"));
+        QFile::remove(dir.path() + QStringLiteral("/failed-version"));
+        QCOMPARE(update(), 1);
+        QVERIFY(record().result.contains(QStringLiteral("installer is missing")));
+        getExit = 1;
+        writeFile(dir.path() + QStringLiteral("/get.sh"), "true\n");
+        QCOMPARE(update(), 1);
+        QCOMPARE(record().result, QStringLiteral("The update to v0.2.0 failed"));
+    }
+
+    void switchesToTheStagedReleaseWithoutTheNetwork() {
+        stage(QStringLiteral("v0.2.0"));
+        QCOMPARE(update(), 0);
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first().program, QStringLiteral("sh"));
+        QCOMPARE(calls.first().arguments, (QStringList{stagedInstaller(), QStringLiteral("--update")}));
+        QVERIFY(contents(out).contains(QStringLiteral("to the staged v0.2.0")));
+        QVERIFY(record().staged.isEmpty());
+        QVERIFY(record().reason.isEmpty());
+        QCOMPARE(record().result, QStringLiteral("Updated to v0.2.0"));
+    }
+
+    void stagedAndStillBusy() {
+        stage(QStringLiteral("v0.2.0"));
+        getExit = 75;
+        QCOMPARE(update(), 75);
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(record().staged, QStringLiteral("v0.2.0"));
+    }
+
+    void stagedThatFails() {
+        stage(QStringLiteral("v0.2.0"));
+        getExit = 1;
+        // It did not switch, and was not rolled back: it waits on.
+        QCOMPARE(update(), 1);
+        QCOMPARE(record().staged, QStringLiteral("v0.2.0"));
+        // It switched, did not come up and was rolled back: never again.
+        rollBack = true;
+        QCOMPARE(update(), 1);
+        QVERIFY(record().staged.isEmpty());
+        QVERIFY(record().reason.isEmpty());
+        calls.clear();
+        QCOMPARE(update(), 0);
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first().program, QStringLiteral("curl"));
+    }
+
+    void stagedButGoneOrInstalled() {
+        // Its files are gone: downloaded again.
+        stage(QStringLiteral("v0.2.0"));
+        QFile::remove(stagedInstaller());
+        QCOMPARE(update(), 0);
+        QCOMPARE(calls.size(), 2);
+        QCOMPARE(calls.last().pinned, QStringLiteral("v0.2.0"));
+        // Installed since: forgotten.
+        stage(QStringLiteral("v0.2.0"));
+        calls.clear();
+        latest = QStringLiteral("https://example.invalid/releases/latest");
+        QCOMPARE(update(QStringLiteral("0.2.0")), 1);
+        QCOMPARE(calls.size(), 1);
+        QVERIFY(record().staged.isEmpty());
+    }
+
+    void unwritableRecord() {
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/update-state.json")));
+        QCOMPARE(update(QStringLiteral("0.2.0")), 0);
+        QVERIFY(contents(err).contains(QStringLiteral("cannot write")));
+        QVERIFY(QDir(dir.path() + QStringLiteral("/update-state.json")).removeRecursively());
     }
 
     void installedFromBuildInfo() {
