@@ -36,8 +36,8 @@ window is open at a time; opening it again brings it to the front.
 | Appearance | Text size | `text_scale` | 80 % to 150 %, default 100 % |
 | Sources | Trusted origins | `trusted_origins` | Up to 32 origins; none by default |
 | Sources | TV controls cameras | `cameras` | Up to 12 camera entities; none by default |
-| Updates | Nightly update | the `plasma-glance-update.timer` user unit | On (as installed) or Off |
-| Updates | Update now | | Starts `plasma-glance-update.service` once |
+| Updates | Nightly update | the `plasma-glance-update.timer` user unit | On (as installed) or Off; Off stops every automatic update |
+| Updates | Update now | | Starts `plasma-glance-update.service` once; switches to a staged release at once |
 | Try and reset | Show a test notification | | A notification with the current settings |
 | Try and reset | Open TV controls | | The TV controls, above the window |
 | Try and reset | Reset all settings | | Every setting in `settings.json` back to its default |
@@ -45,6 +45,12 @@ window is open at a time; opening it again brings it to the front.
 The nightly update is switched through the user's systemd (as `systemctl --user enable --now` and
 `disable --now` would); without the installed timer the two rows say "Not installed". Updating
 restarts Glance when a newer release is installed, which closes the window.
+
+Beside its rows the Updates section shows the installed version, the staged release if one is
+waiting and why ("waiting until nothing is showing", or "automatic updates are off"), and the time
+and result of the last update run. When a release is staged, Update now switches to it from its
+staged copy straight away (Glance is idle while only this window is open). When updates happen is
+described in the README, under Updates.
 
 ## The settings file
 

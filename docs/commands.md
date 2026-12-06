@@ -40,7 +40,8 @@ An option's value may also follow `=` (`--mode=fullscreen`). Every option may be
 The command prints Glance's JSON reply. Exit status: 0 when Glance accepted the request, 1 when it
 refused it or did not answer (the reason is printed on standard error as `code: message`), 2 when
 the command line itself is wrong. `update` exits 0 when it installed a release or there was none
-newer, 75 when the television was busy and the new release stays staged, and 1 on failure.
+newer, 75 when the television was busy and the new release stays staged (it is recorded in
+`update-state.json` and switched to by a later run), and 1 on failure.
 `settings` exits 0 when the window is shown, 1 while the session is locked and 3 when Glance is
 not reachable.
 
