@@ -1,14 +1,13 @@
 #include "overlaywindow.h"
 
 #include "geometry.h"
+#include "iconimages.h"
 #include "provider.h"
 
 #include <QGuiApplication>
-#include <QIcon>
 #include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
-#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
@@ -17,23 +16,6 @@
 Q_IMPORT_QML_PLUGIN(GlanceViewsPlugin)
 
 namespace glance {
-
-namespace {
-
-// image://icon/<name>: a freedesktop icon from the current theme.
-class IconImages : public QQuickImageProvider {
-public:
-    IconImages() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
-
-    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) override {
-        const int side = requestedSize.isValid() ? qMax(requestedSize.width(), requestedSize.height()) : 64;
-        const QPixmap pixmap = QIcon::fromTheme(id).pixmap(side, side);
-        *size = pixmap.size();
-        return pixmap;
-    }
-};
-
-} // namespace
 
 int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FILE *err) {
     QQmlEngine engine;

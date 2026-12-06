@@ -30,10 +30,13 @@ int main(int argc, char **argv) {
     case Action::Update:
         return runUpdate(installedVersion(dataDirectory(), QStringLiteral(GLANCE_VERSION)), dataDirectory(),
                          processRunner(), stdout, stderr);
+    case Action::Settings:
     case Action::Execute:
         break;
     }
-    const ClientResult result = runExecute(QDBusConnection::sessionBus(), parsed.request);
+    const ClientResult result = parsed.action == Action::Settings
+                                    ? runOpenSettings(QDBusConnection::sessionBus())
+                                    : runExecute(QDBusConnection::sessionBus(), parsed.request);
     if (!result.output.isEmpty())
         std::printf("%s\n", qPrintable(result.output));
     if (!result.error.isEmpty())

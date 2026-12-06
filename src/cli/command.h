@@ -8,7 +8,7 @@
 
 namespace glance::cli {
 
-enum class Action { Execute, Update, Version, Help };
+enum class Action { Execute, Settings, Update, Version, Help };
 
 struct Parsed {
     Action action = Action::Help;

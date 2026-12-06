@@ -64,6 +64,12 @@ private Q_SLOTS:
 
     void otherActions() {
         QCOMPARE(parseArguments(args("update")).action, Action::Update);
+        QCOMPARE(parseArguments(args("settings")).action, Action::Settings);
+        QCOMPARE(parseArguments({QStringLiteral("settings"), QStringLiteral("x")}).error,
+                 QStringLiteral("settings takes no options"));
+        // A link cannot open the settings.
+        QVERIFY(!parseUrl(QStringLiteral("plasma-glance://settings")).error.isEmpty());
+        QVERIFY(usage().contains(QStringLiteral("settings")));
         QCOMPARE(parseArguments(args("version")).action, Action::Version);
         QCOMPARE(parseArguments(args("--version")).action, Action::Version);
         for (const char *help : {"help", "--help", "-h"}) {
