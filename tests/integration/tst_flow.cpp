@@ -434,8 +434,9 @@ private Q_SLOTS:
                              {{QStringLiteral("url"), server.url(QStringLiteral("/index.m3u8")).toString()}}))
                     .value(QStringLiteral("ok"))
                     .toBool());
-        // The clip is short: it may already have ended by the time get_state is asked.
-        QTRY_VERIFY(server.requested.contains(QStringLiteral("/index.m3u8")));
+        // The clip is short: it may already have ended by the time get_state is asked. The player
+        // can take more than the default five seconds to start in an instrumented build.
+        QTRY_VERIFY_WITH_TIMEOUT(server.requested.contains(QStringLiteral("/index.m3u8")), 30000);
         QTRY_COMPARE_WITH_TIMEOUT(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"),
                                   30000);
 
