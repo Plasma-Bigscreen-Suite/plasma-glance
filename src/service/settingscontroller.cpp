@@ -8,6 +8,7 @@
 #include "updatetimer.h"
 #include "urls.h"
 
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -187,7 +188,7 @@ const QList<SettingsController::Row> &SettingsController::sectionRows() const {
         },
         {
             {QStringLiteral("auto_update"), QStringLiteral("Nightly update"),
-             QStringLiteral("Install new releases at night"), QStringLiteral("switch")},
+             QStringLiteral("Install new releases automatically"), QStringLiteral("switch")},
             {QStringLiteral("update_now"), QStringLiteral("Update now"),
              QStringLiteral("Look for a newer release now"), QStringLiteral("action")},
         },
@@ -265,9 +266,12 @@ QVariantList SettingsController::sections() const {
 QVariantList SettingsController::rows() const {
     const bool updates =
         m_updates.state() == UpdateTimer::State::On || m_updates.state() == UpdateTimer::State::Off;
+    const QString waiting = m_updates.waiting();
     QVariantList rows;
     for (const Row &row : sectionRows()) {
-        const QString hint = row.hint;
+        const QString hint = row.key == QLatin1String("update_now") && !waiting.isEmpty()
+                                 ? QStringLiteral("Switch to the staged %1 now").arg(waiting)
+                                 : row.hint;
         const bool enabled =
             updates || (row.key != QLatin1String("auto_update") && row.key != QLatin1String("update_now"));
         rows.append(QVariantMap{{QStringLiteral("key"), row.key},
@@ -404,6 +408,36 @@ QRectF SettingsController::previewRect() const {
     const Placement placement = place(screen, spec, Presentation::Passive, settings.overscan,
                                       static_cast<int>(std::lround(200 * settings.textScale)));
     return QRectF(rectOf(screen, placement));
+}
+
+bool SettingsController::updateInfoShown() const {
+    // The Updates section.
+    return m_section == 3 && (m_page == kSections || m_page == kRows);
+}
+
+QVariantList SettingsController::updateInfo() const {
+    const UpdateRecord record = m_updates.record();
+    const QString waiting = m_updates.waiting();
+    QString installed = m_updates.installed();
+    if (installed.isEmpty())
+        installed = m_service.stateJson().value(QStringLiteral("version")).toString();
+    QString checked = QStringLiteral("Never");
+    const QDateTime when = QDateTime::fromString(record.checked, Qt::ISODate);
+    if (when.isValid())
+        checked = when.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")) + QStringLiteral(": ") +
+                  record.result;
+    const auto line = [](const QString &label, const QString &value) {
+        return QVariantMap{{QStringLiteral("label"), label}, {QStringLiteral("value"), value}};
+    };
+    // A staged release waits for a moment Glance is idle; with the timer off, for Update now.
+    QString staged = QStringLiteral("Nothing");
+    if (!waiting.isEmpty() && m_updates.state() == UpdateTimer::State::Off)
+        staged = waiting + QStringLiteral(", automatic updates are off");
+    else if (!waiting.isEmpty())
+        staged = waiting + QStringLiteral(", ") +
+                 (record.reason.isEmpty() ? QStringLiteral("waiting") : record.reason);
+    return {line(QStringLiteral("Installed"), installed), line(QStringLiteral("Staged"), staged),
+            line(QStringLiteral("Last check"), checked)};
 }
 
 double SettingsController::textScale() const {
@@ -647,11 +681,14 @@ void SettingsController::run(const QString &action) {
                                       : QStringLiteral("The nightly update is off"));
         });
     } else {
-        m_updates.updateNow([self](bool ok) {
+        const QString waiting = m_updates.waiting();
+        const QString started =
+            waiting.isEmpty()
+                ? QStringLiteral("Looking for a newer release; Glance restarts if one is installed")
+                : QStringLiteral("Switching to %1; Glance restarts").arg(waiting);
+        m_updates.updateNow([self, started](bool ok) {
             if (self)
-                self->setMessage(
-                    ok ? QStringLiteral("Looking for a newer release; Glance restarts if one is installed")
-                       : QStringLiteral("systemd refused the update"));
+                self->setMessage(ok ? started : QStringLiteral("systemd refused the update"));
         });
     }
 }

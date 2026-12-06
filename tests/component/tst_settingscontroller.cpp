@@ -5,10 +5,14 @@
 #include "fakesystemd.h"
 #include "harness.h"
 #include "settingscontroller.h"
+#include "stubhome.h"
+#include "update.h"
 #include "updatetimer.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
+#include <QTemporaryDir>
 
 using namespace testing;
 using glance::SettingsController;
@@ -522,6 +526,69 @@ private Q_SLOTS:
         f.systemd.refuse = {QStringLiteral("StartUnit")};
         f.press(Qt::Key_Return);
         QTRY_COMPARE(f.model->message(), QStringLiteral("systemd refused the update"));
+    }
+
+    void updatesCard() {
+        Fixture f;
+        // Not told where the updater keeps its record: the running version, nothing else.
+        f.goTo(Updates, 0);
+        QVERIFY(f.model->updateInfoShown());
+        QCOMPARE(f.model->updateInfo().at(0).toMap().value(QStringLiteral("value")).toString(),
+                 f.harness.service->stateJson().value(QStringLiteral("version")).toString());
+        QCOMPARE(f.model->updateInfo().at(2).toMap().value(QStringLiteral("value")).toString(),
+                 QStringLiteral("Never"));
+        f.press(Qt::Key_Escape);
+        QVERIFY(f.model->updateInfoShown());
+        f.press(Qt::Key_Down);
+        QVERIFY(!f.model->updateInfoShown());
+
+        QTemporaryDir data;
+        UpdateTimer updates(QDBusConnection::sessionBus(), 2000, data.path(), QStringLiteral("0.1.0"));
+        QTRY_COMPARE(updates.state(), UpdateTimer::State::On);
+        SettingsController model(*f.harness.settings, *f.harness.service, *f.harness.bridge, updates);
+        const auto info = [&model](int line) {
+            return model.updateInfo().at(line).toMap().value(QStringLiteral("value")).toString();
+        };
+        const auto label = [&model](int line) {
+            return model.updateInfo().at(line).toMap().value(QStringLiteral("label")).toString();
+        };
+        QCOMPARE(label(0), QStringLiteral("Installed"));
+        QCOMPARE(label(1), QStringLiteral("Staged"));
+        QCOMPARE(label(2), QStringLiteral("Last check"));
+        QCOMPARE(info(0), QStringLiteral("0.1.0"));
+        QCOMPARE(info(1), QStringLiteral("Nothing"));
+        glance::UpdateRecord record;
+        record.checked = QStringLiteral("2026-12-06T04:41:00Z");
+        record.result = QStringLiteral("Found v0.2.0, staged");
+        record.staged = QStringLiteral("v0.2.0");
+        record.reason = QStringLiteral("waiting until nothing is showing");
+        QVERIFY(writeFile(data.path() + QStringLiteral("/update-state.json"),
+                          glance::updateRecordToJson(record)));
+        QCOMPARE(info(1), QStringLiteral("v0.2.0, waiting until nothing is showing"));
+        const QString local = QDateTime::fromString(record.checked, Qt::ISODate)
+                                  .toLocalTime()
+                                  .toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+        QCOMPARE(info(2), local + QStringLiteral(": Found v0.2.0, staged"));
+        // A record without a reason.
+        record.reason.clear();
+        QVERIFY(writeFile(data.path() + QStringLiteral("/update-state.json"),
+                          glance::updateRecordToJson(record)));
+        QCOMPARE(info(1), QStringLiteral("v0.2.0, waiting"));
+
+        // Update now switches to it.
+        for (int key : {Qt::Key_Down, Qt::Key_Down, Qt::Key_Down, Qt::Key_Return, Qt::Key_Down})
+            model.key(key, false);
+        QCOMPARE(model.rows().at(1).toMap().value(QStringLiteral("hint")).toString(),
+                 QStringLiteral("Switch to the staged v0.2.0 now"));
+        f.systemd.calls.clear();
+        model.key(Qt::Key_Return, false);
+        QTRY_COMPARE(model.message(), QStringLiteral("Switching to v0.2.0; Glance restarts"));
+        QVERIFY(f.systemd.calls.contains(QStringLiteral("StartUnit plasma-glance-update.service replace")));
+        // Installed since: the plain hint again.
+        UpdateTimer newer(QDBusConnection::sessionBus(), 2000, data.path(), QStringLiteral("0.2.0"));
+        SettingsController after(*f.harness.settings, *f.harness.service, *f.harness.bridge, newer);
+        QCOMPARE(after.updateInfo().at(1).toMap().value(QStringLiteral("value")).toString(),
+                 QStringLiteral("Nothing"));
     }
 
     void nightlyUpdateNotInstalled() {
