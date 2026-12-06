@@ -76,16 +76,23 @@ private Q_SLOTS:
     void openSettingsOnTheLocalInterface() {
         bool open = true;
         int calls = 0;
-        new glance::LocalAdaptor(h->service.get(), QDBusConnection::sessionBus(), [&] {
-            ++calls;
-            return open;
-        });
-        const auto call = [this](const QString &interface) {
-            return callAsync(client,
-                             QDBusMessage::createMethodCall(QLatin1String(glance::kGlanceService),
-                                                            QLatin1String(glance::kGlancePath), interface,
-                                                            QStringLiteral("OpenSettings")));
+        int closes = 0;
+        new glance::LocalAdaptor(
+            h->service.get(), QDBusConnection::sessionBus(),
+            [&] {
+                ++calls;
+                return open;
+            },
+            [&] { ++closes; });
+        const auto call = [this](const QString &interface,
+                                 const QString &method = QStringLiteral("OpenSettings")) {
+            return callAsync(client, QDBusMessage::createMethodCall(QLatin1String(glance::kGlanceService),
+                                                                    QLatin1String(glance::kGlancePath),
+                                                                    interface, method));
         };
+        QCOMPARE(call(QStringLiteral("org.bigscreen.Glance.Local"), QStringLiteral("CloseSettings")).type(),
+                 QDBusMessage::ReplyMessage);
+        QCOMPARE(closes, 1);
         QCOMPARE(call(QStringLiteral("org.bigscreen.Glance.Local")).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(calls, 1);
         open = false;

@@ -38,8 +38,14 @@ void DBusAdaptor::announceState(const QString &state) {
     m_bus.send(signal);
 }
 
-LocalAdaptor::LocalAdaptor(QObject *service, const QDBusConnection &bus, std::function<bool()> openSettings)
-    : QDBusAbstractAdaptor(service), m_bus(bus), m_openSettings(std::move(openSettings)) {}
+LocalAdaptor::LocalAdaptor(QObject *service, const QDBusConnection &bus, std::function<bool()> openSettings,
+                           std::function<void()> closeSettings)
+    : QDBusAbstractAdaptor(service), m_bus(bus), m_openSettings(std::move(openSettings)),
+      m_closeSettings(std::move(closeSettings)) {}
+
+void LocalAdaptor::CloseSettings() {
+    m_closeSettings();
+}
 
 void LocalAdaptor::OpenSettings(const QDBusMessage &message) {
     if (m_openSettings())

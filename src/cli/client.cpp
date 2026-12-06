@@ -32,11 +32,30 @@ ClientResult runExecute(const QDBusConnection &bus, QJsonObject request, int tim
     return result;
 }
 
-ClientResult runOpenSettings(const QDBusConnection &bus, int timeoutMs) {
+namespace {
+
+QDBusMessage callLocal(const QDBusConnection &bus, const QString &method, int timeoutMs) {
     const QDBusMessage message = QDBusMessage::createMethodCall(
         QStringLiteral("org.bigscreen.Glance"), QStringLiteral("/org/bigscreen/Glance"),
-        QStringLiteral("org.bigscreen.Glance.Local"), QStringLiteral("OpenSettings"));
-    const QDBusMessage reply = bus.call(message, QDBus::Block, timeoutMs);
+        QStringLiteral("org.bigscreen.Glance.Local"), method);
+    return bus.call(message, QDBus::Block, timeoutMs);
+}
+
+} // namespace
+
+ClientResult runCloseSettings(const QDBusConnection &bus, int timeoutMs) {
+    const QDBusMessage reply = callLocal(bus, QStringLiteral("CloseSettings"), timeoutMs);
+    ClientResult result;
+    if (reply.type() == QDBusMessage::ReplyMessage)
+        result.exitCode = 0;
+    else
+        result.error =
+            QStringLiteral("plasma-glance is not running or did not answer (%1)").arg(reply.errorName());
+    return result;
+}
+
+ClientResult runOpenSettings(const QDBusConnection &bus, int timeoutMs) {
+    const QDBusMessage reply = callLocal(bus, QStringLiteral("OpenSettings"), timeoutMs);
     ClientResult result;
     if (reply.type() == QDBusMessage::ReplyMessage) {
         result.exitCode = 0;

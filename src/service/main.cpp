@@ -111,7 +111,9 @@ int main(int argc, char **argv) {
     QObject::connect(&glance, &GlanceService::stateNameChanged, &updateTriggers,
                      &UpdateTriggers::glanceStateChanged);
     SettingsWindow settingsWindow(settings, glance, bridge, updates, lock);
-    new LocalAdaptor(&glance, bus, [&settingsWindow] { return settingsWindow.open(); });
+    const auto openSettings = [&settingsWindow] { return settingsWindow.open(); };
+    const auto closeSettings = [&settingsWindow] { settingsWindow.close(); };
+    new LocalAdaptor(&glance, bus, openSettings, closeSettings);
     const Registration registration = registerOnBus(bus, &glance);
     if (registration != Registration::Registered)
         return reportRegistration(registration, stdout, stderr);

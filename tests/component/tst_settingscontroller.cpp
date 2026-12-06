@@ -596,6 +596,8 @@ private Q_SLOTS:
         QCOMPARE(f.updates->state(), UpdateTimer::State::Missing);
         f.goTo(Updates, 0);
         QCOMPARE(f.value(0), QStringLiteral("Not installed"));
+        QCOMPARE(f.row(0).value(QStringLiteral("hint")).toString(),
+                 QStringLiteral("The update timer is not installed here"));
         QVERIFY(!f.row(0).value(QStringLiteral("enabled")).toBool());
         f.press(Qt::Key_Return);
         QCOMPARE(f.model->message(), QStringLiteral("The nightly update is not installed here"));
@@ -610,7 +612,10 @@ private Q_SLOTS:
         early.key(Qt::Key_Down, false);
         early.key(Qt::Key_Down, false);
         early.key(Qt::Key_Down, false);
-        QCOMPARE(early.rows().at(0).toMap().value(QStringLiteral("value")).toString(), QStringLiteral("…"));
+        QCOMPARE(early.rows().at(0).toMap().value(QStringLiteral("value")).toString(),
+                 QStringLiteral("Unknown"));
+        QCOMPARE(early.rows().at(0).toMap().value(QStringLiteral("hint")).toString(),
+                 QStringLiteral("systemd has not said yet whether the update timer is on"));
     }
 
     void saveFailureIsSaid() {

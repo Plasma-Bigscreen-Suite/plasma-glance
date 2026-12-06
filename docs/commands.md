@@ -18,7 +18,7 @@ plasma-glance COMMAND [OPTIONS]
 | `dismiss` | `--overlay ID`, `--all` |
 | `toggle` | none |
 | `state` | none: prints the `get_state` reply |
-| `settings` | none: opens the settings window on the television ([settings.md](settings.md)) |
+| `settings` | `--close` (optional): opens the settings window on the television, or closes it ([settings.md](settings.md)) |
 | `update` | none: installs a newer release, if there is one |
 | `version` | none |
 | `help` | none |
@@ -43,7 +43,8 @@ the command line itself is wrong. `update` exits 0 when it installed a release o
 newer, 75 when the television was busy and the new release stays staged (it is recorded in
 `update-state.json` and switched to by a later run), and 1 on failure.
 `settings` exits 0 when the window is shown, 1 while the session is locked and 3 when Glance is
-not reachable.
+not reachable. `settings --close` exits 0 when the window is closed or was not open, and 3 when
+Glance is not reachable.
 
 Examples:
 
@@ -102,7 +103,8 @@ available only through `Execute`.
 
 A request repeated with the same `id` returns the first reply and does nothing again.
 
-A second interface on the same object, `org.bigscreen.Glance.Local`, has one method,
-`OpenSettings()`: it shows the settings window (or raises it), and answers the error
-`org.bigscreen.Glance.Error.Locked` while the session is locked. It is what `plasma-glance
-settings` calls. The bridge does not forward it.
+A second interface on the same object, `org.bigscreen.Glance.Local`, has two methods.
+`OpenSettings()` shows the settings window (or raises it), and answers the error
+`org.bigscreen.Glance.Error.Locked` while the session is locked; `plasma-glance settings` calls
+it. `CloseSettings()` closes the window and does nothing when it is not open; `plasma-glance
+settings --close` calls it. The bridge forwards neither.

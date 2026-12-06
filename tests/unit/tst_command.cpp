@@ -66,7 +66,13 @@ private Q_SLOTS:
         QCOMPARE(parseArguments(args("update")).action, Action::Update);
         QCOMPARE(parseArguments(args("settings")).action, Action::Settings);
         QCOMPARE(parseArguments({QStringLiteral("settings"), QStringLiteral("x")}).error,
-                 QStringLiteral("settings takes no options"));
+                 QStringLiteral("settings takes only --close"));
+        QCOMPARE(parseArguments({QStringLiteral("settings"), QStringLiteral("--close")}).action,
+                 Action::CloseSettings);
+        QCOMPARE(parseArguments({QStringLiteral("settings"), QStringLiteral("--close"), QStringLiteral("x")})
+                     .error,
+                 QStringLiteral("settings takes only --close"));
+        QVERIFY(usage().contains(QStringLiteral("settings [--close]")));
         // A link cannot open the settings.
         QVERIFY(!parseUrl(QStringLiteral("plasma-glance://settings")).error.isEmpty());
         QVERIFY(usage().contains(QStringLiteral("settings")));
