@@ -10,6 +10,14 @@ of the suite, the session bus is trusted as that user. No command takes a shell 
 path or code, and nothing private (tokens, signed URLs) is returned by `get_state`. Glance listens
 on no network port.
 
+## The settings window
+
+The settings window belongs to the same user and asks for nothing more: it changes
+`settings.json` through the same checks as the file, and switches the nightly update through the
+user's own systemd. It does not open while the session is locked and closes when it locks.
+`org.bigscreen.Glance.Local` (which opens it) is not forwarded by the bridge, so Home Assistant
+cannot open it or change a setting.
+
 ## Trusted origins
 
 Every URL in a request (pictures, videos, camera sources, dashboards) must be `http` or `https`,
