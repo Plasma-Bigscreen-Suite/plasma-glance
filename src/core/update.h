@@ -23,4 +23,31 @@ enum class UpdateDecision { UpToDate, SkipFailed, Install };
 // again.
 UpdateDecision decideUpdate(const QString &installed, const QString &latestTag, const QString &failedVersion);
 
+// What the updater did last, kept in <data dir>/update-state.json for its next run and for the
+// settings window. A release that was staged but could not be switched to is remembered here until
+// it is switched to, a release at least as new is installed, or it fails.
+inline constexpr auto kUpdateStateFile = "update-state.json";
+
+struct UpdateRecord {
+    // When the updater last ran (ISO 8601, UTC); empty: never.
+    QString checked;
+    // What it found or did, one line.
+    QString result;
+    // The release (tag, "v1.2.3") staged and waiting; empty: none.
+    QString staged;
+    // Why it waits.
+    QString reason;
+};
+
+QByteArray updateRecordToJson(const UpdateRecord &record);
+// Anything unreadable reads as an empty record; a staged value that is not a release is dropped.
+UpdateRecord parseUpdateRecord(const QByteArray &json);
+
+// The staged release still to be switched to: newer than `installed` and not the one that failed;
+// empty otherwise.
+QString waitingRelease(const UpdateRecord &record, const QString &installed, const QString &failedVersion);
+
+// The name of a release's directory under <data dir>/releases: the version without its "v".
+QString releaseDirectoryName(const QString &tag);
+
 } // namespace glance

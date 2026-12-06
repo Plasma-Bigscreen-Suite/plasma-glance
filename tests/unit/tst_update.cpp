@@ -68,6 +68,57 @@ private Q_SLOTS:
         QCOMPARE(decideUpdate(QStringLiteral("0.1.0"), QStringLiteral("v0.2.0"), QString()),
                  UpdateDecision::Install);
     }
+
+    void recordRoundTrip() {
+        UpdateRecord record;
+        record.checked = QStringLiteral("2026-12-06T04:41:00Z");
+        record.result = QStringLiteral("v0.2.0 is staged");
+        record.staged = QStringLiteral("v0.2.0");
+        record.reason = QStringLiteral("waiting until nothing is showing");
+        const UpdateRecord back = parseUpdateRecord(updateRecordToJson(record));
+        QCOMPARE(back.checked, record.checked);
+        QCOMPARE(back.result, record.result);
+        QCOMPARE(back.staged, record.staged);
+        QCOMPARE(back.reason, record.reason);
+        QVERIFY(updateRecordToJson(record).contains("\"staged\""));
+        QCOMPARE(QString::fromLatin1(kUpdateStateFile), QStringLiteral("update-state.json"));
+    }
+
+    void recordFromAnything() {
+        // Not JSON, not an object, wrong types, a staged value that is not a release: nothing.
+        for (const QByteArray &bytes :
+             {QByteArray(), QByteArray("not json"), QByteArray("[1]"),
+              QByteArray("{\"checked\": 1, \"result\": [], \"staged\": \"../../etc\", \"reason\": {}}")}) {
+            const UpdateRecord record = parseUpdateRecord(bytes);
+            QVERIFY(record.checked.isEmpty());
+            QVERIFY(record.result.isEmpty());
+            QVERIFY(record.staged.isEmpty());
+            QVERIFY(record.reason.isEmpty());
+        }
+        // A reason never comes without a staged release.
+        const UpdateRecord record = parseUpdateRecord("{\"reason\": \"busy\"}");
+        QVERIFY(record.reason.isEmpty());
+        // Overlong text is cut.
+        const UpdateRecord longOne =
+            parseUpdateRecord(QByteArray("{\"result\": \"") + QByteArray(1000, 'x') + QByteArray("\"}"));
+        QCOMPARE(longOne.result.size(), 200);
+    }
+
+    void waiting() {
+        UpdateRecord record;
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.1.0"), QString()), QString());
+        record.staged = QStringLiteral("v0.2.0");
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.1.0"), QString()), QStringLiteral("v0.2.0"));
+        // Installed since, by hand or by a later run.
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.2.0"), QString()), QString());
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.3.0"), QString()), QString());
+        // It failed its health check: never again.
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.1.0"), QStringLiteral("0.2.0")), QString());
+        QCOMPARE(waitingRelease(record, QStringLiteral("0.1.0"), QStringLiteral("0.1.5")),
+                 QStringLiteral("v0.2.0"));
+        QCOMPARE(releaseDirectoryName(QStringLiteral("v0.2.0")), QStringLiteral("0.2.0"));
+        QCOMPARE(releaseDirectoryName(QStringLiteral("0.2.0")), QStringLiteral("0.2.0"));
+    }
 };
 
 QTEST_GUILESS_MAIN(UpdateTest)

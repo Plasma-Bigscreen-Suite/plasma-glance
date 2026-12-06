@@ -1,5 +1,7 @@
 #include "update.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 
 #include <array>
@@ -58,6 +60,41 @@ UpdateDecision decideUpdate(const QString &installed, const QString &latestTag,
     if (!failedVersion.isEmpty() && number(latestTag) == number(failedVersion))
         return UpdateDecision::SkipFailed;
     return UpdateDecision::Install;
+}
+
+QByteArray updateRecordToJson(const UpdateRecord &record) {
+    const QJsonObject object{{QStringLiteral("checked"), record.checked},
+                             {QStringLiteral("result"), record.result},
+                             {QStringLiteral("staged"), record.staged},
+                             {QStringLiteral("reason"), record.reason}};
+    return QJsonDocument(object).toJson(QJsonDocument::Indented);
+}
+
+UpdateRecord parseUpdateRecord(const QByteArray &json) {
+    const QJsonObject object = QJsonDocument::fromJson(json).object();
+    const auto text = [&object](const char *key) {
+        return object.value(QLatin1String(key)).toString().left(200);
+    };
+    UpdateRecord record;
+    record.checked = text("checked");
+    record.result = text("result");
+    const QString staged = text("staged");
+    if (parse(staged) && !parse(staged)->dev) {
+        record.staged = staged;
+        record.reason = text("reason");
+    }
+    return record;
+}
+
+QString waitingRelease(const UpdateRecord &record, const QString &installed, const QString &failedVersion) {
+    if (record.staged.isEmpty() ||
+        decideUpdate(installed, record.staged, failedVersion) != UpdateDecision::Install)
+        return QString();
+    return record.staged;
+}
+
+QString releaseDirectoryName(const QString &tag) {
+    return number(tag);
 }
 
 } // namespace glance
