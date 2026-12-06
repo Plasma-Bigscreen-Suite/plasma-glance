@@ -224,7 +224,7 @@ QString SettingsController::valueText(const QString &key) const {
     if (key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Missing)
         return QStringLiteral("Not installed");
     if (key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Unknown)
-        return QStringLiteral("…");
+        return QStringLiteral("Unknown");
     const QJsonValue value = values().value(key);
     return value.isUndefined() ? QString() : labelOf(key, value);
 }
@@ -269,9 +269,13 @@ QVariantList SettingsController::rows() const {
     const QString waiting = m_updates.waiting();
     QVariantList rows;
     for (const Row &row : sectionRows()) {
-        const QString hint = row.key == QLatin1String("update_now") && !waiting.isEmpty()
-                                 ? QStringLiteral("Switch to the staged %1 now").arg(waiting)
-                                 : row.hint;
+        QString hint = row.hint;
+        if (row.key == QLatin1String("update_now") && !waiting.isEmpty())
+            hint = QStringLiteral("Switch to the staged %1 now").arg(waiting);
+        else if (row.key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Missing)
+            hint = QStringLiteral("The update timer is not installed here");
+        else if (row.key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Unknown)
+            hint = QStringLiteral("systemd has not said yet whether the update timer is on");
         const bool enabled =
             updates || (row.key != QLatin1String("auto_update") && row.key != QLatin1String("update_now"));
         rows.append(QVariantMap{{QStringLiteral("key"), row.key},

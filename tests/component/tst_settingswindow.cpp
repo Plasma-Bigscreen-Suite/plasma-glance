@@ -22,7 +22,7 @@ using glance::SettingsWindow;
 namespace {
 
 struct Fixture {
-    Fixture() : harness(1500, R"({"motion": "none"})") {
+    explicit Fixture(const QByteArray &settings = R"({"motion": "none"})") : harness(1500, settings) {
         QVERIFY(systemd.start());
         // The updater staged a release last night and could not switch to it.
         glance::UpdateRecord record;
@@ -309,6 +309,135 @@ private Q_SLOTS:
         key(view, Qt::Key_Escape);
         key(view, Qt::Key_Escape);
         QTRY_VERIFY(!f.window->view());
+    }
+
+    void nothingIsCutOffAtAnyEdgeMargin_data() {
+        QTest::addColumn<int>("overscan");
+        QTest::newRow("no margin") << 0;
+        QTest::newRow("default") << 5;
+        QTest::newRow("largest margin") << 15;
+    }
+
+    // On every page and sub-page, at the smallest, the default and the largest edge margin: no
+    // text is cut short, the focused item (outline and larger size) is whole inside its list, and
+    // the sections stay clear of the message line.
+    void nothingIsCutOffAtAnyEdgeMargin() {
+        QFETCH(int, overscan);
+        // Long entries, so that values and list labels have to wrap.
+        const QByteArray settings =
+            "{\"motion\": \"none\", \"overscan\": " + QByteArray::number(overscan / 100.0) +
+            ", \"trusted_origins\": [\"https://home-assistant.living-room.example.internal:8123\", "
+            "\"https://a.lan\"], \"cameras\": [\"camera.front_door_doorbell_high_resolution_stream\"]}";
+        Fixture f(settings);
+        QCOMPARE(qRound(f.harness.settings->settings().overscan * 100), overscan);
+        QQuickView *view = f.openView();
+        QVERIFY(view);
+        glance::SettingsController *model = f.window->model();
+        QQuickItem *root = view->rootObject();
+        auto *sections = root->findChild<QQuickItem *>(QStringLiteral("settingsSections"));
+        auto *rows = root->findChild<QQuickItem *>(QStringLiteral("settingsRows"));
+        auto *items = root->findChild<QQuickItem *>(QStringLiteral("settingsItems"));
+        auto *message = root->findChild<QQuickItem *>(QStringLiteral("settingsMessage"));
+        QVERIFY(sections && rows && items && message);
+        int checks = 0;
+        const auto check = [&](const QString &where) {
+            QTest::qWait(30);
+            ++checks;
+            static const QStringList kept{QStringLiteral("section 3"), QStringLiteral("trusted_origins"),
+                                          QStringLiteral("trusted_origins item 1"),
+                                          QStringLiteral("update_now")};
+            if (kept.contains(where))
+                shoot(view, QStringLiteral("margin-%1-%2")
+                                .arg(overscan)
+                                .arg(QString(where).replace(QLatin1Char(' '), QLatin1Char('-'))));
+            for (QQuickItem *item : root->findChildren<QQuickItem *>()) {
+                if (!item->inherits("QQuickText") || !item->isVisible())
+                    continue;
+                QVERIFY2(!item->property("truncated").toBool(),
+                         qPrintable(where + QStringLiteral(": ") + item->property("text").toString()));
+            }
+            const QRectF column = sections->mapRectToItem(root, sections->childrenRect());
+            QVERIFY2(column.bottom() <= message->y(), qPrintable(where));
+            for (QQuickItem *list : {rows, items}) {
+                auto *current = list->property("currentItem").value<QQuickItem *>();
+                if (!list->isVisible() || !current || !current->property("focused").toBool())
+                    continue;
+                const QRectF shown =
+                    current->mapRectToItem(list, QRectF(0, 0, current->width(), current->height()));
+                QVERIFY2(
+                    shown.left() >= -0.5 && shown.top() >= -0.5 && shown.right() <= list->width() + 0.5 &&
+                        shown.bottom() <= list->height() + 0.5,
+                    qPrintable(where + QStringLiteral(": focused item %1,%2 %3x%4 outside its list %5x%6")
+                                           .arg(shown.x())
+                                           .arg(shown.y())
+                                           .arg(shown.width())
+                                           .arg(shown.height())
+                                           .arg(list->width())
+                                           .arg(list->height())));
+            }
+        };
+        const auto press = [&](int k) { key(view, k); };
+        const auto goTo = [&](int section, int row) {
+            while (model->page() != QLatin1String("sections"))
+                press(Qt::Key_Escape);
+            for (int i = 0; i < 5; ++i)
+                press(Qt::Key_Up);
+            for (int i = 0; i < section; ++i)
+                press(Qt::Key_Down);
+            press(Qt::Key_Right);
+            for (int i = 0; i < row; ++i)
+                press(Qt::Key_Down);
+        };
+        // Every section, and every row of it.
+        for (int section = 0; section < model->sections().size(); ++section) {
+            check(QStringLiteral("section %1").arg(section));
+            press(Qt::Key_Right);
+            for (int row = 0; row < model->rows().size(); ++row) {
+                check(model->rows().at(row).toMap().value(QStringLiteral("key")).toString());
+                press(Qt::Key_Down);
+            }
+            press(Qt::Key_Escape);
+            press(Qt::Key_Down);
+        }
+        // Every kind of sub-page, and every item on it.
+        const auto walkItems = [&](const QString &where) {
+            for (int item = 0; item < model->items().size(); ++item) {
+                check(where + QStringLiteral(" item %1").arg(item));
+                press(Qt::Key_Down);
+            }
+        };
+        const QList<std::tuple<int, int, QString>> pages{
+            {0, 0, QStringLiteral("default_position")}, {0, 1, QStringLiteral("default_duration")},
+            {1, 0, QStringLiteral("motion")},           {1, 1, QStringLiteral("overscan")},
+            {1, 2, QStringLiteral("text_scale")},       {2, 0, QStringLiteral("trusted_origins")},
+            {2, 1, QStringLiteral("cameras")},          {4, 2, QStringLiteral("reset_all")}};
+        for (const auto &[section, row, name] : pages) {
+            goTo(section, row);
+            press(Qt::Key_Return);
+            QVERIFY2(model->page() != QLatin1String("rows"), qPrintable(name));
+            walkItems(name);
+        }
+        // A confirmation from a list, the text entry, and the longest messages.
+        goTo(2, 0);
+        press(Qt::Key_Return);
+        press(Qt::Key_Down);
+        press(Qt::Key_Return);
+        QCOMPARE(model->page(), QStringLiteral("confirm"));
+        walkItems(QStringLiteral("remove"));
+        goTo(2, 0);
+        press(Qt::Key_Return);
+        press(Qt::Key_Return);
+        QCOMPARE(model->page(), QStringLiteral("entry"));
+        check(QStringLiteral("entry"));
+        type(view, QStringLiteral("not an origin"));
+        press(Qt::Key_Return);
+        QVERIFY(!model->message().isEmpty());
+        check(QStringLiteral("entry refused"));
+        goTo(3, 1);
+        press(Qt::Key_Return);
+        QTRY_VERIFY(!model->message().isEmpty());
+        check(QStringLiteral("update now"));
+        QVERIFY(checks > 60);
     }
 
     void iconsNeverLeaveAHole() {
