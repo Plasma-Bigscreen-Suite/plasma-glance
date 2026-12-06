@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Glance Settings
+Comment=Notifications, cameras and the TV controls on this television
+Icon=preferences-desktop-notification
+Exec=@BIN@/plasma-glance settings
+Categories=Settings;

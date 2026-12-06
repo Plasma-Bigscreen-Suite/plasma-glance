@@ -7,6 +7,8 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 
+#include <functional>
+
 namespace glance {
 
 class GlanceService;
@@ -41,6 +43,25 @@ private:
     GlanceService *m_service;
     QDBusConnection m_bus;
     QString m_version;
+};
+
+// org.bigscreen.Glance.Local on the same object: what the television's own user interface asks of
+// Glance and the bridge does not forward. OpenSettings() shows the settings window, or answers the
+// error org.bigscreen.Glance.Error.Locked while the session is locked.
+class LocalAdaptor : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.bigscreen.Glance.Local")
+
+public:
+    // `openSettings` shows the window and says whether it could.
+    LocalAdaptor(QObject *service, const QDBusConnection &bus, std::function<bool()> openSettings);
+
+public Q_SLOTS:
+    void OpenSettings(const QDBusMessage &message);
+
+private:
+    QDBusConnection m_bus;
+    std::function<bool()> m_openSettings;
 };
 
 enum class Registration { Registered, NameTaken, Failed };

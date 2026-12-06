@@ -51,6 +51,7 @@ What is installed:
 ~/.config/systemd/user/plasma-glance-update.{service,timer}
 ~/.local/share/dbus-1/services/org.bigscreen.Glance.service
 ~/.local/share/applications/plasma-glance-url.desktop   handles plasma-glance:// links
+~/.local/share/applications/plasma-glance.desktop       Glance Settings in the application list
 ~/.config/plasma-glance/settings.json              yours; the installer never writes it
 ```
 
@@ -82,11 +83,15 @@ plasma-glance show --camera camera.front_door --mode interactive
 plasma-glance open --experience tv-controls
 plasma-glance dismiss --all
 plasma-glance state
+plasma-glance settings
 ```
+
+**Glance Settings**, in the application list or `plasma-glance settings`, is a window for the
+remote: the status, every setting, the nightly update, a test notification and the TV controls.
 
 - [docs/commands.md](docs/commands.md): every command and option, and the D-Bus requests.
 - [docs/deep-links.md](docs/deep-links.md): `plasma-glance://` links.
-- [docs/settings.md](docs/settings.md): `settings.json`.
+- [docs/settings.md](docs/settings.md): the settings window and `settings.json`.
 - [docs/security.md](docs/security.md): trusted origins, the lock, logs, links, downloads.
 - [docs/home-assistant.md](docs/home-assistant.md): Home Assistant and remote-button examples.
 
@@ -119,8 +124,10 @@ What has been checked, and where. Anything not listed has not been checked.
 | `install.sh` and `get.sh` (options, rollback, checksum failures) with stubbed system tools | both | all pass |
 | Release packaging, then both install paths (prebuilt and from source) into a scratch home | GitHub Actions | pass |
 | The suite's contract kit against the built service | GitHub Actions | one check open (see the pull request) |
+| The settings window, walked with remote keys only and rendered at 1920x1080 (offscreen) | KDE neon test machine | all pass |
 
-Not yet checked on a television: anything drawn on its real screen (no overlay has been shown on
+Not yet checked on a television: the settings window on the real screen with the remote and the
+on-screen keyboard, anything drawn on its real screen (no overlay has been shown on
 a real display), the install one-liner from a published release, the nightly update, a link opened
 from a browser, a real camera stream, Home Assistant, the remote, audio, and the `dashboard`
 build.

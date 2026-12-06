@@ -24,8 +24,9 @@ public:
     using QObject::QObject;
     virtual QWindow *window() = 0;
     virtual QSize screenSize() const = 0;
+    // `textScale`: the text_scale setting, a factor on the text of the view.
     virtual void setContent(ContentProvider *provider, const ShowSpec &spec, Presentation presentation,
-                            int motionMs) = 0;
+                            int motionMs, double textScale) = 0;
     virtual void clearContent() = 0;
     virtual void show() = 0;
     virtual void hide() = 0;
@@ -48,10 +49,11 @@ class PresentationModel : public QObject {
     Q_PROPERTY(bool fullscreen READ fullscreen NOTIFY changed)
     Q_PROPERTY(double scale READ scale NOTIFY changed)
     Q_PROPERTY(QString position READ position NOTIFY changed)
+    Q_PROPERTY(double textScale READ textScale NOTIFY changed)
 
 public:
     using QObject::QObject;
-    void set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale);
+    void set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale, double textScale);
 
     QString title() const { return m_title; }
     int radius() const { return m_radius; }
@@ -61,6 +63,7 @@ public:
     bool fullscreen() const { return m_fullscreen; }
     double scale() const { return m_scale; }
     QString position() const { return m_position; }
+    double textScale() const { return m_textScale; }
 
 Q_SIGNALS:
     void changed();
@@ -74,6 +77,7 @@ private:
     bool m_fullscreen = false;
     double m_scale = 1.0;
     QString m_position = QStringLiteral("top_right");
+    double m_textScale = 1.0;
 };
 
 class QuickOverlayWindow : public OverlayWindow {
@@ -85,8 +89,8 @@ public:
 
     QWindow *window() override;
     QSize screenSize() const override;
-    void setContent(ContentProvider *provider, const ShowSpec &spec, Presentation presentation,
-                    int motionMs) override;
+    void setContent(ContentProvider *provider, const ShowSpec &spec, Presentation presentation, int motionMs,
+                    double textScale) override;
     void clearContent() override;
     void show() override;
     void hide() override;

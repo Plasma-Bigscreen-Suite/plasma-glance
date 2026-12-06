@@ -168,6 +168,32 @@ private Q_SLOTS:
         QVERIFY(!result.request.arguments.contains(QStringLiteral("id")));
     }
 
+    void showDefaultsComeFromTheSettings() {
+        ParseContext context{{kHa}, &m_registry};
+        context.defaultPosition = QStringLiteral("bottom_left");
+        context.defaultDuration = 0;
+        context.defaultPauseMedia = true;
+        ParseResult result = parseRequest(json(show(cameraContent())), context);
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.position, QStringLiteral("bottom_left"));
+        QCOMPARE(result.request.show.duration, 0);
+        QVERIFY(result.request.show.pauseMedia);
+        // What the request says wins.
+        result =
+            parseRequest(json(show(cameraContent(), {{QStringLiteral("position"), QStringLiteral("center")},
+                                                     {QStringLiteral("duration"), 5},
+                                                     {QStringLiteral("pause_media"), false}})),
+                         context);
+        QCOMPARE(result.request.show.position, QStringLiteral("center"));
+        QCOMPARE(result.request.show.duration, 5);
+        QVERIFY(!result.request.show.pauseMedia);
+        // An experience keeps its own placement and policy.
+        result = parseRequest(json(open(QStringLiteral("tv-controls"))), context);
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.position, QStringLiteral("center"));
+        QCOMPARE(result.request.show.duration, 0);
+    }
+
     void showEveryOption() {
         const QJsonObject extra{{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
                                 {QStringLiteral("position"), QStringLiteral("bottom_left")},

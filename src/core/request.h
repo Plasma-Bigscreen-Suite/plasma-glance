@@ -84,6 +84,10 @@ struct Request {
 struct ParseContext {
     QStringList trustedOrigins;
     const ExperienceRegistry *registry = nullptr;
+    // What a `show` gets for the arguments it leaves out (the settings' defaults).
+    QString defaultPosition = QStringLiteral("top_right");
+    int defaultDuration = 30;
+    bool defaultPauseMedia = false;
 };
 
 struct ParseResult {

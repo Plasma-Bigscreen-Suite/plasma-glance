@@ -6,6 +6,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
     readonly property real unit: Math.min(width / 540, 1.6)
 
     Column {
@@ -18,7 +20,7 @@ Item {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: "#ffffff"
-            font.pixelSize: 32 * view.unit
+            font.pixelSize: 32 * view.unit * view.textScale
             font.bold: true
             text: view.provider.title
         }
@@ -41,7 +43,7 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     color: "#c8ffffff"
-                    font.pixelSize: 26 * view.unit
+                    font.pixelSize: 26 * view.unit * view.textScale
                     text: row.modelData.label
                 }
 
@@ -53,7 +55,7 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideLeft
                     color: "#ffffff"
-                    font.pixelSize: 26 * view.unit
+                    font.pixelSize: 26 * view.unit * view.textScale
                     font.bold: true
                     text: row.modelData.value + (row.modelData.unit.length > 0 ? " " + row.modelData.unit : "")
                 }

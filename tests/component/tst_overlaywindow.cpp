@@ -72,7 +72,7 @@ private Q_SLOTS:
         spec.opacity = 0.8;
         spec.position = QStringLiteral("bottom_left");
         spec.animation = QStringLiteral("slide");
-        model.set(spec, Presentation::Passive, 200, 2.0);
+        model.set(spec, Presentation::Passive, 200, 2.0, 1.25);
         QCOMPARE(changed.size(), 1);
         QCOMPARE(model.title(), QStringLiteral("Door"));
         QCOMPARE(model.radius(), 12);
@@ -82,9 +82,10 @@ private Q_SLOTS:
         QVERIFY(!model.fullscreen());
         QCOMPARE(model.scale(), 2.0);
         QCOMPARE(model.position(), QStringLiteral("bottom_left"));
+        QCOMPARE(model.textScale(), 1.25);
         // Fullscreen is square and opaque; "none" never animates.
         spec.animation = QStringLiteral("none");
-        model.set(spec, Presentation::Fullscreen, 200, 1.0);
+        model.set(spec, Presentation::Fullscreen, 200, 1.0, 1.0);
         QCOMPARE(model.radius(), 0);
         QCOMPARE(model.opacity(), 1.0);
         QCOMPARE(model.motionMs(), 0);
@@ -97,7 +98,7 @@ private Q_SLOTS:
         provider.start();
         ShowSpec spec;
         spec.content = notification();
-        window.setContent(&provider, spec, Presentation::Passive, 0);
+        window.setContent(&provider, spec, Presentation::Passive, 0, 1.5);
         QQuickItem *root = window.view()->rootObject();
         QCOMPARE(root->property("provider").value<QObject *>(), &provider);
         window.view()->resize(540, 200);
@@ -116,7 +117,7 @@ private Q_SLOTS:
         TextProvider sensorProvider(sensor);
         sensorProvider.start();
         spec.content = sensor;
-        window.setContent(&sensorProvider, spec, Presentation::Fullscreen, 150);
+        window.setContent(&sensorProvider, spec, Presentation::Fullscreen, 150, 1.0);
         QVERIFY(window.model()->fullscreen());
         QTest::qWait(50);
         window.hide();
@@ -211,7 +212,7 @@ private Q_SLOTS:
         KeyProvider provider(notification());
         ShowSpec spec;
         spec.content = notification();
-        window.setContent(&provider, spec, Presentation::Interactive, 0);
+        window.setContent(&provider, spec, Presentation::Interactive, 0, 1.0);
         // The provider consumes Return; back keys go one step back; anything else passes.
         QVERIFY(sendKey(window.view(), Qt::Key_Return));
         QCOMPARE(back.size(), 0);

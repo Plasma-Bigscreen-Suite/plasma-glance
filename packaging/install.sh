@@ -99,7 +99,8 @@ done
 if [ "$uninstall" = 1 ]; then
     systemctl --user disable --now plasma-glance-update.timer plasma-glance.service 2>/dev/null || true
     rm -f "$units/plasma-glance.service" "$units/plasma-glance-update.service" "$units/plasma-glance-update.timer" \
-        "$dbus_dir/org.bigscreen.Glance.service" "$apps_dir/plasma-glance-url.desktop" "$bin/plasma-glance"
+        "$dbus_dir/org.bigscreen.Glance.service" "$apps_dir/plasma-glance-url.desktop" "$apps_dir/plasma-glance.desktop" \
+        "$bin/plasma-glance"
     rm -rf "$data"
     systemctl --user daemon-reload 2>/dev/null || true
     say "Plasma Glance is removed. Its settings in ${XDG_CONFIG_HOME:-$HOME/.config}/plasma-glance were kept."
@@ -238,6 +239,13 @@ render() {
         >"$dbus_dir/org.bigscreen.Glance.service"
     sed -e "s|@BIN@|$bin|g" "$from/share/plasma-glance/applications/plasma-glance-url.desktop.in" \
         >"$apps_dir/plasma-glance-url.desktop"
+    # The launcher entry of the settings window; a release older than it has none.
+    if [ -f "$from/share/plasma-glance/applications/plasma-glance.desktop.in" ]; then
+        sed -e "s|@BIN@|$bin|g" "$from/share/plasma-glance/applications/plasma-glance.desktop.in" \
+            >"$apps_dir/plasma-glance.desktop"
+    else
+        rm -f "$apps_dir/plasma-glance.desktop"
+    fi
 }
 
 switch_to() {

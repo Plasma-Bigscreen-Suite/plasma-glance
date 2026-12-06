@@ -32,4 +32,22 @@ ClientResult runExecute(const QDBusConnection &bus, QJsonObject request, int tim
     return result;
 }
 
+ClientResult runOpenSettings(const QDBusConnection &bus, int timeoutMs) {
+    const QDBusMessage message = QDBusMessage::createMethodCall(
+        QStringLiteral("org.bigscreen.Glance"), QStringLiteral("/org/bigscreen/Glance"),
+        QStringLiteral("org.bigscreen.Glance.Local"), QStringLiteral("OpenSettings"));
+    const QDBusMessage reply = bus.call(message, QDBus::Block, timeoutMs);
+    ClientResult result;
+    if (reply.type() == QDBusMessage::ReplyMessage) {
+        result.exitCode = 0;
+    } else if (reply.errorName() == QLatin1String("org.bigscreen.Glance.Error.Locked")) {
+        result.exitCode = 1;
+        result.error = QStringLiteral("locked: ") + reply.errorMessage();
+    } else {
+        result.error =
+            QStringLiteral("plasma-glance is not running or did not answer (%1)").arg(reply.errorName());
+    }
+    return result;
+}
+
 } // namespace glance::cli

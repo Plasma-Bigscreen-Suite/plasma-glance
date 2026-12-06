@@ -5,6 +5,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
     readonly property real unit: height > 0 ? Math.min(width / 540, 1.6) * 1.0 : 1
 
     Row {
@@ -30,7 +32,7 @@ Item {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: "#ffffff"
-                font.pixelSize: 34 * view.unit
+                font.pixelSize: 34 * view.unit * view.textScale
                 font.bold: true
                 text: view.provider.title
             }
@@ -43,7 +45,7 @@ Item {
                 maximumLineCount: 3
                 elide: Text.ElideRight
                 color: "#d8ffffff"
-                font.pixelSize: 26 * view.unit
+                font.pixelSize: 26 * view.unit * view.textScale
                 text: view.provider.message
             }
         }

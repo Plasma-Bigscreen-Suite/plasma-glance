@@ -7,6 +7,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
     readonly property real unit: Math.min(width / 1920, height / 1080) * 1.5
     readonly property var focused: {
         if (!view.provider || view.provider.rows.length === 0)
@@ -30,7 +32,7 @@ Item {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: "#ffffff"
-            font.pixelSize: 34 * view.unit
+            font.pixelSize: 34 * view.unit * view.textScale
             text: view.provider ? view.provider.nowPlaying : ""
         }
 
@@ -48,7 +50,7 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     color: "#b3ffffff"
-                    font.pixelSize: 24 * view.unit
+                    font.pixelSize: 24 * view.unit * view.textScale
                     text: row.modelData.title
                 }
 
@@ -93,7 +95,7 @@ Item {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: "#ffffff"
-                                    font.pixelSize: 22 * view.unit
+                                    font.pixelSize: 22 * view.unit * view.textScale
                                     text: button.modelData.label
                                 }
                             }
@@ -112,7 +114,7 @@ Item {
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
         color: "#ffffff"
-        font.pixelSize: 26 * view.unit
+        font.pixelSize: 26 * view.unit * view.textScale
         text: {
             if (!view.provider)
                 return "";

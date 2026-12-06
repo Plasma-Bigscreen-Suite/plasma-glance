@@ -4,6 +4,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace glance {
@@ -32,6 +34,32 @@ QString SettingsStore::defaultDirectory() {
 
 QString SettingsStore::path() const {
     return m_directory + QStringLiteral("/settings.json");
+}
+
+bool SettingsStore::save(const Settings &settings) {
+    QJsonObject object;
+    QFile current(path());
+    if (current.open(QIODevice::ReadOnly) && current.size() <= kMaxSettingsBytes)
+        object = QJsonDocument::fromJson(current.readAll()).object();
+    const QJsonObject values = settingsToJson(settings);
+    const QJsonObject defaults = settingsToJson(Settings());
+    for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+        if (it.value() == defaults.value(it.key()))
+            object.remove(it.key());
+        else
+            object.insert(it.key(), it.value());
+    }
+    QSaveFile file(path());
+    const bool written = file.open(QIODevice::WriteOnly) &&
+                         file.write(QJsonDocument(object).toJson(QJsonDocument::Indented)) >= 0 &&
+                         file.commit();
+    if (!written) {
+        qCWarning(lcService) << "cannot write the settings";
+        return false;
+    }
+    qCInfo(lcService) << "settings saved";
+    reload();
+    return true;
 }
 
 void SettingsStore::reload() {

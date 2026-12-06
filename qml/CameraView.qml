@@ -6,6 +6,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
     readonly property real unit: Math.min(width / 540, 1.6)
 
     onProviderChanged: if (view.provider) view.provider.sink = output.videoSink
@@ -32,7 +34,7 @@ Item {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: "#ffffff"
-            font.pixelSize: 24 * view.unit
+            font.pixelSize: 24 * view.unit * view.textScale
             text: view.provider ? view.provider.title : ""
         }
     }

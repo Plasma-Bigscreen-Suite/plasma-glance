@@ -107,6 +107,12 @@ private Q_SLOTS:
                 readFile(s->home() + QStringLiteral("/.local/share/applications/plasma-glance-url.desktop")))
                 .contains(QStringLiteral("Exec=") + s->home() +
                           QStringLiteral("/.local/bin/plasma-glance %u")));
+        const QString launcher = QString::fromUtf8(
+            readFile(s->home() + QStringLiteral("/.local/share/applications/plasma-glance.desktop")));
+        QVERIFY(launcher.contains(QStringLiteral("Name=Glance Settings\n")));
+        QVERIFY(launcher.contains(QStringLiteral("Categories=Settings;\n")));
+        QVERIFY(launcher.contains(QStringLiteral("Exec=") + s->home() +
+                                  QStringLiteral("/.local/bin/plasma-glance settings\n")));
         QCOMPARE(QFileInfo(s->home() + QStringLiteral("/.local/bin/plasma-glance")).symLinkTarget(),
                  s->data() + QStringLiteral("/current/bin/plasma-glance"));
         QVERIFY(QFile::exists(s->data() + QStringLiteral("/get.sh")));
@@ -259,12 +265,30 @@ private Q_SLOTS:
         QVERIFY(result.err.contains(QStringLiteral("going back to 0.1.0")));
         QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));
         QCOMPARE(readFile(s->data() + QStringLiteral("/failed-version")), QByteArray("0.2.0\n"));
+        QVERIFY(
+            QFile::exists(s->home() + QStringLiteral("/.local/share/applications/plasma-glance.desktop")));
         QCOMPARE(s->count(QStringLiteral("systemctl --user restart plasma-glance.service")), 2);
         QCOMPARE(QFileInfo(s->home() + QStringLiteral("/.local/bin/plasma-glance")).symLinkTarget(),
                  s->data() + QStringLiteral("/current/bin/plasma-glance"));
         // A later good install clears the mark.
         QCOMPARE(install(release()).exitCode, 0);
         QVERIFY(!QFile::exists(s->data() + QStringLiteral("/failed-version")));
+    }
+
+    void rollbackToAReleaseWithoutTheSettingsEntry() {
+        QCOMPARE(install(release(QStringLiteral("0.1.0"))).exitCode, 0);
+        // A release from before the settings window has no launcher entry.
+        QVERIFY(QFile::remove(
+            s->data() +
+            QStringLiteral("/releases/0.1.0/share/plasma-glance/applications/plasma-glance.desktop.in")));
+        QProcessEnvironment env;
+        env.insert(QStringLiteral("STUB_STATE"), QStringLiteral("down"));
+        QCOMPARE(install(release(), {}, env).exitCode, 1);
+        QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));
+        QVERIFY(
+            !QFile::exists(s->home() + QStringLiteral("/.local/share/applications/plasma-glance.desktop")));
+        QVERIFY(QFile::exists(s->home() +
+                              QStringLiteral("/.local/share/applications/plasma-glance-url.desktop")));
     }
 
     void firstInstallHealthFailure() {
@@ -307,6 +331,8 @@ private Q_SLOTS:
         QVERIFY(!QFileInfo::exists(s->home() + QStringLiteral("/.local/bin/plasma-glance")));
         QVERIFY(!QFile::exists(s->home() +
                                QStringLiteral("/.local/share/dbus-1/services/org.bigscreen.Glance.service")));
+        QVERIFY(
+            !QFile::exists(s->home() + QStringLiteral("/.local/share/applications/plasma-glance.desktop")));
         QVERIFY(QFile::exists(s->home() + QStringLiteral("/.config/plasma-glance/settings.json")));
         QVERIFY(result.out.contains(QStringLiteral("were kept")));
     }
