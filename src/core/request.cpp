@@ -357,6 +357,9 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     const bool text =
         spec.content.type == QLatin1String("notification") || spec.content.type == QLatin1String("sensor");
     static const QRegularExpression key(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
+    spec.position = context.defaultPosition;
+    spec.duration = context.defaultDuration;
+    spec.pauseMedia = context.defaultPauseMedia;
     spec.presentation =
         presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.first()));
     spec.position = fields.choice(QStringLiteral("position"),

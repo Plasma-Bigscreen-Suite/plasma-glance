@@ -10,13 +10,17 @@
 #include "presenter.h"
 #include "provider.h"
 #include "settingsstore.h"
+#include "settingswindow.h"
 #include "surface.h"
 #include "unixsignals.h"
+#include "updatetimer.h"
+#include "updatetriggers.h"
 
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
 #include <QRandomGenerator>
+#include <QStandardPaths>
 
 #include <cstdio>
 
@@ -50,7 +54,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (arguments == QStringList{QStringLiteral("--self-check")})
-        return runSelfCheck(builtinViews(kWebEngine), QStringLiteral(GLANCE_VERSION), stdout, stderr);
+        return runSelfCheck(builtinViews(kWebEngine) << QStringLiteral("Settings.qml"),
+                            QStringLiteral(GLANCE_VERSION), stdout, stderr);
     if (!arguments.isEmpty()) {
         std::fprintf(stderr, "Usage: plasma-glance-service [--version | --self-check]\n");
         return 2;
@@ -98,6 +103,17 @@ int main(int argc, char **argv) {
                           QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16)});
     service = &glance;
     new DBusAdaptor(&glance, bus, QStringLiteral(GLANCE_VERSION));
+    UpdateTimer updates(bus, 5000,
+                        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+                            QStringLiteral("/plasma-glance"),
+                        QStringLiteral(GLANCE_VERSION));
+    UpdateTriggers updateTriggers(updates, QDBusConnection::systemBus(), clock);
+    QObject::connect(&glance, &GlanceService::stateNameChanged, &updateTriggers,
+                     &UpdateTriggers::glanceStateChanged);
+    SettingsWindow settingsWindow(settings, glance, bridge, updates, lock);
+    const auto openSettings = [&settingsWindow] { return settingsWindow.open(); };
+    const auto closeSettings = [&settingsWindow] { settingsWindow.close(); };
+    new LocalAdaptor(&glance, bus, openSettings, closeSettings);
     const Registration registration = registerOnBus(bus, &glance);
     if (registration != Registration::Registered)
         return reportRegistration(registration, stdout, stderr);

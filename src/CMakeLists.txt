@@ -27,6 +27,7 @@ add_library(glance_service_lib STATIC
     service/controlsbackend.cpp
     service/dbusadaptor.cpp
     service/glanceservice.cpp
+    service/iconimages.cpp
     service/layershellsurface.cpp
     service/lockmonitor.cpp
     service/logging.cpp
@@ -45,9 +46,13 @@ add_library(glance_service_lib STATIC
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp
     service/providers/videoprovider.cpp
+    service/settingscontroller.cpp
     service/settingsstore.cpp
+    service/settingswindow.cpp
     service/surface.cpp
     service/unixsignals.cpp
+    service/updatetimer.cpp
+    service/updatetriggers.cpp
 )
 target_include_directories(glance_service_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/service)
 target_link_libraries(glance_service_lib PUBLIC

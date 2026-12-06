@@ -10,6 +10,14 @@ of the suite, the session bus is trusted as that user. No command takes a shell 
 path or code, and nothing private (tokens, signed URLs) is returned by `get_state`. Glance listens
 on no network port.
 
+## The settings window
+
+The settings window belongs to the same user and asks for nothing more: it changes
+`settings.json` through the same checks as the file, and switches the nightly update through the
+user's own systemd. It does not open while the session is locked and closes when it locks.
+`org.bigscreen.Glance.Local` (which opens it) is not forwarded by the bridge, so Home Assistant
+cannot open it or change a setting.
+
 ## Trusted origins
 
 Every URL in a request (pictures, videos, camera sources, dashboards) must be `http` or `https`,
@@ -70,4 +78,9 @@ GitHub account: `SHA256SUMS` comes from the same place as the files it lists, so
 in a release is the trust placed in this repository and HTTPS to GitHub.
 
 A new release is checked before it is switched to; if the service does not come up, the previous
-release is put back and the failed one is never tried again.
+release is put back and the failed one is never tried again. A release that had to wait is
+switched to later from the copy staged under `~/.local/share/plasma-glance/releases/`, which was
+checked against `SHA256SUMS` when it was downloaded; it is not downloaded again. The Glance
+service only starts `plasma-glance-update.service` through the user's systemd (on wake from
+suspend, and when it becomes idle while a release waits); it listens to logind on the system bus
+and calls nothing there.

@@ -73,6 +73,37 @@ private Q_SLOTS:
         h.reset();
     }
 
+    void openSettingsOnTheLocalInterface() {
+        bool open = true;
+        int calls = 0;
+        int closes = 0;
+        new glance::LocalAdaptor(
+            h->service.get(), QDBusConnection::sessionBus(),
+            [&] {
+                ++calls;
+                return open;
+            },
+            [&] { ++closes; });
+        const auto call = [this](const QString &interface,
+                                 const QString &method = QStringLiteral("OpenSettings")) {
+            return callAsync(client, QDBusMessage::createMethodCall(QLatin1String(glance::kGlanceService),
+                                                                    QLatin1String(glance::kGlancePath),
+                                                                    interface, method));
+        };
+        QCOMPARE(call(QStringLiteral("org.bigscreen.Glance.Local"), QStringLiteral("CloseSettings")).type(),
+                 QDBusMessage::ReplyMessage);
+        QCOMPARE(closes, 1);
+        QCOMPARE(call(QStringLiteral("org.bigscreen.Glance.Local")).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(calls, 1);
+        open = false;
+        const QDBusMessage locked = call(QStringLiteral("org.bigscreen.Glance.Local"));
+        QCOMPARE(locked.errorName(), QStringLiteral("org.bigscreen.Glance.Error.Locked"));
+        QCOMPARE(locked.errorMessage(), QStringLiteral("the session is locked"));
+        // Not on the interface the bridge forwards to.
+        QCOMPARE(call(QLatin1String(glance::kGlanceService)).type(), QDBusMessage::ErrorMessage);
+        QCOMPARE(calls, 2);
+    }
+
     void properties() {
         QCOMPARE(busProperty(client, QStringLiteral("Protocol")).toUInt(), 1u);
         QCOMPARE(busProperty(client, QStringLiteral("Version")).toString(), QStringLiteral("1.2.3"));

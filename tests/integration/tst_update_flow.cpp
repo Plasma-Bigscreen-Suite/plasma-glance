@@ -4,6 +4,8 @@
 #include "stubhome.h"
 
 #include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 using namespace testing;
 
@@ -106,6 +108,31 @@ private Q_SLOTS:
         s->env.insert(QStringLiteral("STUB_GLANCE_STATE"), QStringLiteral("fullscreen"));
         QCOMPARE(update(QStringLiteral("v0.2.0")).exitCode, 75);
         QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));
+    }
+
+    void staysStagedAndSwitchesLaterWithoutTheNetwork() {
+        publish(QStringLiteral("0.2.0"));
+        s->env.insert(QStringLiteral("STUB_GLANCE_STATE"), QStringLiteral("passive"));
+        QCOMPARE(update(QStringLiteral("v0.2.0")).exitCode, 75);
+        const QJsonObject staged =
+            QJsonDocument::fromJson(readFile(s->data() + QStringLiteral("/update-state.json"))).object();
+        QCOMPARE(staged.value(QStringLiteral("staged")).toString(), QStringLiteral("v0.2.0"));
+        QCOMPARE(staged.value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("waiting until nothing is showing"));
+        // Later (wake, idle, the next session), offline: the staged copy is switched to.
+        s->env.insert(QStringLiteral("STUB_GLANCE_STATE"), QStringLiteral("idle"));
+        QVERIFY(QDir(releases()).removeRecursively());
+        s->clearLog();
+        const ScriptResult result = update(QStringLiteral("v0.2.0"));
+        QCOMPARE(result.exitCode, 0);
+        QVERIFY(result.out.contains(QStringLiteral("to the staged v0.2.0")));
+        QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.2.0"));
+        QCOMPARE(s->count(QStringLiteral("curl")), 0);
+        QVERIFY(s->logged(QStringLiteral("systemctl --user restart plasma-glance.service")));
+        const QJsonObject done =
+            QJsonDocument::fromJson(readFile(s->data() + QStringLiteral("/update-state.json"))).object();
+        QCOMPARE(done.value(QStringLiteral("staged")).toString(), QString());
+        QCOMPARE(done.value(QStringLiteral("result")).toString(), QStringLiteral("Updated to v0.2.0"));
     }
 };
 

@@ -18,6 +18,7 @@ plasma-glance COMMAND [OPTIONS]
 | `dismiss` | `--overlay ID`, `--all` |
 | `toggle` | none |
 | `state` | none: prints the `get_state` reply |
+| `settings` | `--close` (optional): opens the settings window on the television, or closes it ([settings.md](settings.md)) |
 | `update` | none: installs a newer release, if there is one |
 | `version` | none |
 | `help` | none |
@@ -29,8 +30,8 @@ Show options:
 | `--title TEXT` | with `--camera`, `--image`, `--video` |
 | `--message TEXT`, `--icon NAME` | with `--notify` only (`NAME` is a freedesktop icon name) |
 | `--mode` | `passive` (default), `interactive`, `fullscreen` |
-| `--position` | `top_right` (default), `top_left`, `bottom_right`, `bottom_left`, `center` |
-| `--duration SECONDS` | 0..3600, 0 = until dismissed (default 30) |
+| `--position` | `top_right`, `top_left`, `bottom_right`, `bottom_left`, `center` (default: the `default_position` setting, `top_right`) |
+| `--duration SECONDS` | 0..3600, 0 = until dismissed (default: the `default_duration` setting, 30) |
 | `--priority N` | 0..100 (default 50) |
 | `--key KEY` | 1..64 of `a-z 0-9 _ . -`; a later `show` with the same key replaces it in place |
 
@@ -39,7 +40,11 @@ An option's value may also follow `=` (`--mode=fullscreen`). Every option may be
 The command prints Glance's JSON reply. Exit status: 0 when Glance accepted the request, 1 when it
 refused it or did not answer (the reason is printed on standard error as `code: message`), 2 when
 the command line itself is wrong. `update` exits 0 when it installed a release or there was none
-newer, 75 when the television was busy and the new release stays staged, and 1 on failure.
+newer, 75 when the television was busy and the new release stays staged (it is recorded in
+`update-state.json` and switched to by a later run), and 1 on failure.
+`settings` exits 0 when the window is shown, 1 while the session is locked and 3 when Glance is
+not reachable. `settings --close` exits 0 when the window is closed or was not open, and 3 when
+Glance is not reachable.
 
 Examples:
 
@@ -97,3 +102,9 @@ accepts exactly that and nothing more. The command line offers a subset: sensor 
 available only through `Execute`.
 
 A request repeated with the same `id` returns the first reply and does nothing again.
+
+A second interface on the same object, `org.bigscreen.Glance.Local`, has two methods.
+`OpenSettings()` shows the settings window (or raises it), and answers the error
+`org.bigscreen.Glance.Error.Locked` while the session is locked; `plasma-glance settings` calls
+it. `CloseSettings()` closes the window and does nothing when it is not open; `plasma-glance
+settings --close` calls it. The bridge forwards neither.

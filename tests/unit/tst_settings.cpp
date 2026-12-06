@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QTest>
 
 using namespace glance;
@@ -63,6 +65,107 @@ private Q_SLOTS:
             parseSettings("{\"trusted_origins\": " + origins + "], \"cameras\": " + cameras + "]}");
         QCOMPARE(settings.trustedOrigins.size(), 32);
         QCOMPARE(settings.cameras.size(), 12);
+    }
+
+    void showDefaultsAndTextScale() {
+        Settings settings = parseSettings("{}");
+        QCOMPARE(settings.defaultPosition, QStringLiteral("top_right"));
+        QCOMPARE(settings.defaultDuration, 30);
+        QVERIFY(!settings.defaultPauseMedia);
+        QCOMPARE(settings.textScale, 1.0);
+        settings = parseSettings(R"({"default_position": "bottom_left", "default_duration": 0,
+                                     "default_pause_media": true, "text_scale": 1.25})");
+        QCOMPARE(settings.defaultPosition, QStringLiteral("bottom_left"));
+        QCOMPARE(settings.defaultDuration, 0);
+        QVERIFY(settings.defaultPauseMedia);
+        QCOMPARE(settings.textScale, 1.25);
+        QVERIFY(settings.warnings.isEmpty());
+        // Wrong values keep the default, each with a warning; a boolean is never a number.
+        settings = parseSettings(R"({"default_position": "middle", "default_duration": 12.5,
+                                     "default_pause_media": "yes", "text_scale": 2})");
+        QCOMPARE(settings.defaultPosition, QStringLiteral("top_right"));
+        QCOMPARE(settings.defaultDuration, 30);
+        QVERIFY(!settings.defaultPauseMedia);
+        QCOMPARE(settings.textScale, 1.0);
+        QCOMPARE(settings.warnings.size(), 4);
+        settings = parseSettings(R"({"default_duration": true, "text_scale": 0.7})");
+        QCOMPARE(settings.defaultDuration, 30);
+        QCOMPARE(settings.warnings.size(), 2);
+        QVERIFY(parseSettings(R"({"default_duration": 3601})").warnings.size() == 1);
+    }
+
+    void limitsAreWarned() {
+        QJsonArray origins;
+        for (int i = 0; i < 34; ++i)
+            origins.append(QStringLiteral("https://h%1.lan").arg(i));
+        const Settings settings =
+            parseSettings(QJsonDocument(QJsonObject{{QStringLiteral("trusted_origins"), origins}}).toJson());
+        QCOMPARE(settings.trustedOrigins.size(), kMaxTrustedOrigins);
+        // Once, not once per dropped entry.
+        QCOMPARE(settings.warnings,
+                 QStringList{QStringLiteral("trusted_origins: at most 32 entries; the rest are ignored")});
+    }
+
+    void toJsonRoundTrips() {
+        Settings settings;
+        settings.trustedOrigins = {QStringLiteral("https://ha.lan:443")};
+        settings.overscan = 0.1;
+        settings.motion = QStringLiteral("none");
+        settings.cameras = {QStringLiteral("camera.door")};
+        settings.defaultPosition = QStringLiteral("center");
+        settings.defaultDuration = 120;
+        settings.defaultPauseMedia = true;
+        settings.textScale = 1.5;
+        settings.warnings = {QStringLiteral("left out")};
+        const QJsonObject json = settingsToJson(settings);
+        QCOMPARE(json.size(), 8);
+        QVERIFY(!json.contains(QStringLiteral("warnings")));
+        const Settings back = parseSettings(QJsonDocument(json).toJson());
+        QCOMPARE(settingsToJson(back), json);
+        QVERIFY(back.warnings.isEmpty());
+    }
+
+    void changeIsStrict() {
+        Settings current;
+        current.motion = QStringLiteral("reduced");
+        current.warnings = {QStringLiteral("old")};
+        SettingsChange change = changeSettings(
+            current, {{QStringLiteral("overscan"), 0.0},
+                      {QStringLiteral("default_position"), QStringLiteral("center")},
+                      {QStringLiteral("trusted_origins"), QJsonArray{QStringLiteral("HTTPS://HA.lan")}}});
+        QVERIFY(change.ok());
+        QCOMPARE(change.settings.overscan, 0.0);
+        QCOMPARE(change.settings.defaultPosition, QStringLiteral("center"));
+        QCOMPARE(change.settings.trustedOrigins, QStringList{QStringLiteral("https://ha.lan:443")});
+        // Untouched keys stay; the old warnings do not travel.
+        QCOMPARE(change.settings.motion, QStringLiteral("reduced"));
+        QVERIFY(change.settings.warnings.isEmpty());
+
+        // One bad entry refuses the whole change and nothing moves.
+        change =
+            changeSettings(current, {{QStringLiteral("motion"), QStringLiteral("none")},
+                                     {QStringLiteral("cameras"),
+                                      QJsonArray{QStringLiteral("camera.ok"), QStringLiteral("light.x")}}});
+        QVERIFY(!change.ok());
+        QCOMPARE(change.problem, QStringLiteral("cameras: ignored an entry that is not a camera entity"));
+        QCOMPARE(change.settings.motion, QStringLiteral("reduced"));
+        QVERIFY(change.settings.cameras.isEmpty());
+
+        change = changeSettings(current, {{QStringLiteral("colour"), QStringLiteral("red")}});
+        QCOMPARE(change.problem, QStringLiteral("colour: not a setting"));
+        change = changeSettings(current, {{QStringLiteral("text_scale"), 3}});
+        QCOMPARE(change.problem, QStringLiteral("text_scale: must be a number from 0.8 to 1.5"));
+        QJsonArray tooMany;
+        for (int i = 0; i <= kMaxCameras; ++i)
+            tooMany.append(QStringLiteral("camera.c%1").arg(i));
+        QVERIFY(!changeSettings(current, {{QStringLiteral("cameras"), tooMany}}).ok());
+    }
+
+    void cameraEntities() {
+        QVERIFY(isCameraEntity(QStringLiteral("camera.front_door")));
+        QVERIFY(!isCameraEntity(QStringLiteral("Camera.front_door")));
+        QVERIFY(!isCameraEntity(QStringLiteral("camera.")));
+        QVERIFY(!isCameraEntity(QStringLiteral("light.x")));
     }
 
     void notAnObject() {

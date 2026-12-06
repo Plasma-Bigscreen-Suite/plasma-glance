@@ -140,6 +140,14 @@ Parsed parseArguments(const QStringList &arguments) {
         parsed.action = Action::Update;
         return arguments.size() == 1 ? parsed : failure(QStringLiteral("update takes no options"));
     }
+    if (command == QLatin1String("settings")) {
+        parsed.action = Action::Settings;
+        if (arguments.size() == 2 && arguments.at(1) == QLatin1String("--close")) {
+            parsed.action = Action::CloseSettings;
+            return parsed;
+        }
+        return arguments.size() == 1 ? parsed : failure(QStringLiteral("settings takes only --close"));
+    }
     if (!kOptions.contains(command))
         return failure(QStringLiteral("unknown command: %1").arg(command));
 
@@ -234,6 +242,7 @@ QString usage() {
         "  expand [--overlay ID]       minimize [--overlay ID]\n"
         "  dismiss [--overlay ID] [--all]\n"
         "  toggle                      state\n"
+        "  settings [--close]          open (or close) the settings window on the television\n"
         "  update                      install a newer release, if there is one\n"
         "  version\n"
         "\n"

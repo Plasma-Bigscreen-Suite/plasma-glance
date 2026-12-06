@@ -4,15 +4,16 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include <QRegularExpression>
 
 namespace glance {
 
 namespace {
 
-constexpr int kMaxCameras = 12;
-constexpr int kMaxOrigins = 32;
+const QStringList kPositions{QStringLiteral("top_right"), QStringLiteral("top_left"),
+                             QStringLiteral("bottom_right"), QStringLiteral("bottom_left"),
+                             QStringLiteral("center")};
+const QStringList kMotions{QStringLiteral("full"), QStringLiteral("reduced"), QStringLiteral("none")};
 
 QStringList stringList(const QJsonValue &value, const QString &name, QStringList *warnings) {
     QStringList out;
@@ -28,6 +29,82 @@ QStringList stringList(const QJsonValue &value, const QString &name, QStringList
     return out;
 }
 
+// Adds `entry` unless it is there already; past `limit` entries the rest are dropped, once with a
+// warning.
+void addLimited(QStringList *list, const QString &entry, int limit, const QString &name,
+                QStringList *warnings) {
+    if (list->contains(entry))
+        return;
+    if (list->size() < limit) {
+        list->append(entry);
+        return;
+    }
+    const QString warning = name + QStringLiteral(": at most %1 entries; the rest are ignored").arg(limit);
+    if (!warnings->contains(warning))
+        warnings->append(warning);
+}
+
+bool number(const QJsonValue &value, double low, double high) {
+    return value.isDouble() && value.toDouble() >= low && value.toDouble() <= high;
+}
+
+// Sets one key from its JSON value. What is wrong goes to `warnings`, and a value that is wrong as a
+// whole leaves the setting as it was.
+void setKey(Settings *settings, const QString &key, const QJsonValue &value, QStringList *warnings) {
+    if (key == QLatin1String("trusted_origins")) {
+        settings->trustedOrigins.clear();
+        for (const QString &entry : stringList(value, key, warnings)) {
+            const QString origin = normalizeOrigin(entry);
+            if (origin.isEmpty())
+                warnings->append(key + QStringLiteral(": ignored an entry that is not an origin"));
+            else
+                addLimited(&settings->trustedOrigins, origin, kMaxTrustedOrigins, key, warnings);
+        }
+    } else if (key == QLatin1String("overscan")) {
+        if (number(value, 0.0, kMaxOverscan))
+            settings->overscan = value.toDouble();
+        else
+            warnings->append(key + QStringLiteral(": must be a number from 0 to 0.15"));
+    } else if (key == QLatin1String("motion")) {
+        if (kMotions.contains(value.toString()))
+            settings->motion = value.toString();
+        else
+            warnings->append(key + QStringLiteral(": must be full, reduced or none"));
+    } else if (key == QLatin1String("cameras")) {
+        settings->cameras.clear();
+        for (const QString &entry : stringList(value, key, warnings)) {
+            if (!isCameraEntity(entry))
+                warnings->append(key + QStringLiteral(": ignored an entry that is not a camera entity"));
+            else
+                addLimited(&settings->cameras, entry, kMaxCameras, key, warnings);
+        }
+    } else if (key == QLatin1String("default_position")) {
+        if (kPositions.contains(value.toString()))
+            settings->defaultPosition = value.toString();
+        else
+            warnings->append(
+                key + QStringLiteral(": must be top_right, top_left, bottom_right, bottom_left or center"));
+    } else if (key == QLatin1String("default_duration")) {
+        // A whole number of seconds; a boolean is never a number.
+        if (number(value, 0, 3600) && value.toDouble() == static_cast<int>(value.toDouble()))
+            settings->defaultDuration = static_cast<int>(value.toDouble());
+        else
+            warnings->append(key + QStringLiteral(": must be a whole number of seconds from 0 to 3600"));
+    } else if (key == QLatin1String("default_pause_media")) {
+        if (value.isBool())
+            settings->defaultPauseMedia = value.toBool();
+        else
+            warnings->append(key + QStringLiteral(": must be true or false"));
+    } else if (key == QLatin1String("text_scale")) {
+        if (number(value, kMinTextScale, kMaxTextScale))
+            settings->textScale = value.toDouble();
+        else
+            warnings->append(key + QStringLiteral(": must be a number from 0.8 to 1.5"));
+    } else {
+        warnings->append(QStringLiteral("settings: unknown key ignored"));
+    }
+}
+
 } // namespace
 
 Settings parseSettings(const QByteArray &json) {
@@ -40,45 +117,47 @@ Settings parseSettings(const QByteArray &json) {
         return settings;
     }
     const QJsonObject object = document.object();
-    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,255}$"));
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
-        const QString key = it.key();
-        const QJsonValue value = it.value();
-        if (key == QLatin1String("trusted_origins")) {
-            for (const QString &entry : stringList(value, key, &settings.warnings)) {
-                const QString origin = normalizeOrigin(entry);
-                if (origin.isEmpty())
-                    settings.warnings.append(key +
-                                             QStringLiteral(": ignored an entry that is not an origin"));
-                else if (settings.trustedOrigins.size() < kMaxOrigins &&
-                         !settings.trustedOrigins.contains(origin))
-                    settings.trustedOrigins.append(origin);
-            }
-        } else if (key == QLatin1String("overscan")) {
-            if (value.isDouble() && value.toDouble() >= 0.0 && value.toDouble() <= 0.15)
-                settings.overscan = value.toDouble();
-            else
-                settings.warnings.append(key + QStringLiteral(": must be a number from 0 to 0.15"));
-        } else if (key == QLatin1String("motion")) {
-            const QString motion = value.toString();
-            if (motion == QLatin1String("full") || motion == QLatin1String("reduced") ||
-                motion == QLatin1String("none"))
-                settings.motion = motion;
-            else
-                settings.warnings.append(key + QStringLiteral(": must be full, reduced or none"));
-        } else if (key == QLatin1String("cameras")) {
-            for (const QString &entry : stringList(value, key, &settings.warnings)) {
-                if (!entity.match(entry).hasMatch())
-                    settings.warnings.append(
-                        key + QStringLiteral(": ignored an entry that is not a camera entity"));
-                else if (settings.cameras.size() < kMaxCameras && !settings.cameras.contains(entry))
-                    settings.cameras.append(entry);
-            }
-        } else {
-            settings.warnings.append(QStringLiteral("settings: unknown key ignored"));
+    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
+        setKey(&settings, it.key(), it.value(), &settings.warnings);
+    return settings;
+}
+
+QJsonObject settingsToJson(const Settings &settings) {
+    return {{QStringLiteral("trusted_origins"), QJsonArray::fromStringList(settings.trustedOrigins)},
+            {QStringLiteral("overscan"), settings.overscan},
+            {QStringLiteral("motion"), settings.motion},
+            {QStringLiteral("cameras"), QJsonArray::fromStringList(settings.cameras)},
+            {QStringLiteral("default_position"), settings.defaultPosition},
+            {QStringLiteral("default_duration"), settings.defaultDuration},
+            {QStringLiteral("default_pause_media"), settings.defaultPauseMedia},
+            {QStringLiteral("text_scale"), settings.textScale}};
+}
+
+SettingsChange changeSettings(const Settings &current, const QJsonObject &changes) {
+    SettingsChange change;
+    change.settings = current;
+    change.settings.warnings.clear();
+    const QJsonObject known = settingsToJson(current);
+    QStringList problems;
+    for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
+        if (!known.contains(it.key())) {
+            change.problem = QStringLiteral("%1: not a setting").arg(it.key());
+            break;
+        }
+        setKey(&change.settings, it.key(), it.value(), &problems);
+        if (!problems.isEmpty()) {
+            change.problem = problems.first();
+            break;
         }
     }
-    return settings;
+    if (!change.ok())
+        change.settings = current;
+    return change;
+}
+
+bool isCameraEntity(const QString &text) {
+    static const QRegularExpression entity(QStringLiteral("^camera\\.[a-z0-9_]{1,255}$"));
+    return entity.match(text).hasMatch();
 }
 
 int motionDuration(const QString &motion) {

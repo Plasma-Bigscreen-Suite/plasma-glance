@@ -1,14 +1,13 @@
 #include "overlaywindow.h"
 
 #include "geometry.h"
+#include "iconimages.h"
 #include "provider.h"
 
 #include <QGuiApplication>
-#include <QIcon>
 #include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
-#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
@@ -17,23 +16,6 @@
 Q_IMPORT_QML_PLUGIN(GlanceViewsPlugin)
 
 namespace glance {
-
-namespace {
-
-// image://icon/<name>: a freedesktop icon from the current theme.
-class IconImages : public QQuickImageProvider {
-public:
-    IconImages() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
-
-    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) override {
-        const int side = requestedSize.isValid() ? qMax(requestedSize.width(), requestedSize.height()) : 64;
-        const QPixmap pixmap = QIcon::fromTheme(id).pixmap(side, side);
-        *size = pixmap.size();
-        return pixmap;
-    }
-};
-
-} // namespace
 
 int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FILE *err) {
     QQmlEngine engine;
@@ -56,7 +38,8 @@ bool isBackKey(int key) {
     return key == Qt::Key_Escape || key == Qt::Key_Back;
 }
 
-void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale) {
+void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale,
+                            double textScale) {
     m_title = spec.content.title;
     m_radius = presentation == Presentation::Fullscreen ? 0 : spec.radius;
     m_opacity = presentation == Presentation::Fullscreen ? 1.0 : spec.opacity;
@@ -65,6 +48,7 @@ void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int
     m_fullscreen = presentation == Presentation::Fullscreen;
     m_scale = scale;
     m_position = spec.position;
+    m_textScale = textScale;
     Q_EMIT changed();
 }
 
@@ -103,9 +87,9 @@ QSize QuickOverlayWindow::screenSize() const {
 }
 
 void QuickOverlayWindow::setContent(ContentProvider *provider, const ShowSpec &spec,
-                                    Presentation presentation, int motionMs) {
+                                    Presentation presentation, int motionMs, double textScale) {
     m_provider = provider;
-    m_model->set(spec, presentation, motionMs, referenceScale(screenSize()));
+    m_model->set(spec, presentation, motionMs, referenceScale(screenSize()), textScale);
     m_view->rootObject()->setProperty("provider", QVariant::fromValue<QObject *>(provider));
 }
 

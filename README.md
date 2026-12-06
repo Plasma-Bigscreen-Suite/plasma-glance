@@ -46,18 +46,20 @@ What is installed:
 ```
 ~/.local/share/plasma-glance/releases/<version>/   the binaries and their files
 ~/.local/share/plasma-glance/current               link to the release in use
+~/.local/share/plasma-glance/update-state.json     what the last update did, and a staged release
 ~/.local/bin/plasma-glance                         the command and link handler
 ~/.config/systemd/user/plasma-glance.service       the service, started with the session
 ~/.config/systemd/user/plasma-glance-update.{service,timer}
 ~/.local/share/dbus-1/services/org.bigscreen.Glance.service
 ~/.local/share/applications/plasma-glance-url.desktop   handles plasma-glance:// links
+~/.local/share/applications/plasma-glance.desktop       Glance Settings in the application list
 ~/.config/plasma-glance/settings.json              yours; the installer never writes it
 ```
 
 A new release is unpacked and checked (`plasma-glance-service --self-check`) before anything
 installed is touched. After switching, the installer waits for the service to answer on D-Bus; if
 it does not, the previous release is put back and the new one is recorded in `failed-version`, so
-the nightly update does not try it again.
+no update tries it again.
 
 ### Uninstall
 
@@ -69,10 +71,37 @@ This stops the service and removes everything above except `~/.config/plasma-gla
 
 ### Updates
 
-A systemd user timer runs `plasma-glance update` every night at 04:40 (within half an hour). It
-installs the latest release when it is newer than the one installed and has not failed before.
-While Glance shows something it leaves the release staged and tries again five minutes later.
-`plasma-glance update` can also be run by hand.
+Glance never switches releases while it shows something. When an update has to wait, the new
+release stays staged and is switched to at the next of the moments below at which Glance is idle.
+
+`plasma-glance update` runs:
+
+- every night at 04:40, started by the user timer `plasma-glance-update.timer` (systemd delays it
+  by up to half an hour so not every television asks GitHub at once); a night missed while the
+  computer was off or asleep is made up when it is next on;
+- 2 minutes after every start of the session (boot or login), started by the same timer. The
+  same random delay of up to half an hour applies, so this run comes 2 to 32 minutes after the
+  start;
+- when the computer wakes from suspend (the television's power button suspends it): the Glance
+  service hears logind's `PrepareForSleep(false)` on the system bus and starts
+  `plasma-glance-update.service`. Without a system bus or logind there is no such run;
+- when Glance becomes idle after showing something, if a staged release is waiting: the Glance
+  service starts `plasma-glance-update.service`, at most once every 10 minutes;
+- when you choose Update now in Glance Settings, or run `plasma-glance update` by hand.
+
+Each run first switches to a staged release that is waiting (from its own copy, without the
+network); otherwise it asks GitHub for the latest release and installs it when it is newer than
+the installed one and has not failed here before. A run that fails (for example with no network)
+or has to wait is tried again five minutes later, at most four times an hour. A staged release is
+forgotten only when it is switched to, when a release at least as new is installed some other way,
+or when it fails its check.
+
+What the last run did is kept in `~/.local/share/plasma-glance/update-state.json` (the time, the
+result, and the staged release with the reason it waits). Glance Settings shows it.
+
+With the timer off (`--no-auto-update`, `systemctl --user disable --now plasma-glance-update.timer`
+or the Nightly update switch in Glance Settings) none of the automatic runs happen: not at night,
+not at the start of the session, not on wake and not when Glance becomes idle.
 
 ## Use
 
@@ -82,11 +111,16 @@ plasma-glance show --camera camera.front_door --mode interactive
 plasma-glance open --experience tv-controls
 plasma-glance dismiss --all
 plasma-glance state
+plasma-glance settings
+plasma-glance settings --close
 ```
+
+**Glance Settings**, in the application list or `plasma-glance settings`, is a window for the
+remote: the status, every setting, the nightly update, a test notification and the TV controls.
 
 - [docs/commands.md](docs/commands.md): every command and option, and the D-Bus requests.
 - [docs/deep-links.md](docs/deep-links.md): `plasma-glance://` links.
-- [docs/settings.md](docs/settings.md): `settings.json`.
+- [docs/settings.md](docs/settings.md): the settings window and `settings.json`.
 - [docs/security.md](docs/security.md): trusted origins, the lock, logs, links, downloads.
 - [docs/home-assistant.md](docs/home-assistant.md): Home Assistant and remote-button examples.
 
@@ -119,8 +153,10 @@ What has been checked, and where. Anything not listed has not been checked.
 | `install.sh` and `get.sh` (options, rollback, checksum failures) with stubbed system tools | both | all pass |
 | Release packaging, then both install paths (prebuilt and from source) into a scratch home | GitHub Actions | pass |
 | The suite's contract kit against the built service | GitHub Actions | one check open (see the pull request) |
+| The settings window, walked with remote keys only and rendered at 1920x1080 (offscreen) | KDE neon test machine | all pass |
 
-Not yet checked on a television: anything drawn on its real screen (no overlay has been shown on
+Not yet checked on a television: the settings window on the real screen with the remote and the
+on-screen keyboard, anything drawn on its real screen (no overlay has been shown on
 a real display), the install one-liner from a published release, the nightly update, a link opened
 from a browser, a real camera stream, Home Assistant, the remote, audio, and the `dashboard`
 build.

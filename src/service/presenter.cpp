@@ -7,6 +7,8 @@
 #include <QGuiApplication>
 #include <QTimer>
 
+#include <cmath>
+
 namespace glance {
 
 Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_deps(std::move(deps)) {
@@ -110,12 +112,15 @@ void Presenter::configure(const Overlay &overlay, Presentation presentation) {
         m_attached = true;
     }
     const Settings &settings = m_deps.settings->settings();
-    const Placement placement = place(m_deps.window->screenSize(), overlay.spec, presentation,
-                                      settings.overscan, m_provider->autoHeight());
+    // Text that is larger needs a taller card where the card is as tall as its text.
+    const Placement placement =
+        place(m_deps.window->screenSize(), overlay.spec, presentation, settings.overscan,
+              static_cast<int>(std::lround(m_provider->autoHeight() * settings.textScale)));
     const bool focused = presentation != Presentation::Passive;
     m_deps.surface->configure(window, placement, focused);
     m_provider->setPresentation(presentation);
-    m_deps.window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion));
+    m_deps.window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion),
+                              settings.textScale);
     if (m_mapped)
         logSurface(focused);
 }

@@ -99,7 +99,8 @@ done
 if [ "$uninstall" = 1 ]; then
     systemctl --user disable --now plasma-glance-update.timer plasma-glance.service 2>/dev/null || true
     rm -f "$units/plasma-glance.service" "$units/plasma-glance-update.service" "$units/plasma-glance-update.timer" \
-        "$dbus_dir/org.bigscreen.Glance.service" "$apps_dir/plasma-glance-url.desktop" "$bin/plasma-glance"
+        "$dbus_dir/org.bigscreen.Glance.service" "$apps_dir/plasma-glance-url.desktop" "$apps_dir/plasma-glance.desktop" \
+        "$bin/plasma-glance"
     rm -rf "$data"
     systemctl --user daemon-reload 2>/dev/null || true
     say "Plasma Glance is removed. Its settings in ${XDG_CONFIG_HOME:-$HOME/.config}/plasma-glance were kept."
@@ -185,37 +186,46 @@ build_from_source() {
     self_check || cannot_build "the binaries it built do not start"
 }
 
-# 1-2. Stage.
-problem=$(prebuilt_problem)
-if [ -z "$problem" ]; then
-    mkdir -p "$stage"
-    cp -R "$release/bin" "$release/share" "$stage/"
-    if ! self_check; then
-        problem="they do not start here"
-    fi
-fi
-if [ -z "$problem" ]; then
-    say "Using the prebuilt binaries of Plasma Glance $version."
-else
-    [ -z "$release" ] || say "Not using the prebuilt binaries: $problem."
-    build_from_source
-fi
-
-# 3. Keep the staged release under its version.
 target=$data/releases/$version
 current=$(readlink "$data/current" 2>/dev/null || true)
-if [ -e "$target" ]; then
-    if [ "$current" = "$target" ]; then
-        rm -rf "$target.old"
-        mv "$target" "$target.old"
-        mv "$stage" "$target"
-        rm -rf "$target.old"
+if [ -n "$release" ] && [ -d "$target" ] && [ "$release" = "$(CDPATH='' cd -- "$target" && pwd)" ]; then
+    # 1-3. This is the release an earlier update staged and could not switch to: switch to it as it is.
+    if ! QT_QPA_PLATFORM=offscreen "$target/bin/plasma-glance-service" --self-check >/dev/null 2>&1; then
+        printf '%s\n' "$version" >"$data/failed-version"
+        fail "the staged Plasma Glance $version does not start here"
+    fi
+    say "Switching to the staged Plasma Glance $version."
+else
+    # 1-2. Stage.
+    problem=$(prebuilt_problem)
+    if [ -z "$problem" ]; then
+        mkdir -p "$stage"
+        cp -R "$release/bin" "$release/share" "$stage/"
+        if ! self_check; then
+            problem="they do not start here"
+        fi
+    fi
+    if [ -z "$problem" ]; then
+        say "Using the prebuilt binaries of Plasma Glance $version."
     else
-        rm -rf "$target"
+        [ -z "$release" ] || say "Not using the prebuilt binaries: $problem."
+        build_from_source
+    fi
+
+    # 3. Keep the staged release under its version.
+    if [ -e "$target" ]; then
+        if [ "$current" = "$target" ]; then
+            rm -rf "$target.old"
+            mv "$target" "$target.old"
+            mv "$stage" "$target"
+            rm -rf "$target.old"
+        else
+            rm -rf "$target"
+            mv "$stage" "$target"
+        fi
+    else
         mv "$stage" "$target"
     fi
-else
-    mv "$stage" "$target"
 fi
 
 # 4. Never switch under a person watching something.
@@ -238,6 +248,13 @@ render() {
         >"$dbus_dir/org.bigscreen.Glance.service"
     sed -e "s|@BIN@|$bin|g" "$from/share/plasma-glance/applications/plasma-glance-url.desktop.in" \
         >"$apps_dir/plasma-glance-url.desktop"
+    # The launcher entry of the settings window; a release older than it has none.
+    if [ -f "$from/share/plasma-glance/applications/plasma-glance.desktop.in" ]; then
+        sed -e "s|@BIN@|$bin|g" "$from/share/plasma-glance/applications/plasma-glance.desktop.in" \
+            >"$apps_dir/plasma-glance.desktop"
+    else
+        rm -f "$apps_dir/plasma-glance.desktop"
+    fi
 }
 
 switch_to() {

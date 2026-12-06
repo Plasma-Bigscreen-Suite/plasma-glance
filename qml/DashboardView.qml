@@ -8,6 +8,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
 
     WebEngineView {
         id: web

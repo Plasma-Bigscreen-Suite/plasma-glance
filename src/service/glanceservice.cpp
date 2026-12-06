@@ -64,8 +64,10 @@ QJsonObject GlanceService::stateJson() const {
 }
 
 void GlanceService::execute(const QByteArray &text, const QString &sender, Reply reply) {
+    const Settings &settings = m_deps.settings->settings();
     const ParseResult parsed =
-        parseRequest(text, ParseContext{m_deps.settings->settings().trustedOrigins, &m_registry});
+        parseRequest(text, ParseContext{settings.trustedOrigins, &m_registry, settings.defaultPosition,
+                                        settings.defaultDuration, settings.defaultPauseMedia});
     if (!parsed.id.isEmpty()) {
         if (const QString *first = m_cache.find(parsed.id)) {
             reply(*first);
