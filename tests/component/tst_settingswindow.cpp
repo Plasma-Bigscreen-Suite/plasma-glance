@@ -1,7 +1,9 @@
 // The settings window with its real view (offscreen), driven with remote keys only: one window at a
 // time, the lock, a walk over every page that checks the focus is always on exactly one item, every
 // setting changed by keys, and a screenshot of every page. Screenshots go to $GLANCE_SHOTS_DIR when
-// it is set (PNG files, 1920x1080), else to a temporary folder.
+// it is set (PNG files, 1920x1080), else to a temporary folder. There is no input method offscreen:
+// the on-screen keyboard's text comes as input method events, its Enter as a key, and the part of
+// the window it covers is set on the model (and drawn into the screenshots).
 #include "fakescreensaver.h"
 #include "fakesystemd.h"
 #include "harness.h"
@@ -12,6 +14,8 @@
 
 #include <QDir>
 #include <QIcon>
+#include <QInputMethodEvent>
+#include <QPainter>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTemporaryDir>
@@ -96,11 +100,28 @@ class SettingsWindowTest : public QObject {
             QTest::keyClick(view, c.toLatin1());
     }
 
-    void shoot(QQuickView *view, const QString &name) {
+    // Text as the on-screen keyboard sends it: committed by the input method.
+    void commit(QQuickItem *field, const QString &text) {
+        QInputMethodEvent event;
+        event.setCommitString(text);
+        QCoreApplication::sendEvent(field, &event);
+    }
+
+    void shoot(QQuickView *view, const QString &name, const QRectF &keyboard = QRectF()) {
         // Let the view settle.
         QTest::qWait(150);
-        const QImage image = view->grabWindow();
+        QImage image = view->grabWindow();
         QCOMPARE(image.size(), QSize(1920, 1080));
+        // Where the on-screen keyboard would be.
+        if (!keyboard.isEmpty()) {
+            QPainter painter(&image);
+            painter.fillRect(keyboard, QColor(0x3a, 0x40, 0x4c));
+            painter.setPen(Qt::white);
+            QFont font = painter.font();
+            font.setPixelSize(32);
+            painter.setFont(font);
+            painter.drawText(keyboard, Qt::AlignCenter, QStringLiteral("On-screen keyboard (simulated)"));
+        }
         QVERIFY(image.save(m_shots + QLatin1Char('/') + name + QStringLiteral(".png")));
     }
 
@@ -213,7 +234,8 @@ private Q_SLOTS:
         QCOMPARE(settings.textScale, 1.25);
         shoot(view, QStringLiteral("04-appearance"));
 
-        // Sources: a list, its text entry with the on-screen keyboard's text, a confirmation.
+        // Sources: a list, its text entry by a keyboard and by the on-screen keyboard, a
+        // confirmation.
         key(view, Qt::Key_Escape);
         key(view, Qt::Key_Down);
         key(view, Qt::Key_Return);
@@ -226,35 +248,85 @@ private Q_SLOTS:
         QCOMPARE(model->page(), QStringLiteral("entry"));
         auto *entry = view->rootObject()->findChild<QQuickItem *>(QStringLiteral("settingsEntry"));
         QVERIFY(entry);
+        // The field has the focus at once, without the on-screen keyboard: focus alone never asks
+        // for it, so an attached keyboard types straight in.
         QTRY_VERIFY(entry->hasActiveFocus());
+        QVERIFY(!entry->property("activeFocusOnPress").toBool());
+        QVERIFY(!model->keyboardShown());
+        QVERIFY(model->hint().contains(QStringLiteral("OK: on-screen keyboard")));
         QVERIFY(Qt::InputMethodHints(entry->property("inputMethodHints").toInt())
                     .testFlag(Qt::ImhUrlCharactersOnly));
-        type(view, QStringLiteral("https://ha.lan:8123"));
+        checkFocus(view);
         shoot(view, QStringLiteral("06-origin-entry"));
+        type(view, QStringLiteral("https://ha.lan:8123"));
+        QCOMPARE(entry->property("text").toString(), QStringLiteral("https://ha.lan:8123"));
+        // Left and Right move the caret; past either end they do nothing else.
+        key(view, Qt::Key_Left, 5);
+        QCOMPARE(entry->property("cursorPosition").toInt(), 14);
+        key(view, Qt::Key_Right, 9);
+        QCOMPARE(entry->property("cursorPosition").toInt(), 19);
+        key(view, Qt::Key_Left, 25);
+        QCOMPARE(entry->property("cursorPosition").toInt(), 0);
+        QCOMPARE(model->page(), QStringLiteral("entry"));
+        QCOMPARE(model->section(), 2);
+        key(view, Qt::Key_End);
+        // Down goes to Save, Right to Cancel, Up back to the field.
+        key(view, Qt::Key_Down);
+        QCOMPARE(model->entryButton(), 0);
+        QTRY_VERIFY(view->rootObject()->hasActiveFocus());
+        checkFocus(view);
+        shoot(view, QStringLiteral("07-origin-save"));
+        key(view, Qt::Key_Right);
+        QCOMPARE(model->entryButton(), 1);
+        checkFocus(view);
+        key(view, Qt::Key_Up);
+        QCOMPARE(model->entryButton(), -1);
+        QTRY_VERIFY(entry->hasActiveFocus());
+        checkFocus(view);
+        // OK on Save adds it.
+        key(view, Qt::Key_Down);
         key(view, Qt::Key_Return);
         QCOMPARE(settings.trustedOrigins, QStringList{QStringLiteral("https://ha.lan:8123")});
         QCOMPARE(model->page(), QStringLiteral("list"));
         QTRY_VERIFY(view->rootObject()->hasActiveFocus());
         checkFocus(view);
-        shoot(view, QStringLiteral("07-origins-list"));
-        // A refused text keeps the entry open; Back leaves it without adding.
+        shoot(view, QStringLiteral("08-origins-list"));
+        // OK on the untouched field opens the on-screen keyboard; the window keeps above it.
         key(view, Qt::Key_Up);
         key(view, Qt::Key_Return);
         QTRY_VERIFY(entry->hasActiveFocus());
         QCOMPARE(entry->property("text").toString(), QString());
-        type(view, QStringLiteral("ftp://x"));
+        key(view, Qt::Key_Return);
+        QVERIFY(model->keyboardShown());
+        QVERIFY(model->hint().contains(QStringLiteral("Back: hide the keyboard")));
+        const QRectF keyboard(474, 712, 972, 368);
+        model->setKeyboardRect(keyboard);
+        QVERIFY(entry->hasActiveFocus());
+        commit(entry, QStringLiteral("ftp://x"));
+        QCOMPARE(entry->property("text").toString(), QStringLiteral("ftp://x"));
+        shoot(view, QStringLiteral("09-origin-on-screen-keyboard"), keyboard);
+        // Its Enter saves; a refusal keeps the page, the text and the keyboard.
         key(view, Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("entry"));
+        QVERIFY(model->message().startsWith(QStringLiteral("That is not an origin")));
+        QVERIFY(model->keyboardShown());
+        shoot(view, QStringLiteral("10-origin-refused"), keyboard);
+        // Back hides the keyboard and stays; Back again leaves without adding.
+        key(view, Qt::Key_Escape);
+        QVERIFY(!model->keyboardShown());
+        QCOMPARE(model->page(), QStringLiteral("entry"));
+        QCOMPARE(entry->property("text").toString(), QStringLiteral("ftp://x"));
         key(view, Qt::Key_Escape);
         QCOMPARE(model->page(), QStringLiteral("list"));
         QCOMPARE(settings.trustedOrigins.size(), 1);
+        model->setKeyboardRect(QRectF());
         key(view, Qt::Key_Down);
         key(view, Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("confirm"));
         checkFocus(view);
         // The earlier refusal is not shown with the question.
         QCOMPARE(model->message(), QString());
-        shoot(view, QStringLiteral("08-remove-confirm"));
+        shoot(view, QStringLiteral("11-remove-confirm"));
         key(view, Qt::Key_Right);
         checkFocus(view);
         key(view, Qt::Key_Return);
@@ -266,6 +338,8 @@ private Q_SLOTS:
         key(view, Qt::Key_Return);
         key(view, Qt::Key_Return);
         QTRY_VERIFY(entry->hasActiveFocus());
+        QCOMPARE(entry->property("text").toString(), QString());
+        // A keyboard's Enter on a changed text saves.
         type(view, QStringLiteral("camera.garden"));
         key(view, Qt::Key_Return);
         QCOMPARE(settings.cameras, QStringList{QStringLiteral("camera.garden")});
@@ -286,7 +360,7 @@ private Q_SLOTS:
                  QStringLiteral("Switch to the staged v1.3.0 now"));
         QCOMPARE(model->updateInfo().at(1).toMap().value(QStringLiteral("value")).toString(),
                  QStringLiteral("v1.3.0, automatic updates are off"));
-        shoot(view, QStringLiteral("09-updates"));
+        shoot(view, QStringLiteral("12-updates"));
 
         // Try and reset.
         key(view, Qt::Key_Escape);
@@ -295,12 +369,12 @@ private Q_SLOTS:
         checkFocus(view);
         key(view, Qt::Key_Return);
         QCOMPARE(model->message(), QStringLiteral("Test notification shown"));
-        shoot(view, QStringLiteral("10-try"));
+        shoot(view, QStringLiteral("13-try"));
         key(view, Qt::Key_Down, 2);
         checkFocus(view);
         key(view, Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("confirm"));
-        shoot(view, QStringLiteral("11-reset-confirm"));
+        shoot(view, QStringLiteral("14-reset-confirm"));
         key(view, Qt::Key_Down);
         key(view, Qt::Key_Return);
         QCOMPARE(settings.textScale, 1.0);
@@ -357,7 +431,7 @@ private Q_SLOTS:
                          qPrintable(where + QStringLiteral(": ") + item->property("text").toString()));
             }
             const QRectF column = sections->mapRectToItem(root, sections->childrenRect());
-            QVERIFY2(column.bottom() <= message->y(), qPrintable(where));
+            QVERIFY2(!sections->isVisible() || column.bottom() <= message->y(), qPrintable(where));
             for (QQuickItem *list : {rows, items}) {
                 auto *current = list->property("currentItem").value<QQuickItem *>();
                 if (!list->isVisible() || !current || !current->property("focused").toBool())
@@ -430,9 +504,64 @@ private Q_SLOTS:
         QCOMPARE(model->page(), QStringLiteral("entry"));
         check(QStringLiteral("entry"));
         type(view, QStringLiteral("not an origin"));
+        // The field, then each of its buttons.
+        auto *field = root->findChild<QQuickItem *>(QStringLiteral("settingsEntryBox"));
+        auto *hint = root->findChild<QQuickItem *>(QStringLiteral("settingsHint"));
+        QVERIFY(field && hint);
+        auto *buttonRow = root->findChild<QQuickItem *>(QStringLiteral("settingsEntryButtons"));
+        QVERIFY(buttonRow);
+        QList<QQuickItem *> buttons;
+        for (QQuickItem *item : buttonRow->childItems()) {
+            if (item->objectName() == QLatin1String("settingsEntryButton"))
+                buttons.append(item);
+        }
+        QCOMPARE(buttons.size(), 2);
+        for (int button = 0; button < buttons.size(); ++button) {
+            press(button == 0 ? Qt::Key_Down : Qt::Key_Right);
+            QCOMPARE(model->entryButton(), button);
+            check(QStringLiteral("entry button %1").arg(button));
+        }
+        press(Qt::Key_Left);
         press(Qt::Key_Return);
         QVERIFY(!model->message().isEmpty());
         check(QStringLiteral("entry refused"));
+        // With the on-screen keyboard (its rectangle as KWin reports it for a keyboard of 34 % of
+        // the screen's height), the field, its buttons, the message and the hint bar are whole
+        // above it, at every edge margin.
+        const QRectF keyboard(474, 712, 972, 368);
+        const auto aboveKeyboard = [&](const QString &where) {
+            for (QQuickItem *item : QList<QQuickItem *>{field, message, hint} + buttons) {
+                QVERIFY2(item->isVisible(), qPrintable(where));
+                const QRectF shown = item->mapRectToItem(root, QRectF(0, 0, item->width(), item->height()));
+                QVERIFY2(shown.top() >= -0.5 && shown.left() >= -0.5 &&
+                             shown.right() <= root->width() + 0.5 && shown.bottom() <= keyboard.top() + 0.5,
+                         qPrintable(where + QStringLiteral(": %1 at %2,%3 %4x%5 under the keyboard")
+                                                .arg(item->objectName())
+                                                .arg(shown.x())
+                                                .arg(shown.y())
+                                                .arg(shown.width())
+                                                .arg(shown.height())));
+            }
+        };
+        press(Qt::Key_Up);
+        press(Qt::Key_Return);
+        QVERIFY(model->keyboardShown());
+        model->setKeyboardRect(keyboard);
+        check(QStringLiteral("entry keyboard"));
+        aboveKeyboard(QStringLiteral("entry keyboard"));
+        shoot(view, QStringLiteral("margin-%1-entry-keyboard").arg(overscan), keyboard);
+        commit(root->findChild<QQuickItem *>(QStringLiteral("settingsEntry")), QStringLiteral("x"));
+        press(Qt::Key_Return);
+        QVERIFY(!model->message().isEmpty());
+        QVERIFY(model->keyboardShown());
+        check(QStringLiteral("entry keyboard refused"));
+        aboveKeyboard(QStringLiteral("entry keyboard refused"));
+        // Hidden again: the window as before.
+        press(Qt::Key_Escape);
+        QVERIFY(!model->keyboardShown());
+        QVERIFY(sections->isVisible());
+        check(QStringLiteral("entry keyboard hidden"));
+        model->setKeyboardRect(QRectF());
         goTo(3, 1);
         press(Qt::Key_Return);
         QTRY_VERIFY(!model->message().isEmpty());

@@ -10,6 +10,7 @@
 
 #include <QDateTime>
 #include <QGuiApplication>
+#include <QInputMethod>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
@@ -160,6 +161,14 @@ SettingsController::SettingsController(SettingsStore &store, GlanceService &serv
         Q_EMIT itemsChanged();
         Q_EMIT focusChanged();
     });
+    // The on-screen keyboard closed by its own key, and the part of the window it covers.
+    QInputMethod *inputMethod = QGuiApplication::inputMethod();
+    connect(inputMethod, &QInputMethod::visibleChanged, this, [this] {
+        if (!QGuiApplication::inputMethod()->isVisible())
+            setKeyboardShown(false);
+    });
+    connect(inputMethod, &QInputMethod::keyboardRectangleChanged, this,
+            [this] { setKeyboardRect(QGuiApplication::inputMethod()->keyboardRectangle()); });
 }
 
 const QList<SettingsController::Row> &SettingsController::sectionRows() const {
@@ -360,6 +369,10 @@ QString SettingsController::editPlaceholder() const {
                                                          : QStringLiteral("https://homeassistant.local:8123");
 }
 
+QStringList SettingsController::entryButtons() const {
+    return {QStringLiteral("Save"), QStringLiteral("Cancel")};
+}
+
 int SettingsController::editHints() const {
     const Qt::InputMethodHints common = Qt::ImhNoAutoUppercase | Qt::ImhNoPredictiveText;
     return static_cast<int>(currentRow()->key == QLatin1String("cameras")
@@ -375,8 +388,17 @@ QString SettingsController::hint() const {
     if (m_page == kList)
         return m_item == 0 ? QStringLiteral("Up/Down: move   OK: add   Back: done")
                            : QStringLiteral("Up/Down: move   OK: remove   Back: done");
+    if (m_page == kEntry && m_entryButton >= 0)
+        return QStringLiteral("Left/Right: choose   OK: %1   Up: text field   Back: cancel")
+            .arg(entryButtons().at(m_entryButton).toLower());
+    if (m_page == kEntry && m_keyboardShown)
+        return m_typed == m_baseline
+                   ? QStringLiteral("Type on the on-screen keyboard   Back: hide the keyboard")
+                   : QStringLiteral("Type on the on-screen keyboard   Enter: save   Back: hide the keyboard");
     if (m_page == kEntry)
-        return QStringLiteral("Type with the on-screen keyboard   OK: add   Back: cancel");
+        return m_typed == m_baseline
+                   ? QStringLiteral("Type on a keyboard   OK: on-screen keyboard   Down: Save   Back: cancel")
+                   : QStringLiteral("Type on a keyboard   OK: save   Down: Save   Back: cancel");
     if (m_page == kConfirm)
         return QStringLiteral("Up/Down: choose   OK: confirm   Back: cancel");
     // A value's default goes with what the keys do.
@@ -480,10 +502,19 @@ bool SettingsController::apply(const QJsonObject &changes) {
 void SettingsController::go(const QString &page, int item) {
     // A message belongs to the page it was said on.
     setMessage(QString());
+    // The on-screen keyboard goes with the text entry, and so does the text (a new entry starts
+    // empty).
+    if (m_keyboardShown)
+        showKeyboard(false);
     m_page = page;
     m_item = item;
+    m_entryButton = -1;
+    m_editStart.clear();
+    m_typed.clear();
+    m_baseline.clear();
     Q_EMIT itemsChanged();
     Q_EMIT focusChanged();
+    Q_EMIT fieldReset();
 }
 
 void SettingsController::move(int *index, int delta, int count) {
@@ -525,10 +556,7 @@ bool SettingsController::key(int key, bool autoRepeat) {
         else
             return false;
     } else if (m_page == kEntry) {
-        // The text field has the other keys.
-        if (!isBack(key))
-            return false;
-        go(kList, m_item);
+        return entryKey(key);
     } else {
         if (delta != 0 || (sideways && m_page == kConfirm))
             move(&m_item, delta != 0 ? delta : side, itemCount());
@@ -542,6 +570,91 @@ bool SettingsController::key(int key, bool autoRepeat) {
             return false;
     }
     return true;
+}
+
+// The text entry. On the field: OK (Select) opens or closes the on-screen keyboard; Return or
+// Enter does too while the text is as it was when the field got the focus, and saves once it has
+// changed (a keyboard's Enter, the on-screen keyboard's Enter); Down or Tab goes to the buttons;
+// Back or Escape closes the on-screen keyboard first, then leaves without saving. Every other key
+// (letters, Left and Right for the caret, Backspace) is the field's. On the buttons: Left/Right
+// (Tab) choose, Up (Backtab) returns to the field, OK presses, Back leaves.
+bool SettingsController::entryKey(int key) {
+    const bool enter = key == Qt::Key_Return || key == Qt::Key_Enter;
+    const bool back = key == Qt::Key_Escape || key == Qt::Key_Back;
+    if (m_entryButton < 0) {
+        if (key == Qt::Key_Select || (enter && m_typed == m_baseline))
+            showKeyboard(!m_keyboardShown);
+        else if (enter)
+            save();
+        else if (isDown(key) || key == Qt::Key_Tab)
+            focusEntry(0);
+        else if (back && m_keyboardShown)
+            showKeyboard(false);
+        else if (back)
+            go(kList, m_item);
+        else
+            return isUp(key);
+        return true;
+    }
+    if (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Tab)
+        focusEntry(qBound(0, m_entryButton + (key == Qt::Key_Left ? -1 : 1),
+                          static_cast<int>(entryButtons().size()) - 1));
+    else if (isUp(key) || key == Qt::Key_Backtab)
+        focusEntry(-1);
+    else if (isOk(key) && m_entryButton == 0)
+        save();
+    else if (isOk(key) || isBack(key))
+        go(kList, m_item);
+    else
+        return isDown(key);
+    return true;
+}
+
+void SettingsController::focusEntry(int button) {
+    // The on-screen keyboard belongs to the field; the field starts over from its text.
+    if (button >= 0 && m_keyboardShown)
+        showKeyboard(false);
+    m_entryButton = button;
+    m_baseline = m_typed;
+    Q_EMIT focusChanged();
+}
+
+void SettingsController::showKeyboard(bool shown) {
+    if (shown)
+        QGuiApplication::inputMethod()->show();
+    else
+        QGuiApplication::inputMethod()->hide();
+    setKeyboardShown(shown);
+}
+
+void SettingsController::setKeyboardShown(bool shown) {
+    if (m_keyboardShown == shown)
+        return;
+    m_keyboardShown = shown;
+    Q_EMIT keyboardChanged();
+    Q_EMIT focusChanged();
+}
+
+void SettingsController::setKeyboardRect(const QRectF &rect) {
+    m_keyboardRect = rect;
+    Q_EMIT keyboardChanged();
+}
+
+void SettingsController::edited(const QString &text) {
+    if (m_page != kEntry)
+        return;
+    const bool changed = m_typed != m_baseline;
+    m_typed = text;
+    // OK saves once the text has changed: the hint says so.
+    if (changed != (m_typed != m_baseline))
+        Q_EMIT focusChanged();
+}
+
+void SettingsController::save() {
+    // A refused text stays; OK on it unchanged opens the keyboard again.
+    if (!submitText(m_typed))
+        m_baseline = m_typed;
+    Q_EMIT focusChanged();
 }
 
 void SettingsController::step(int delta, bool autoRepeat) {

@@ -27,6 +27,12 @@ Item {
     readonly property real focusRoomY: 10 * root.unit
     readonly property bool subPage: root.settings.page === "choices" || root.settings.page === "list"
                                     || root.settings.page === "confirm"
+    // While the on-screen keyboard is up, the window keeps to the part above it: the text entry,
+    // the message line and the hint bar, without the header, status card and sections.
+    readonly property bool keyboardUp: root.settings.keyboardRect.height > 0
+    readonly property real bottomEdge: root.keyboardUp
+                                       ? Math.min(root.height - root.marginY, root.settings.keyboardRect.y - 16 * root.unit)
+                                       : root.height - root.marginY
 
     focus: true
     Keys.onPressed: event => {
@@ -35,10 +41,15 @@ Item {
 
     Connections {
         target: root.settings
-        // Leaving the text entry gives the keys back to the window.
+        // The text field has the keys while it has the focus; otherwise the window has them.
         function onFocusChanged() {
-            if (root.settings.page !== "entry")
+            if (root.settings.page !== "entry" || root.settings.entryButton >= 0)
                 root.forceActiveFocus();
+            else if (entry.visible)
+                entry.forceActiveFocus();
+        }
+        function onFieldReset() {
+            entry.text = root.settings.editText;
         }
     }
 
@@ -81,6 +92,7 @@ Item {
 
         x: root.marginX
         y: root.marginY
+        visible: !root.keyboardUp
         spacing: 20 * root.unit
 
         Image {
@@ -103,6 +115,7 @@ Item {
         id: statusCard
 
         objectName: "settingsStatus"
+        visible: !root.keyboardUp
         x: root.marginX
         y: header.y + header.height + 20 * root.unit
         width: root.width - 2 * root.marginX
@@ -153,7 +166,7 @@ Item {
         id: body
 
         x: root.marginX
-        y: statusCard.y + statusCard.height + 28 * root.unit
+        y: root.keyboardUp ? root.marginY : statusCard.y + statusCard.height + 28 * root.unit
         width: root.width - 2 * root.marginX
         height: hintBar.y - 72 * root.unit - y
 
@@ -162,6 +175,7 @@ Item {
             id: sectionColumn
 
             objectName: "settingsSections"
+            visible: !root.keyboardUp
             y: root.focusRoomY
             width: 420 * root.unit
             // The sections fit down to the largest edge margin (15 %): the gaps give way first, then
@@ -455,11 +469,11 @@ Item {
             }
         }
 
-        // A sub-page: the values of a choice, a list, a confirmation.
+        // A sub-page: the values of a choice, a list, a confirmation, the text entry.
         Column {
             id: subPageView
 
-            x: sectionColumn.width + 40 * root.unit
+            x: root.keyboardUp ? 0 : sectionColumn.width + 40 * root.unit
             width: body.width - x
             height: body.height
             visible: root.subPage || root.settings.page === "entry"
@@ -556,15 +570,17 @@ Item {
                 }
             }
 
-            // The text entry; the on-screen keyboard opens for it.
-            Rectangle {
-                width: parent.width
+            // The text entry: the field takes a keyboard's keys at once; OK on it opens the
+            // on-screen keyboard (never the focus alone). Its buttons are under it.
+            Focusable {
+                id: entryBox
+
+                objectName: "settingsEntryBox"
+                width: parent.width - root.focusRoomX
                 height: 96 * root.unit
                 visible: root.settings.page === "entry"
-                radius: 20 * root.unit
-                color: root.raisedColor
-                border.width: 4 * root.unit
-                border.color: "#ffffff"
+                focused: root.settings.entryButton < 0
+                selected: true
 
                 TextInput {
                     id: entry
@@ -574,24 +590,20 @@ Item {
                     anchors.leftMargin: 28 * root.unit
                     anchors.rightMargin: 28 * root.unit
                     verticalAlignment: TextInput.AlignVCenter
-                    focus: root.settings.page === "entry"
+                    // Gaining the focus must not open the on-screen keyboard.
+                    activeFocusOnPress: false
                     color: root.textColor
                     selectionColor: root.settings.accent
                     font.pixelSize: 32 * root.unit
                     clip: true
                     inputMethodHints: root.settings.editHints
                     onVisibleChanged: {
-                        entry.text = "";
-                        if (entry.visible)
+                        if (entry.visible && root.settings.entryButton < 0)
                             entry.forceActiveFocus();
                     }
+                    onTextChanged: root.settings.edited(entry.text)
                     Keys.onPressed: event => {
-                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            root.settings.submitText(entry.text);
-                            event.accepted = true;
-                        } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
-                            event.accepted = root.settings.key(event.key, false);
-                        }
+                        event.accepted = root.settings.key(event.key, event.isAutoRepeat);
                     }
 
                     Text {
@@ -600,6 +612,38 @@ Item {
                         text: root.settings.editPlaceholder
                         color: "#8a93a6"
                         font.pixelSize: 32 * root.unit
+                    }
+                }
+            }
+
+            Row {
+                objectName: "settingsEntryButtons"
+                visible: root.settings.page === "entry"
+                topPadding: 8 * root.unit
+                spacing: 24 * root.unit
+
+                Repeater {
+                    model: root.settings.entryButtons.length
+
+                    delegate: Focusable {
+                        id: entryButton
+
+                        required property int index
+
+                        objectName: "settingsEntryButton"
+                        width: Math.max(240 * root.unit, buttonLabel.implicitWidth + 64 * root.unit)
+                        height: 88 * root.unit
+                        focused: root.settings.entryButton === entryButton.index
+
+                        Text {
+                            id: buttonLabel
+
+                            anchors.centerIn: parent
+                            text: root.settings.entryButtons[entryButton.index] ?? ""
+                            color: root.textColor
+                            font.pixelSize: 30 * root.unit
+                            font.bold: entryButton.focused
+                        }
                     }
                 }
             }
@@ -624,7 +668,7 @@ Item {
 
         objectName: "settingsHint"
         x: root.marginX
-        y: root.height - root.marginY - height
+        y: root.bottomEdge - height
         width: root.width - 2 * root.marginX
         height: 60 * root.unit
         radius: height / 2
