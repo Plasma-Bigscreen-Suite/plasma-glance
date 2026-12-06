@@ -3,7 +3,9 @@
 #include "fakebridge.h"
 #include "fakehttpserver.h"
 #include "fakescreensaver.h"
+#include "fakesystemd.h"
 #include "serviceprocess.h"
+#include "stubhome.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -301,6 +303,46 @@ private Q_SLOTS:
         QVERIFY(refused.err.contains(QStringLiteral("locked: the session is locked")));
         QCOMPARE(runCli({QStringLiteral("settings")}, withoutBus()).exitCode, 3);
         QCOMPARE(service.stop(), 0);
+    }
+
+    void updateTriggers() {
+        FakeSystemd systemd;
+        QVERIFY(systemd.start());
+        FakeLogind logind;
+        QVERIFY(logind.start());
+        // A release the updater staged last night and could not switch to.
+        const QString record =
+            qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/plasma-glance/update-state.json");
+        QVERIFY(
+            writeFile(record, "{\"staged\": \"v99.0.0\", \"reason\": \"waiting until nothing is showing\"}"));
+        // The private bus stands in for the system bus, where logind is.
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"),
+                   env.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+        ServiceProcess service(env);
+        QVERIFY(service.startReady());
+        const QString start = QStringLiteral("StartUnit plasma-glance-update.service replace");
+        // Wake from suspend.
+        logind.prepareForSleep(false);
+        QTRY_VERIFY(systemd.calls.contains(start));
+        QVERIFY(service.waitForLine(QStringLiteral("starting the update: woke from suspend")));
+        // Busy, then idle again.
+        systemd.calls.clear();
+        QCOMPARE(
+            runCli({QStringLiteral("show"), QStringLiteral("--notify"), QStringLiteral("Doorbell")}).exitCode,
+            0);
+        QCOMPARE(runCli({QStringLiteral("dismiss")}).exitCode, 0);
+        QTRY_VERIFY(systemd.calls.contains(start));
+        QVERIFY(service.waitForLine(QStringLiteral("starting the update: idle again")));
+        // The timer off: nothing starts.
+        systemd.timerState = QStringLiteral("disabled");
+        systemd.calls.clear();
+        logind.prepareForSleep(false);
+        QTRY_VERIFY(systemd.calls.contains(QStringLiteral("GetUnitFileState plasma-glance-update.timer")));
+        QTest::qWait(300);
+        QVERIFY(!systemd.calls.contains(start));
+        QCOMPARE(service.stop(), 0);
+        QVERIFY(QFile::remove(record));
     }
 
     void idempotentRetry() {

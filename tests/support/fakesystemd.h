@@ -1,5 +1,6 @@
 // A fake user systemd (org.freedesktop.systemd1) on its own connection to the test's private bus:
-// the Manager methods the settings window uses, every call recorded.
+// the Manager methods the settings window and the update triggers use, every call recorded. And a
+// fake logind that only announces suspend and wake.
 #pragma once
 
 #include <QDBusAbstractAdaptor>
@@ -114,5 +115,29 @@ inline QDBusObjectPath FakeSystemdManager::StopUnit(const QString &unit, const Q
 inline void FakeSystemdManager::Reload(const QDBusMessage &message) {
     refused(QStringLiteral("Reload"), message);
 }
+
+// org.freedesktop.login1 on its own connection to the test's private bus (standing in for the
+// system bus): sends PrepareForSleep.
+class FakeLogind {
+public:
+    FakeLogind()
+        : m_bus(QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("fake-logind"))) {}
+    ~FakeLogind() {
+        m_bus.unregisterService(QStringLiteral("org.freedesktop.login1"));
+        QDBusConnection::disconnectFromBus(QStringLiteral("fake-logind"));
+    }
+    bool start() { return m_bus.registerService(QStringLiteral("org.freedesktop.login1")); }
+    // `sleeping` false: the computer woke up.
+    void prepareForSleep(bool sleeping) {
+        QDBusMessage signal = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/login1"),
+                                                         QStringLiteral("org.freedesktop.login1.Manager"),
+                                                         QStringLiteral("PrepareForSleep"));
+        signal << sleeping;
+        m_bus.send(signal);
+    }
+
+private:
+    QDBusConnection m_bus;
+};
 
 } // namespace testing

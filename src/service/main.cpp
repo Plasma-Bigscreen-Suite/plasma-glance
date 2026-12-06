@@ -14,11 +14,13 @@
 #include "surface.h"
 #include "unixsignals.h"
 #include "updatetimer.h"
+#include "updatetriggers.h"
 
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
 #include <QRandomGenerator>
+#include <QStandardPaths>
 
 #include <cstdio>
 
@@ -101,7 +103,13 @@ int main(int argc, char **argv) {
                           QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16)});
     service = &glance;
     new DBusAdaptor(&glance, bus, QStringLiteral(GLANCE_VERSION));
-    UpdateTimer updates(bus);
+    UpdateTimer updates(bus, 5000,
+                        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+                            QStringLiteral("/plasma-glance"),
+                        QStringLiteral(GLANCE_VERSION));
+    UpdateTriggers updateTriggers(updates, QDBusConnection::systemBus(), clock);
+    QObject::connect(&glance, &GlanceService::stateNameChanged, &updateTriggers,
+                     &UpdateTriggers::glanceStateChanged);
     SettingsWindow settingsWindow(settings, glance, bridge, updates, lock);
     new LocalAdaptor(&glance, bus, [&settingsWindow] { return settingsWindow.open(); });
     const Registration registration = registerOnBus(bus, &glance);

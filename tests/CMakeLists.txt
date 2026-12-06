@@ -21,7 +21,7 @@ function(glance_test level name)
     set_tests_properties(${name} PROPERTIES
         LABELS ${level}
         TIMEOUT 300
-        ENVIRONMENT "HOME=${home};XDG_CONFIG_HOME=${home}/.config;XDG_DATA_HOME=${home}/.local/share;XDG_CACHE_HOME=${home}/.cache;XDG_STATE_HOME=${home}/.local/state;XDG_RUNTIME_DIR=${home}/runtime;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/glance-no-session-bus;WAYLAND_DISPLAY=;DISPLAY=;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8;QT_FORCE_STDERR_LOGGING=1;GLANCE_SOURCE_DIR=${PROJECT_SOURCE_DIR};GLANCE_BINARY_DIR=${PROJECT_BINARY_DIR}")
+        ENVIRONMENT "HOME=${home};XDG_CONFIG_HOME=${home}/.config;XDG_DATA_HOME=${home}/.local/share;XDG_CACHE_HOME=${home}/.cache;XDG_STATE_HOME=${home}/.local/state;XDG_RUNTIME_DIR=${home}/runtime;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/glance-no-session-bus;DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/glance-no-system-bus;WAYLAND_DISPLAY=;DISPLAY=;QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8;QT_FORCE_STDERR_LOGGING=1;GLANCE_SOURCE_DIR=${PROJECT_SOURCE_DIR};GLANCE_BINARY_DIR=${PROJECT_BINARY_DIR}")
 endfunction()
 
 add_subdirectory(unit)
