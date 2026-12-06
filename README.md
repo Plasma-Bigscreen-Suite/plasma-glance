@@ -1,7 +1,137 @@
 # plasma-glance
 
-Floating overlays, live cameras and fullscreen experiences for KDE Plasma Bigscreen.
+Floating overlays, live cameras and fullscreen experiences for a KDE Plasma Bigscreen television.
+A notification in a corner, a doorbell camera that can be expanded to the whole screen, a grid of
+cameras, a picture, a video, or a panel of TV controls, drawn above every application and above a
+fullscreen player.
 
-Part of the [Plasma Bigscreen Suite](https://github.com/Plasma-Bigscreen-Suite/plasma-bigscreen-suite). The interface contracts this component implements are in that repository under `docs/contracts.md`.
+Glance is driven over D-Bus (`org.bigscreen.Glance`), by the `plasma-glance` command and by
+`plasma-glance://` links. It is part of the
+[Plasma Bigscreen Suite](https://github.com/Plasma-Bigscreen-Suite/plasma-bigscreen-suite); the
+interface it implements is that repository's `docs/contracts.md` (sections 1, 2, 5, 6 and 9).
 
-Under construction: nothing is released yet.
+## Install
+
+As the desktop user on the television (nothing runs as root):
+
+```sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/latest/download/get.sh | sh
+```
+
+`get.sh` finds the latest release, downloads its binaries, its source and `SHA256SUMS`, checks
+every download against `SHA256SUMS`, and runs the release's `install.sh`. Options go after
+`sh -s --`:
+
+```sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/latest/download/get.sh | sh -s -- --no-auto-update
+```
+
+| Option | Effect |
+| --- | --- |
+| `--from-source` | Build from the release's source even when the prebuilt binaries fit. |
+| `--no-auto-update` | Do not turn on the nightly update. |
+| `--no-start` | Install, but start nothing. |
+| `--update` | Used by the nightly update: leave a new release staged while the television shows something (exit 75). |
+| `--uninstall` | Remove Plasma Glance. |
+
+`PLASMA_GLANCE_VERSION=v1.2.3` installs that release instead of the latest.
+
+The prebuilt binaries are used when the machine has the same architecture, and Qt and
+LayerShellQt at least as new as the release was built with (KDE neon "user" archive). Otherwise
+`install.sh` builds the release's source, which needs CMake, a C++20 compiler and the Qt 6.8+
+development packages (Core, Gui, Quick, Qml, DBus, Network, Multimedia) and LayerShellQt.
+
+What is installed:
+
+```
+~/.local/share/plasma-glance/releases/<version>/   the binaries and their files
+~/.local/share/plasma-glance/current               link to the release in use
+~/.local/bin/plasma-glance                         the command and link handler
+~/.config/systemd/user/plasma-glance.service       the service, started with the session
+~/.config/systemd/user/plasma-glance-update.{service,timer}
+~/.local/share/dbus-1/services/org.bigscreen.Glance.service
+~/.local/share/applications/plasma-glance-url.desktop   handles plasma-glance:// links
+~/.config/plasma-glance/settings.json              yours; the installer never writes it
+```
+
+A new release is unpacked and checked (`plasma-glance-service --self-check`) before anything
+installed is touched. After switching, the installer waits for the service to answer on D-Bus; if
+it does not, the previous release is put back and the new one is recorded in `failed-version`, so
+the nightly update does not try it again.
+
+### Uninstall
+
+```sh
+~/.local/share/plasma-glance/current/share/plasma-glance/install.sh --uninstall
+```
+
+This stops the service and removes everything above except `~/.config/plasma-glance`.
+
+### Updates
+
+A systemd user timer runs `plasma-glance update` every night at 04:40 (within half an hour). It
+installs the latest release when it is newer than the one installed and has not failed before.
+While Glance shows something it leaves the release staged and tries again five minutes later.
+`plasma-glance update` can also be run by hand.
+
+## Use
+
+```sh
+plasma-glance show --notify "Doorbell" --message "Someone is at the door"
+plasma-glance show --camera camera.front_door --mode interactive
+plasma-glance open --experience tv-controls
+plasma-glance dismiss --all
+plasma-glance state
+```
+
+- [docs/commands.md](docs/commands.md): every command and option, and the D-Bus requests.
+- [docs/deep-links.md](docs/deep-links.md): `plasma-glance://` links.
+- [docs/settings.md](docs/settings.md): `settings.json`.
+- [docs/security.md](docs/security.md): trusted origins, the lock, logs, links, downloads.
+- [docs/home-assistant.md](docs/home-assistant.md): Home Assistant and remote-button examples.
+
+## Limits
+
+- One overlay is visible at a time; up to 8 more wait in a queue.
+- Pictures, videos and camera streams are fetched only from the origins in `trusted_origins`.
+  With an empty list (the default) only notifications, sensor cards and TV controls work.
+- A camera named only by its entity (`--camera camera.front_door`) needs Bigscreen Bridge and its
+  Home Assistant integration to turn the entity into signed addresses. Neither is released with
+  this support yet; until then such a request answers `unavailable`.
+- The TV controls need Bigscreen Bridge for playback control and Plasma Ambient for its button;
+  what is missing is shown as disabled.
+- The `dashboard` experience (a Home Assistant dashboard in a web view) exists only in a build
+  with `-DGLANCE_WEBENGINE=ON`. That build has never been compiled or run: no machine used for
+  testing has the Qt WebEngine development files. Release builds leave it out, and
+  `open --experience dashboard` answers `unsupported`.
+- Layer-shell surfaces need a Wayland compositor with `wlr-layer-shell` (KWin). On another
+  platform Glance shows a plain window.
+
+## Validation log
+
+What has been checked, and where. Anything not listed has not been checked.
+
+| Check | Where | Result |
+| --- | --- | --- |
+| Unit, component and integration tests (offscreen, private D-Bus, private `HOME`) | KDE neon test machine, Qt 6.11.1, Intel x86_64 | all pass |
+| The same, plus layer-shell surfaces under a headless KWin (`kwin_wayland --virtual`) | GitHub Actions, KDE neon container, Qt 6.12 | all pass |
+| Line coverage of `src/`, combined over the three levels | both | 100% |
+| `install.sh` and `get.sh` (options, rollback, checksum failures) with stubbed system tools | both | all pass |
+| Release packaging, then both install paths (prebuilt and from source) into a scratch home | GitHub Actions | pass |
+| The suite's contract kit against the built service | GitHub Actions | one check open (see the pull request) |
+
+Not yet checked on a television: anything drawn on its real screen (no overlay has been shown on
+a real display), the install one-liner from a published release, the nightly update, a link opened
+from a browser, a real camera stream, Home Assistant, the remote, audio, and the `dashboard`
+build.
+
+## Development
+
+```sh
+cmake -S . -B build -DGLANCE_COVERAGE=ON -DGLANCE_WERROR=ON && cmake --build build -j"$(nproc)"
+ctest --test-dir build -L unit|component|integration --output-on-failure
+sh ci/qmllint.sh
+sh ci/package.sh 0.0.0
+```
+
+See [AGENTS.md](AGENTS.md) for the rules the code follows.
