@@ -3,3 +3,6 @@ build-*/
 *.gcda
 *.gcno
 .venv/
+build-release/
+stage/
+dist/

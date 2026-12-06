@@ -194,7 +194,9 @@ if [ -z "$problem" ]; then
         problem="they do not start here"
     fi
 fi
-if [ -n "$problem" ]; then
+if [ -z "$problem" ]; then
+    say "Using the prebuilt binaries of Plasma Glance $version."
+else
     [ -z "$release" ] || say "Not using the prebuilt binaries: $problem."
     build_from_source
 fi
