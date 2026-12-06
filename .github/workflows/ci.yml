@@ -19,105 +19,31 @@ concurrency:
 permissions: {}
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+  # Lint and the three test levels through the shared C++ workflow, in ubuntu:24.04 with the KDE
+  # neon packages from ci/setup.sh: checks `ci / lint`, `ci / unit` and so on.
+  # The cpp.yml reference moves to @latest once shreyasajj/ci releases it, before this merges.
+  ci:
     permissions:
       contents: read
-    steps:
-      - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: KDE neon packages
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sh ci/setup.sh build lint
-      - name: Lint
-        uses: shreyasajj/ci/actions/run-checks@latest
-        with:
-          checks: |
-            clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
-            shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
-            qmllint: sh ci/qmllint.sh
-
-  unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-    env:
-      XDG_RUNTIME_DIR: /tmp/xdg-runtime
-    permissions:
-      contents: read
-    outputs:
-      test-levels: unit
-    steps:
-      - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: KDE neon packages
-        run: sh ci/setup.sh build test
-      - uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: unit
-          command: sh ci/run-level.sh unit
-
-  component:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-    env:
-      XDG_RUNTIME_DIR: /tmp/xdg-runtime
-    permissions:
-      contents: read
-    outputs:
-      test-levels: component
-    steps:
-      - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: KDE neon packages
-        run: sh ci/setup.sh build test
-      - uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: component
-          command: sh ci/run-level.sh component
-
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-    env:
-      XDG_RUNTIME_DIR: /tmp/xdg-runtime
-      CONTRACT_KIT: /opt/kit-venv/bin/bigscreen-contract
-      # A missing compositor fails the layer-shell test here instead of skipping it.
-      GLANCE_NO_KWIN_EXIT: 1
-    permissions:
-      contents: read
-    outputs:
-      test-levels: integration
-    steps:
-      - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: KDE neon packages
-        run: sh ci/setup.sh build test kwin kit
-      - uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: integration
-          command: sh ci/run-level.sh integration
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@feat/cpp-workflow
+    with:
+      container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      env: |
+        XDG_RUNTIME_DIR=/tmp/xdg-runtime
+      setup-lint: sh ci/setup.sh build lint
+      setup: sh ci/setup.sh build test
+      setup-integration: sh ci/setup.sh build test kwin kit
+      lint: |
+        clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
+        shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
+        qmllint: sh ci/qmllint.sh
+      unit: sh ci/run-level.sh unit
+      component: sh ci/run-level.sh component
+      # With the suite's contract kit; a missing compositor fails the layer-shell test here instead
+      # of skipping it.
+      integration: >-
+        CONTRACT_KIT=/opt/kit-venv/bin/bigscreen-contract GLANCE_NO_KWIN_EXIT=1
+        sh ci/run-level.sh integration
 
   # Builds the release assets as a release would and installs both of them (prebuilt and from
   # source) in a throw-away home: proves the install paths on every run.
@@ -144,7 +70,7 @@ jobs:
         run: sh ci/package.sh 0.0.0
 
   report:
-    needs: [lint, unit, component, integration, package]
+    needs: [ci, package]
     if: always()
     permissions:
       contents: read
