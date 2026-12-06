@@ -1,0 +1,466 @@
+#include "fakebridge.h"
+#include "fakescreensaver.h"
+#include "harness.h"
+
+#include <QJsonArray>
+
+using namespace testing;
+
+namespace {
+
+// An entity-only camera: only Home Assistant can resolve it.
+QJsonObject cameraRequest(const QString &id) {
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("command"), QStringLiteral("open")},
+        {QStringLiteral("experience"), QStringLiteral("camera")},
+        {QStringLiteral("params"), QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.door")}}}};
+}
+
+// The same camera, resolved to a stream the settings trust.
+QJsonObject resolvedCamera(const QString &id) {
+    const QJsonObject source{
+        {QStringLiteral("kind"), QStringLiteral("mjpeg")},
+        {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/api/camera_proxy_stream/camera.door")}};
+    const QJsonObject camera{{QStringLiteral("type"), QStringLiteral("camera")},
+                             {QStringLiteral("entity"), QStringLiteral("camera.door")},
+                             {QStringLiteral("sources"), QJsonArray{source}}};
+    return {{QStringLiteral("id"), id},
+            {QStringLiteral("command"), QStringLiteral("show")},
+            {QStringLiteral("content"), camera}};
+}
+
+const QByteArray kTrustHa = "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}";
+
+} // namespace
+
+class GlanceServiceTest : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void init() { clearCalls(); }
+
+    void getStateShape() {
+        Harness h;
+        const QJsonObject reply = h.run(command(QStringLiteral("s1"), QStringLiteral("get_state")));
+        QCOMPARE(reply.value(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(reply.value(QStringLiteral("id")).toString(), QStringLiteral("s1"));
+        const QJsonObject state = resultOf(reply);
+        QCOMPARE(state.value(QStringLiteral("protocol")).toInt(), 1);
+        QCOMPARE(state.value(QStringLiteral("component")).toString(), QStringLiteral("glance"));
+        QCOMPARE(state.value(QStringLiteral("version")).toString(), QStringLiteral("1.2.3"));
+        QCOMPARE(state.value(QStringLiteral("ready")).toBool(), true);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QCOMPARE(state.value(QStringLiteral("capabilities")).toArray(),
+                 QJsonArray::fromStringList(glance::commandNames()));
+        QVERIFY(state.value(QStringLiteral("active")).isNull());
+        QCOMPARE(state.value(QStringLiteral("queued")).toInt(), 0);
+        QVERIFY(state.value(QStringLiteral("experience")).isNull());
+        QCOMPARE(state.value(QStringLiteral("experiences")).toArray().size(), 5);
+        QCOMPARE(state.value(QStringLiteral("interruption")).toBool(), false);
+        QCOMPARE(h.service->stateJson(), state);
+    }
+
+    void showReturnsOverlayIdAndMaps() {
+        Harness h;
+        QSignalSpy names(h.service.get(), &glance::GlanceService::stateNameChanged);
+        const QJsonObject reply = h.run(notify(QStringLiteral("a")));
+        QCOMPARE(resultOf(reply).value(QStringLiteral("overlay_id")).toString(), QStringLiteral("t-1"));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        QCOMPARE(names.size(), 1);
+        QCOMPARE(names.first().first().toString(), QStringLiteral("passive"));
+        QVERIFY(h.window.shown);
+        QCOMPARE(calls(),
+                 (QStringList{QStringLiteral("surface.attach"), QStringLiteral("surface.configure passive"),
+                              QStringLiteral("window.content notification"), QStringLiteral("window.show")}));
+        // Notifications have their own height: 120 px at 1080p without a message.
+        QCOMPARE(h.surface.last.size.height(), 120);
+        QCOMPARE(&h.service->engine(), &h.service->engine());
+    }
+
+    void repeatedIdDoesNothingAgain() {
+        Harness h;
+        const QJsonObject first = h.run(notify(QStringLiteral("same")));
+        const QJsonObject second = h.run(notify(QStringLiteral("same"), {{QStringLiteral("priority"), 99}}));
+        QCOMPARE(second, first);
+        QCOMPARE(h.service->engine().queue().size(), 0);
+        // An error is remembered too.
+        const QJsonObject bad = h.run(command(QStringLiteral("e"), QStringLiteral("dismiss"),
+                                              {{QStringLiteral("overlay_id"), QStringLiteral("t-9")}}));
+        QCOMPARE(codeOf(bad), QStringLiteral("not_found"));
+        h.run(notify(QStringLiteral("other"), {{QStringLiteral("priority"), 90}}));
+        QCOMPARE(h.run(command(QStringLiteral("e"), QStringLiteral("expand"))), bad);
+    }
+
+    void cacheKeeps128() {
+        Harness h;
+        const QJsonObject first = h.run(command(QStringLiteral("0"), QStringLiteral("toggle")));
+        QCOMPARE(codeOf(first), QStringLiteral("not_found"));
+        for (int i = 1; i <= 128; ++i)
+            h.run(command(QString::number(i), QStringLiteral("get_state")));
+        h.run(notify(QStringLiteral("x")));
+        // The first id was evicted: the toggle runs again and now finds the overlay.
+        QCOMPARE(h.run(command(QStringLiteral("0"), QStringLiteral("toggle")))
+                     .value(QStringLiteral("ok"))
+                     .toBool(),
+                 true);
+    }
+
+    void errorWithoutIdHasEmptyId() {
+        Harness h;
+        const QJsonObject reply = h.run(QByteArray("not json"));
+        QCOMPARE(reply.value(QStringLiteral("id")).toString(), QString());
+        QCOMPARE(codeOf(reply), QStringLiteral("invalid_request"));
+    }
+
+    void stateChangedOnlyOnRealChange() {
+        Harness h;
+        QSignalSpy spy(h.service.get(), &glance::GlanceService::stateChanged);
+        h.run(command(QStringLiteral("1"), QStringLiteral("get_state")));
+        h.run(command(QStringLiteral("2"), QStringLiteral("get_state")));
+        QCOMPARE(spy.size(), 0);
+        h.run(notify(QStringLiteral("3")));
+        QCOMPARE(spy.size(), 1);
+        h.run(command(QStringLiteral("4"), QStringLiteral("minimize")));
+        QCOMPARE(spy.size(), 1);
+    }
+
+    void expiryDismisses() {
+        Harness h;
+        h.run(notify(QStringLiteral("a"), {{QStringLiteral("duration"), 1}}));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        // The timer fires before the clock moved: nothing expires and the timer is set again.
+        QTest::qWait(1100);
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        h.now += 1000;
+        QTRY_COMPARE_WITH_TIMEOUT(h.service->state(), QStringLiteral("idle"), 3000);
+        QVERIFY(!h.window.shown);
+    }
+
+    void lockedRefusesAndDismisses() {
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        Harness h;
+        h.run(notify(QStringLiteral("a")));
+        QTRY_COMPARE(h.service->state(), QStringLiteral("passive"));
+        saver.setActive(true);
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(codeOf(h.run(notify(QStringLiteral("b")))), QStringLiteral("locked"));
+        const QJsonObject camera{
+            {QStringLiteral("id"), QStringLiteral("c")},
+            {QStringLiteral("command"), QStringLiteral("open")},
+            {QStringLiteral("experience"), QStringLiteral("camera")},
+            {QStringLiteral("params"), QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.d")}}}};
+        QCOMPARE(codeOf(h.run(camera)), QStringLiteral("locked"));
+        saver.setActive(false);
+        QTRY_VERIFY(!h.lock->locked());
+        QVERIFY(h.run(notify(QStringLiteral("d"))).value(QStringLiteral("ok")).toBool());
+    }
+
+    void startsLocked() {
+        FakeScreenSaver saver(true);
+        QVERIFY(saver.start());
+        Harness h;
+        QTRY_VERIFY(h.lock->locked());
+        QCOMPARE(codeOf(h.run(notify(QStringLiteral("a")))), QStringLiteral("locked"));
+    }
+
+    void untrustedUrl() {
+        Harness h;
+        const QJsonObject image{{QStringLiteral("type"), QStringLiteral("image")},
+                                {QStringLiteral("url"), QStringLiteral("https://ha.lan:8123/a.jpg")}};
+        QJsonObject request = notify(QStringLiteral("a"));
+        request.insert(QStringLiteral("content"), image);
+        QCOMPARE(codeOf(h.run(request)), QStringLiteral("untrusted"));
+    }
+
+    void settingsReloadChangesTrust() {
+        Harness h;
+        QJsonObject request{
+            {QStringLiteral("id"), QStringLiteral("a")},
+            {QStringLiteral("command"), QStringLiteral("open")},
+            {QStringLiteral("experience"), QStringLiteral("image")},
+            {QStringLiteral("params"),
+             QJsonObject{{QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/a.png")}}}};
+        QCOMPARE(codeOf(h.run(request)), QStringLiteral("untrusted"));
+        QSignalSpy changed(h.settings.get(), &glance::SettingsStore::changed);
+        h.writeSettings("{\"trusted_origins\": [\"http://127.0.0.1:1\"]}");
+        QVERIFY(changed.wait(5000));
+        request.insert(QStringLiteral("id"), QStringLiteral("b"));
+        QCOMPARE(codeOf(h.run(request)), QString());
+        // The picture provider loads it (here: nothing listens, so it fails).
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("PictureView.qml"));
+        QTRY_COMPARE(h.window.provider->status(), QStringLiteral("error"));
+    }
+
+    void originFromSender() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        // A person's fullscreen experience is never preempted ...
+        QJsonObject controls = command(QStringLiteral("a"), QStringLiteral("open"),
+                                       {{QStringLiteral("experience"), QStringLiteral("tv-controls")}});
+        h.run(controls, QStringLiteral(":1.500"));
+        h.run(notify(QStringLiteral("b"), {{QStringLiteral("priority"), 100}}), bridge.uniqueName());
+        QCOMPARE(h.service->engine().active()->spec.content.type, QStringLiteral("tv-controls"));
+        // ... an automation's is.
+        h.run(command(QStringLiteral("c"), QStringLiteral("dismiss"), {{QStringLiteral("all"), true}}));
+        controls.insert(QStringLiteral("id"), QStringLiteral("d"));
+        h.run(controls, bridge.uniqueName());
+        h.run(notify(QStringLiteral("e"), {{QStringLiteral("priority"), 100}}), bridge.uniqueName());
+        QTRY_COMPARE(h.service->engine().active()->spec.content.type, QStringLiteral("notification"));
+    }
+
+    void queueNinthIsBusy() {
+        Harness h;
+        for (int i = 0; i < 9; ++i)
+            QVERIFY(h.run(notify(QString::number(i))).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(codeOf(h.run(notify(QStringLiteral("9")))), QStringLiteral("busy"));
+        QCOMPARE(resultOf(h.run(command(QStringLiteral("s"), QStringLiteral("get_state"))))
+                     .value(QStringLiteral("queued"))
+                     .toInt(),
+                 8);
+    }
+
+    void commandsReachTheEngine() {
+        Harness h;
+        const QString id =
+            resultOf(h.run(notify(QStringLiteral("a")))).value(QStringLiteral("overlay_id")).toString();
+        QVERIFY(h.run(command(QStringLiteral("b"), QStringLiteral("expand"),
+                              {{QStringLiteral("overlay_id"), id}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QCOMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        h.run(command(QStringLiteral("c"), QStringLiteral("toggle")));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QCOMPARE(h.service->state(), QStringLiteral("idle"));
+    }
+
+    void forwardedCameraIsAPersonsRequest() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa);
+        QTRY_VERIFY(h.bridge->present());
+        const QJsonObject reply = h.run(cameraRequest(QStringLiteral("f1")));
+        QCOMPARE(reply.value(QStringLiteral("ok")).toBool(), true);
+        QVERIFY(resultOf(reply).value(QStringLiteral("overlay_id")).isNull());
+        QCOMPARE(resultOf(reply).value(QStringLiteral("forwarded")).toBool(), true);
+        QCOMPARE(bridge.requests.size(), 1);
+        const QJsonObject payload = QJsonDocument::fromJson(bridge.requests.first().toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("request_id")).toString(), QStringLiteral("f1"));
+        QCOMPARE(payload.value(QStringLiteral("command")).toString(), QStringLiteral("open"));
+        QVERIFY(payload.value(QStringLiteral("arguments")).isObject());
+        // Home Assistant answers through the bridge with the resolved stream: a person's request.
+        h.run(resolvedCamera(QStringLiteral("r1")), bridge.uniqueName());
+        QCOMPARE(h.service->engine().active()->person, true);
+        // A second answer for the same camera is an automation's.
+        h.run(command(QStringLiteral("x"), QStringLiteral("dismiss"), {{QStringLiteral("all"), true}}));
+        h.run(resolvedCamera(QStringLiteral("r2")), bridge.uniqueName());
+        QCOMPARE(h.service->engine().active()->person, false);
+    }
+
+    void forwardWithoutBridgeIsUnavailable() {
+        Harness h(200);
+        QCOMPARE(codeOf(h.run(cameraRequest(QStringLiteral("f")))), QStringLiteral("unavailable"));
+    }
+
+    void forwardErrorIsPassedOn() {
+        FakeBridge bridge;
+        bridge.requestsReply = QStringLiteral(
+            "{\"id\":\"\",\"ok\":false,\"error\":{\"code\":\"unavailable\",\"message\":\"no\"}}");
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        QCOMPARE(codeOf(h.run(cameraRequest(QStringLiteral("f")))), QStringLiteral("unavailable"));
+        // An error is not a delivery: nothing to give up on later.
+        QTest::qWait(50);
+        QVERIFY(!h.service->engine().active());
+    }
+
+    void forwardGivesUpAndShowsCameraUnavailable() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa, 100);
+        QTRY_VERIFY(h.bridge->present());
+        QVERIFY(h.run(cameraRequest(QStringLiteral("f"))).value(QStringLiteral("ok")).toBool());
+        QTRY_VERIFY(h.service->engine().active());
+        const glance::Overlay *overlay = h.service->engine().active();
+        QCOMPARE(overlay->spec.content.type, QStringLiteral("notification"));
+        QCOMPARE(overlay->spec.content.title, QStringLiteral("Camera unavailable"));
+        QCOMPARE(overlay->spec.content.message, QStringLiteral("camera.door"));
+        // The late answer no longer counts as the person's.
+        h.run(resolvedCamera(QStringLiteral("r")), bridge.uniqueName());
+        QTRY_COMPARE(h.service->engine().active()->spec.content.type, QStringLiteral("notification"));
+    }
+
+    void answeredForwardDoesNotGiveUp() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa, 100);
+        QTRY_VERIFY(h.bridge->present());
+        h.run(cameraRequest(QStringLiteral("f")));
+        h.run(resolvedCamera(QStringLiteral("r")), bridge.uniqueName());
+        QTest::qWait(300);
+        QCOMPARE(h.service->engine().active()->spec.content.type, QStringLiteral("camera"));
+        QCOMPARE(h.service->engine().queue().size(), 0);
+    }
+
+    void forwardsAreLimited() {
+        FakeBridge bridge;
+        bridge.requestsReply = QStringLiteral("org.silent");
+        QVERIFY(bridge.start());
+        Harness h(2000);
+        QTRY_VERIFY(h.bridge->present());
+        QList<QJsonObject> replies;
+        for (int i = 0; i < 5; ++i)
+            h.service->execute(QJsonDocument(cameraRequest(QString::number(i))).toJson(),
+                               QStringLiteral(":1.9"), [&](const QString &reply) {
+                                   replies.append(QJsonDocument::fromJson(reply.toUtf8()).object());
+                               });
+        // The fifth is refused at once; the first is still running.
+        QCOMPARE(replies.size(), 1);
+        QCOMPARE(codeOf(replies.first()), QStringLiteral("busy"));
+        QCOMPARE(codeOf(h.run(cameraRequest(QStringLiteral("0")))), QStringLiteral("busy"));
+        QTRY_COMPARE_WITH_TIMEOUT(replies.size(), 5, 5000);
+        QCOMPARE(codeOf(replies.last()), QStringLiteral("timeout"));
+    }
+
+    void backKeyGoesOneStepBack() {
+        Harness h;
+        h.run(notify(QStringLiteral("a")));
+        h.run(command(QStringLiteral("b"), QStringLiteral("expand")));
+        QTRY_COMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("passive"));
+    }
+
+    void backClosesTvControls() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(command(QStringLiteral("a"), QStringLiteral("open"),
+                      {{QStringLiteral("experience"), QStringLiteral("tv-controls")}}));
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("ControlsView.qml"));
+        QCOMPARE(h.window.provider->status(), QStringLiteral("ready"));
+        QVERIFY(h.controls->active());
+        // The panel does not take Back: it closes the experience.
+        QVERIFY(!h.window.provider->handleKey(Qt::Key_Escape));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QVERIFY(!h.controls->active());
+    }
+
+    void refreshAsksAgainUnderTheOverlaysKey() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa);
+        QTRY_VERIFY(h.bridge->features().requests);
+        const QString id = resultOf(h.run(resolvedCamera(QStringLiteral("a"))))
+                               .value(QStringLiteral("overlay_id"))
+                               .toString();
+        QTRY_VERIFY(h.window.provider);
+        Q_EMIT h.window.provider->sourcesExpired();
+        QTRY_COMPARE(bridge.requests.size(), 1);
+        const QJsonObject payload = QJsonDocument::fromJson(bridge.requests.first().toUtf8()).object();
+        QCOMPARE(payload.value(QStringLiteral("command")).toString(), QStringLiteral("show"));
+        const QJsonObject arguments = payload.value(QStringLiteral("arguments")).toObject();
+        QCOMPARE(arguments.value(QStringLiteral("key")).toString(), QStringLiteral("glance.") + id);
+        const QJsonObject content = arguments.value(QStringLiteral("content")).toObject();
+        QCOMPARE(content.value(QStringLiteral("entity")).toString(), QStringLiteral("camera.door"));
+        QVERIFY(!content.contains(QStringLiteral("sources")));
+        // The overlay is still up, untouched, until Home Assistant answers.
+        QCOMPARE(h.service->engine().active()->id, id);
+        // The answer replaces it in place and counts as the person's.
+        QJsonObject answer = resolvedCamera(QStringLiteral("r1"));
+        answer.insert(QStringLiteral("key"), QStringLiteral("glance.") + id);
+        QCOMPARE(resultOf(h.run(answer, bridge.uniqueName())).value(QStringLiteral("overlay_id")).toString(),
+                 id);
+        QCOMPARE(h.service->engine().active()->revision, 1);
+        QVERIFY(h.service->engine().active()->person);
+    }
+
+    void refreshIsRateLimited() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa);
+        QTRY_VERIFY(h.bridge->features().requests);
+        QJsonObject request = resolvedCamera(QStringLiteral("a"));
+        request.insert(QStringLiteral("duration"), 0);
+        const QString id = resultOf(h.run(request)).value(QStringLiteral("overlay_id")).toString();
+        QTRY_VERIFY(h.window.provider);
+        // Once a minute ...
+        Q_EMIT h.presenter->sourcesExpired(id);
+        Q_EMIT h.presenter->sourcesExpired(id);
+        QTRY_COMPARE(bridge.requests.size(), 1);
+        h.now += glance::kRefreshIntervalMs - 1;
+        Q_EMIT h.presenter->sourcesExpired(id);
+        QTest::qWait(100);
+        QCOMPARE(bridge.requests.size(), 1);
+        // ... five times per overlay.
+        for (int i = 2; i <= 6; ++i) {
+            h.now += glance::kRefreshIntervalMs;
+            Q_EMIT h.presenter->sourcesExpired(id);
+            QTRY_COMPARE(bridge.requests.size(), qMin(i, glance::kMaxRefreshes));
+        }
+        QTest::qWait(100);
+        QCOMPARE(bridge.requests.size(), glance::kMaxRefreshes);
+        // Until dismissed: forever.
+        QCOMPARE(QJsonDocument::fromJson(bridge.requests.last().toUtf8())
+                     .object()
+                     .value(QStringLiteral("arguments"))
+                     .toObject()
+                     .value(QStringLiteral("duration"))
+                     .toInt(),
+                 0);
+        // A new overlay starts afresh.
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        const QString next = resultOf(h.run(resolvedCamera(QStringLiteral("b"))))
+                                 .value(QStringLiteral("overlay_id"))
+                                 .toString();
+        Q_EMIT h.presenter->sourcesExpired(next);
+        QTRY_COMPARE(bridge.requests.size(), glance::kMaxRefreshes + 1);
+    }
+
+    void noRefreshWithoutBridge() {
+        BridgeInterfaces interfaces;
+        interfaces.requests = false;
+        FakeBridge bridge(interfaces);
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa);
+        QTRY_VERIFY(h.bridge->features().interruptions);
+        const QString id = resultOf(h.run(resolvedCamera(QStringLiteral("a"))))
+                               .value(QStringLiteral("overlay_id"))
+                               .toString();
+        Q_EMIT h.presenter->sourcesExpired(id);
+        bridge.stop();
+        QTRY_VERIFY(!h.bridge->present());
+        Q_EMIT h.presenter->sourcesExpired(id);
+        QTest::qWait(100);
+        QVERIFY(!has(QStringLiteral("bridge.Requests")));
+        QCOMPARE(h.service->engine().queue().size(), 0);
+    }
+
+    void refreshOnlyForTheVisibleCamera() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrustHa);
+        QTRY_VERIFY(h.bridge->features().requests);
+        // Not the visible overlay.
+        Q_EMIT h.presenter->sourcesExpired(QStringLiteral("t-9"));
+        const QString id =
+            resultOf(h.run(notify(QStringLiteral("n")))).value(QStringLiteral("overlay_id")).toString();
+        Q_EMIT h.presenter->sourcesExpired(QStringLiteral("t-9"));
+        // Not a camera.
+        Q_EMIT h.presenter->sourcesExpired(id);
+        QTest::qWait(100);
+        QVERIFY(bridge.requests.isEmpty());
+    }
+};
+
+QTEST_MAIN(GlanceServiceTest)
+#include "tst_glanceservice.moc"

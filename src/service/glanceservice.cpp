@@ -1,0 +1,252 @@
+#include "glanceservice.h"
+
+#include "bridgeclient.h"
+#include "lockmonitor.h"
+#include "logging.h"
+#include "presenter.h"
+#include "request.h"
+#include "settingsstore.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+
+#include <algorithm>
+
+namespace glance {
+
+namespace {
+
+QStringList entitiesOf(const Request &request) {
+    QStringList entities;
+    for (const Camera &camera : request.show.content.cameras)
+        entities.append(camera.entity);
+    entities.sort();
+    return entities;
+}
+
+} // namespace
+
+GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
+    : QObject(parent), m_deps(std::move(deps)), m_registry(m_deps.webEngine),
+      m_engine(m_deps.clock, m_deps.idPrefix) {
+    m_expiry.setSingleShot(true);
+    m_expiry.setTimerType(Qt::PreciseTimer);
+    connect(&m_expiry, &QTimer::timeout, this, [this] {
+        // Not yet expired (the timer fired a little early): changed() sets it again.
+        m_engine.expire();
+        changed();
+    });
+    m_deps.presenter->setEngine(&m_engine);
+    connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
+    connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
+        m_engine.back();
+        changed();
+    });
+    connect(m_deps.presenter, &Presenter::sourcesExpired, this, &GlanceService::refreshSources);
+    connect(m_deps.lock, &LockMonitor::lockedChanged, this, [this](bool locked) {
+        m_engine.setLocked(locked);
+        changed();
+    });
+    m_engine.setLocked(m_deps.lock->locked());
+    m_announced = QString::fromUtf8(QJsonDocument(stateJson()).toJson(QJsonDocument::Compact));
+}
+
+QJsonObject GlanceService::stateJson() const {
+    QJsonObject state = m_engine.stateJson();
+    state.insert(QStringLiteral("protocol"), kProtocol);
+    state.insert(QStringLiteral("component"), QStringLiteral("glance"));
+    state.insert(QStringLiteral("version"), m_deps.version);
+    state.insert(QStringLiteral("ready"), true);
+    state.insert(QStringLiteral("capabilities"), QJsonArray::fromStringList(commandNames()));
+    state.insert(QStringLiteral("experiences"), m_registry.toJson());
+    state.insert(QStringLiteral("interruption"), m_deps.presenter->holdsInterruption());
+    return state;
+}
+
+void GlanceService::execute(const QByteArray &text, const QString &sender, Reply reply) {
+    const ParseResult parsed =
+        parseRequest(text, ParseContext{m_deps.settings->settings().trustedOrigins, &m_registry});
+    if (!parsed.id.isEmpty()) {
+        if (const QString *first = m_cache.find(parsed.id)) {
+            reply(*first);
+            return;
+        }
+        if (m_pending.contains(parsed.id)) {
+            reply(encodeReply(
+                errorReply(parsed.id, {ErrorCode::Busy, QStringLiteral("this request is still running")})));
+            return;
+        }
+    }
+    if (parsed.error) {
+        finish(parsed.id, errorReply(parsed.id, *parsed.error), reply);
+        return;
+    }
+    dispatch(parsed, originOf(sender, parsed.request), reply);
+}
+
+void GlanceService::runOwn(QJsonObject request) {
+    request.insert(QStringLiteral("id"), QStringLiteral("own-%1").arg(++m_ownRequests));
+    execute(QJsonDocument(request).toJson(QJsonDocument::Compact), QString(), [](const QString &) {});
+}
+
+Origin GlanceService::originOf(const QString &sender, const Request &request) {
+    if (!m_deps.bridge->isBridge(sender))
+        return Origin::Person;
+    // The answer to a request a person made on the television (D7) counts as theirs.
+    const QStringList entities = entitiesOf(request);
+    for (qsizetype i = 0; i < m_forwards.size(); ++i) {
+        if (!entities.isEmpty() && m_forwards.at(i).entities == entities) {
+            m_forwards.removeAt(i);
+            return Origin::Person;
+        }
+    }
+    return Origin::Automation;
+}
+
+void GlanceService::dispatch(const ParseResult &parsed, Origin origin, Reply reply) {
+    const Request &request = parsed.request;
+    Outcome outcome;
+    switch (request.command) {
+    case Command::Show:
+    case Command::Open:
+        if (request.needsResolve) {
+            forward(parsed, reply);
+            return;
+        }
+        outcome = m_engine.show(request.show, origin);
+        break;
+    case Command::Expand:
+        outcome = m_engine.expand(request.overlayId, origin);
+        break;
+    case Command::Minimize:
+        outcome = m_engine.minimize(request.overlayId);
+        break;
+    case Command::Dismiss:
+        outcome = m_engine.dismiss(request.overlayId, request.all);
+        break;
+    case Command::Toggle:
+        outcome = m_engine.toggle(origin);
+        break;
+    case Command::GetState:
+        outcome.result = stateJson();
+        break;
+    }
+    finish(parsed.id,
+           outcome.error ? errorReply(parsed.id, *outcome.error) : okReply(parsed.id, outcome.result), reply);
+    changed();
+}
+
+void GlanceService::forward(const ParseResult &parsed, Reply reply) {
+    const Request &request = parsed.request;
+    if (m_engine.locked() && refusedWhileLocked(request.show.content)) {
+        finish(parsed.id, errorReply(parsed.id, {ErrorCode::Locked, QStringLiteral("the session is locked")}),
+               reply);
+        return;
+    }
+    if (m_pending.size() >= kMaxForwards) {
+        finish(parsed.id,
+               errorReply(parsed.id,
+                          {ErrorCode::Busy, QStringLiteral("too many requests wait for Home Assistant")}),
+               reply);
+        return;
+    }
+    m_pending.insert(parsed.id);
+    const QJsonObject payload{
+        {QStringLiteral("request_id"), parsed.id},
+        {QStringLiteral("command"), commandNames().at(static_cast<int>(request.command))},
+        {QStringLiteral("arguments"), request.arguments}};
+    const QString id = parsed.id;
+    const QStringList entities = entitiesOf(request);
+    m_deps.bridge->forward(payload, [this, id, entities, reply](std::optional<Error> error) {
+        m_pending.remove(id);
+        if (error) {
+            finish(id, errorReply(id, *error), reply);
+            return;
+        }
+        const quint64 serial = ++m_serial;
+        m_forwards.append({entities, serial});
+        QTimer::singleShot(m_deps.forwardGiveUpMs, this, [this, serial] { giveUp(serial); });
+        qCInfo(lcService) << "asked Home Assistant to resolve a camera";
+        finish(id,
+               okReply(id, {{QStringLiteral("overlay_id"), QJsonValue::Null},
+                            {QStringLiteral("forwarded"), true}}),
+               reply);
+    });
+}
+
+void GlanceService::giveUp(quint64 serial) {
+    const auto it = std::find_if(m_forwards.begin(), m_forwards.end(),
+                                 [serial](const Forward &forward) { return forward.serial == serial; });
+    if (it == m_forwards.end())
+        return; // Home Assistant answered in time.
+    ShowSpec spec;
+    spec.content.type = QStringLiteral("notification");
+    spec.content.title = QStringLiteral("Camera unavailable");
+    spec.content.message = it->entities.join(QStringLiteral(", "));
+    spec.content.icon = QStringLiteral("camera-off");
+    spec.duration = 10;
+    m_forwards.erase(it);
+    qCInfo(lcService) << "Home Assistant did not answer a camera request in time";
+    m_engine.show(spec, Origin::Person);
+    changed();
+}
+
+void GlanceService::finish(const QString &id, const QJsonObject &reply, const Reply &callback) {
+    const QString text = encodeReply(reply);
+    if (!id.isEmpty())
+        m_cache.insert(id, text);
+    callback(text);
+}
+
+void GlanceService::refreshSources(const QString &overlayId) {
+    const Overlay *overlay = m_engine.active();
+    if (!overlay || overlay->id != overlayId || !m_deps.bridge->present() ||
+        !m_deps.bridge->features().requests)
+        return;
+    const auto request = refreshRequest(overlay->spec, overlay->key(), m_engine.msLeft());
+    if (!request)
+        return;
+    Refresh &refresh = m_refreshes[overlayId];
+    const qint64 now = m_deps.clock();
+    if (refresh.count >= kMaxRefreshes || (refresh.count > 0 && now - refresh.at < kRefreshIntervalMs))
+        return;
+    refresh = {now, refresh.count + 1};
+    qCInfo(lcService) << "asking Home Assistant again for a camera's signed addresses";
+    // Forwarded like a person's entity-only request, so the answer replaces the overlay in place.
+    runOwn(*request);
+}
+
+void GlanceService::changed() {
+    // Forget the refreshes of overlays that are gone.
+    for (auto it = m_refreshes.begin(); it != m_refreshes.end();) {
+        if (m_engine.active() && m_engine.active()->id == it.key())
+            ++it;
+        else
+            it = m_refreshes.erase(it);
+    }
+    // State (and StateChanged) go out before a surface that takes the keyboard is mapped, so the
+    // bridge keeps reporting the application underneath as the active one (contracts, section 9).
+    announce();
+    m_deps.presenter->reconcile();
+    const qint64 left = m_engine.msUntilExpiry();
+    if (left < 0)
+        m_expiry.stop();
+    else
+        m_expiry.start(static_cast<int>(qMin<qint64>(left, 24 * 3600 * 1000)));
+    announce();
+}
+
+void GlanceService::announce() {
+    const QString text = QString::fromUtf8(QJsonDocument(stateJson()).toJson(QJsonDocument::Compact));
+    if (text == m_announced)
+        return;
+    m_announced = text;
+    Q_EMIT stateChanged();
+    const QString name = state();
+    if (name != m_announcedState) {
+        m_announcedState = name;
+        Q_EMIT stateNameChanged(name);
+    }
+}
+
+} // namespace glance

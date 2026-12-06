@@ -1,0 +1,17 @@
+[Unit]
+Description=Plasma Glance: overlays and fullscreen experiences
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.bigscreen.Glance
+ExecStart=@DATA@/current/bin/plasma-glance-service
+Environment=QT_QPA_PLATFORM=wayland QT_MEDIA_BACKEND=ffmpeg QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

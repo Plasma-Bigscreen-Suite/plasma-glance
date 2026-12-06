@@ -1,0 +1,4 @@
+version=@GLANCE_VERSION@
+qt=@Qt6_VERSION@
+layershellqt=@LayerShellQt_VERSION@
+arch=@CMAKE_SYSTEM_PROCESSOR@

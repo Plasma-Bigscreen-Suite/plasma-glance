@@ -1,0 +1,10 @@
+[Unit]
+Description=Plasma Glance: install a newer release
+StartLimitIntervalSec=1h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=@DATA@/current/bin/plasma-glance update
+Restart=on-failure
+RestartSec=5min

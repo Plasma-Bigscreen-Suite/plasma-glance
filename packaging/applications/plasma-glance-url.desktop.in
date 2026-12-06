@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Plasma Glance link handler
+Exec=@BIN@/plasma-glance %u
+NoDisplay=true
+MimeType=x-scheme-handler/plasma-glance;

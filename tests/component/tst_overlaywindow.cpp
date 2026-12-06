@@ -1,0 +1,249 @@
+// The QML overlay window under the offscreen platform: nothing reaches a real display.
+#include "overlaywindow.h"
+#include "provider.h"
+#include "providers/textprovider.h"
+
+#include <QKeyEvent>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace glance;
+
+namespace {
+
+// A provider that consumes Return, as a focused view (TV controls) would.
+class KeyProvider : public TextProvider {
+public:
+    using TextProvider::TextProvider;
+    bool handleKey(int key) override { return key == Qt::Key_Return; }
+};
+
+Content notification(const QString &icon = QString()) {
+    Content content;
+    content.type = QStringLiteral("notification");
+    content.title = QStringLiteral("Door");
+    content.message = QStringLiteral("Someone is at the door");
+    content.icon = icon;
+    return content;
+}
+
+bool sendKey(QWindow *window, int key) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &event);
+    return event.isAccepted();
+}
+
+// What was written to a temporary FILE.
+QString contents(FILE *file) {
+    std::rewind(file);
+    QByteArray bytes;
+    char buffer[4096];
+    while (const size_t read = std::fread(buffer, 1, sizeof buffer, file))
+        bytes.append(buffer, static_cast<qsizetype>(read));
+    return QString::fromUtf8(bytes);
+}
+
+} // namespace
+
+class OverlayWindowTest : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void loadsWithoutErrors() {
+        QuickOverlayWindow window;
+        QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
+        QVERIFY(window.view()->rootObject());
+        QCOMPARE(window.window(), window.view());
+        QVERIFY(!window.screenSize().isEmpty());
+        QCOMPARE(window.model()->position(), QStringLiteral("top_right"));
+    }
+
+    void presentationModel() {
+        PresentationModel model;
+        QSignalSpy changed(&model, &PresentationModel::changed);
+        ShowSpec spec;
+        spec.content = notification();
+        spec.radius = 12;
+        spec.opacity = 0.8;
+        spec.position = QStringLiteral("bottom_left");
+        spec.animation = QStringLiteral("slide");
+        model.set(spec, Presentation::Passive, 200, 2.0);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(model.title(), QStringLiteral("Door"));
+        QCOMPARE(model.radius(), 12);
+        QCOMPARE(model.opacity(), 0.8);
+        QCOMPARE(model.animation(), QStringLiteral("slide"));
+        QCOMPARE(model.motionMs(), 200);
+        QVERIFY(!model.fullscreen());
+        QCOMPARE(model.scale(), 2.0);
+        QCOMPARE(model.position(), QStringLiteral("bottom_left"));
+        // Fullscreen is square and opaque; "none" never animates.
+        spec.animation = QStringLiteral("none");
+        model.set(spec, Presentation::Fullscreen, 200, 1.0);
+        QCOMPARE(model.radius(), 0);
+        QCOMPARE(model.opacity(), 1.0);
+        QCOMPARE(model.motionMs(), 0);
+        QVERIFY(model.fullscreen());
+    }
+
+    void contentReachesTheView() {
+        QuickOverlayWindow window;
+        TextProvider provider(notification(QStringLiteral("dialog-information")));
+        provider.start();
+        ShowSpec spec;
+        spec.content = notification();
+        window.setContent(&provider, spec, Presentation::Passive, 0);
+        QQuickItem *root = window.view()->rootObject();
+        QCOMPARE(root->property("provider").value<QObject *>(), &provider);
+        window.view()->resize(540, 200);
+        window.show();
+        QTRY_VERIFY(window.view()->isVisible());
+        // The loader created the notification view and handed it the provider.
+        QTRY_VERIFY(root->findChild<QQuickItem *>(QString(), Qt::FindChildrenRecursively));
+        QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
+        window.clearContent();
+        QCOMPARE(root->property("provider").value<QObject *>(), nullptr);
+
+        Content sensor;
+        sensor.type = QStringLiteral("sensor");
+        sensor.title = QStringLiteral("Climate");
+        sensor.items = {{QStringLiteral("Temperature"), QStringLiteral("21"), QStringLiteral("°C")}};
+        TextProvider sensorProvider(sensor);
+        sensorProvider.start();
+        spec.content = sensor;
+        window.setContent(&sensorProvider, spec, Presentation::Fullscreen, 150);
+        QVERIFY(window.model()->fullscreen());
+        QTest::qWait(50);
+        window.hide();
+        QVERIFY(!window.view()->isVisible());
+    }
+
+    void everyBuiltinViewLoads() {
+        QQmlEngine engine;
+        const QStringList views = builtinViews(false);
+        QVERIFY(views.contains(QStringLiteral("Overlay.qml")));
+        for (const QString &view : views) {
+            QQmlComponent component(&engine, viewUrl(view));
+            QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        }
+    }
+
+    void webEngineBuildAddsTheDashboardView() {
+        const QStringList plain = builtinViews(false);
+        QVERIFY(!plain.contains(QStringLiteral("DashboardView.qml")));
+        QCOMPARE(builtinViews(true), plain + QStringList{QStringLiteral("DashboardView.qml")});
+    }
+
+    void registryMakesEveryProvider() {
+        ProviderRegistry registry;
+        registerBuiltinProviders(registry, false);
+        const QList<QPair<QString, QString>> types{
+            {QStringLiteral("notification"), QStringLiteral("NotificationView.qml")},
+            {QStringLiteral("sensor"), QStringLiteral("SensorView.qml")},
+            {QStringLiteral("image"), QStringLiteral("PictureView.qml")},
+            {QStringLiteral("camera"), QStringLiteral("CameraView.qml")},
+            {QStringLiteral("cameras"), QStringLiteral("CamerasView.qml")},
+            {QStringLiteral("video"), QStringLiteral("VideoView.qml")},
+            {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")}};
+        for (const auto &[type, view] : types) {
+            ShowSpec spec;
+            spec.content.type = type;
+            std::unique_ptr<ContentProvider> provider(registry.create(spec, ProviderContext(), nullptr));
+            QCOMPARE(provider->view().fileName(), view);
+        }
+        ShowSpec unknown;
+        unknown.content.type = QStringLiteral("dashboard");
+        std::unique_ptr<ContentProvider> provider(registry.create(unknown, ProviderContext(), nullptr));
+        QVERIFY(provider->view().isEmpty());
+    }
+
+    void selfCheck() {
+        FILE *out = std::tmpfile();
+        FILE *err = std::tmpfile();
+        QCOMPARE(runSelfCheck(builtinViews(false), QStringLiteral("1.2.3"), out, err), 0);
+        QCOMPARE(contents(out), QStringLiteral("ok 1.2.3 qt %1\n").arg(QString::fromLatin1(qVersion())));
+        QCOMPARE(runSelfCheck({QStringLiteral("Missing.qml")}, QStringLiteral("1.2.3"), out, err), 1);
+        QVERIFY(contents(err).startsWith(QStringLiteral("self-check failed:\n")));
+        QVERIFY(contents(err).contains(QStringLiteral("Missing.qml")));
+        std::fclose(out);
+        std::fclose(err);
+    }
+
+    void textProviders() {
+        Content sensor;
+        sensor.type = QStringLiteral("sensor");
+        sensor.items = {{QStringLiteral("A"), QStringLiteral("1"), QString()},
+                        {QStringLiteral("B"), QStringLiteral("2"), QStringLiteral("W")}};
+        TextProvider provider(sensor);
+        QCOMPARE(provider.view(), viewUrl(QStringLiteral("SensorView.qml")));
+        QCOMPARE(provider.autoHeight(), 96 + 2 * 56);
+        QCOMPARE(provider.items().size(), 2);
+        QSignalSpy status(&provider, &ContentProvider::statusChanged);
+        provider.start();
+        provider.start();
+        QCOMPARE(status.size(), 1);
+        QCOMPARE(provider.status(), QStringLiteral("ready"));
+        TextProvider plain(notification());
+        QCOMPARE(plain.view(), viewUrl(QStringLiteral("NotificationView.qml")));
+        QCOMPARE(plain.autoHeight(), 200);
+    }
+
+    void iconImages() {
+        QuickOverlayWindow window;
+        auto *icons = dynamic_cast<QQuickImageProvider *>(
+            window.view()->engine()->imageProvider(QStringLiteral("icon")));
+        QVERIFY(icons);
+        QSize size;
+        icons->requestPixmap(QStringLiteral("no-such-icon-anywhere"), &size, QSize(32, 16));
+        icons->requestPixmap(QStringLiteral("no-such-icon-anywhere"), &size, QSize());
+        // Without an icon theme the pixmap is empty; the size is reported either way.
+        QVERIFY(size.width() == 0 || size.width() == 64);
+    }
+
+    void keys() {
+        QuickOverlayWindow window;
+        QSignalSpy back(&window, &OverlayWindow::backRequested);
+        KeyProvider provider(notification());
+        ShowSpec spec;
+        spec.content = notification();
+        window.setContent(&provider, spec, Presentation::Interactive, 0);
+        // The provider consumes Return; back keys go one step back; anything else passes.
+        QVERIFY(sendKey(window.view(), Qt::Key_Return));
+        QCOMPARE(back.size(), 0);
+        sendKey(window.view(), Qt::Key_Escape);
+        sendKey(window.view(), Qt::Key_Back);
+        QCOMPARE(back.size(), 2);
+        sendKey(window.view(), Qt::Key_A);
+        QCOMPARE(back.size(), 2);
+        // Without content, back still works.
+        window.clearContent();
+        sendKey(window.view(), Qt::Key_Return);
+        sendKey(window.view(), Qt::Key_Escape);
+        QCOMPARE(back.size(), 3);
+        // Other events pass through.
+        QEvent other(QEvent::User);
+        QCoreApplication::sendEvent(window.view(), &other);
+        QVERIFY(isBackKey(Qt::Key_Escape));
+        QVERIFY(!isBackKey(Qt::Key_Return));
+    }
+
+    void lostOnlyWhenNotHidden() {
+        QuickOverlayWindow window;
+        QSignalSpy lost(&window, &OverlayWindow::lost);
+        window.show();
+        window.hide();
+        QCOMPARE(lost.size(), 0);
+        window.show();
+        // The compositor closed it (the output went away).
+        window.view()->setVisible(false);
+        QCOMPARE(lost.size(), 1);
+    }
+};
+
+QTEST_MAIN(OverlayWindowTest)
+#include "tst_overlaywindow.moc"
