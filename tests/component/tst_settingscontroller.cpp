@@ -11,6 +11,8 @@
 
 #include <QDateTime>
 #include <QFile>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QJsonArray>
 #include <QTemporaryDir>
 
@@ -397,6 +399,156 @@ private Q_SLOTS:
         f.press(Qt::Key_Escape);
         QCOMPARE(f.model->page(), QStringLiteral("rows"));
         QCOMPARE(f.value(0), QStringLiteral("None"));
+    }
+
+    // The text entry's state machine: the field has the focus first, without the on-screen
+    // keyboard; OK toggles it while the text is unchanged and saves once it has changed; Down goes
+    // to Save and Cancel; Back closes the keyboard first, then leaves.
+    void textEntry() {
+        Fixture f;
+        QSignalSpy reset(f.model.get(), &SettingsController::fieldReset);
+        QSignalSpy keyboard(f.model.get(), &SettingsController::keyboardChanged);
+        f.goTo(Sources, 0);
+        f.press(Qt::Key_Return);
+        // Text from before the entry opened is not kept.
+        f.model->edited(QStringLiteral("stale"));
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->page(), QStringLiteral("entry"));
+        QVERIFY(reset.size() > 0);
+        QCOMPARE(f.model->editText(), QString());
+        QCOMPARE(f.model->entryButtons(), (QStringList{QStringLiteral("Save"), QStringLiteral("Cancel")}));
+        QCOMPARE(f.model->entryButton(), -1);
+        QVERIFY(!f.model->keyboardShown());
+        QCOMPARE(f.model->hint(),
+                 QStringLiteral("Type on a keyboard   OK: on-screen keyboard   Down: Save   Back: cancel"));
+        // Typing, the caret and Backspace are the field's; Up stays in it.
+        QVERIFY(!f.press(Qt::Key_A));
+        QVERIFY(!f.press(Qt::Key_Left));
+        QVERIFY(!f.press(Qt::Key_Right));
+        QVERIFY(!f.press(Qt::Key_Backspace));
+        QVERIFY(f.press(Qt::Key_Up));
+        QCOMPARE(f.model->page(), QStringLiteral("entry"));
+        QCOMPARE(f.model->section(), static_cast<int>(Sources));
+
+        // OK (Return or Select) on the unchanged field opens and closes the keyboard.
+        const QRectF covered(0, 700, 1920, 380);
+        f.model->setKeyboardRect(covered);
+        QCOMPARE(f.model->keyboardRect(), QRectF());
+        keyboard.clear();
+        QVERIFY(f.press(Qt::Key_Return));
+        QVERIFY(f.model->keyboardShown());
+        QVERIFY(keyboard.size() > 0);
+        QCOMPARE(f.model->keyboardRect(), covered);
+        QCOMPARE(f.model->hint(), QStringLiteral("Type on the on-screen keyboard   Back: hide the keyboard"));
+        f.press(Qt::Key_Return);
+        QVERIFY(!f.model->keyboardShown());
+        QCOMPARE(f.model->keyboardRect(), QRectF());
+        f.press(Qt::Key_Select);
+        QVERIFY(f.model->keyboardShown());
+        f.press(Qt::Key_Select);
+        QVERIFY(!f.model->keyboardShown());
+        // Back closes the keyboard and stays.
+        f.press(Qt::Key_Enter);
+        QVERIFY(f.model->keyboardShown());
+        f.press(Qt::Key_Back);
+        QVERIFY(!f.model->keyboardShown());
+        QCOMPARE(f.model->page(), QStringLiteral("entry"));
+        // The keyboard closed by its own key (the input method says it is hidden).
+        QInputMethod *inputMethod = QGuiApplication::inputMethod();
+        f.press(Qt::Key_Select);
+        Q_EMIT inputMethod->visibleChanged();
+        QVERIFY(!f.model->keyboardShown());
+        keyboard.clear();
+        Q_EMIT inputMethod->visibleChanged();
+        QCOMPARE(keyboard.size(), 0);
+        // The rectangle comes from the input method (none offscreen).
+        Q_EMIT inputMethod->keyboardRectangleChanged();
+        f.press(Qt::Key_Select);
+        QCOMPARE(f.model->keyboardRect(), inputMethod->keyboardRectangle());
+        f.press(Qt::Key_Select);
+
+        // A changed text: OK saves (a refusal keeps the page and the text), Select still toggles.
+        f.model->edited(QStringLiteral("ftp://x"));
+        QCOMPARE(f.model->hint(),
+                 QStringLiteral("Type on a keyboard   OK: save   Down: Save   Back: cancel"));
+        f.press(Qt::Key_Select);
+        QCOMPARE(f.model->hint(),
+                 QStringLiteral("Type on the on-screen keyboard   Enter: save   Back: hide the keyboard"));
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->message(), QStringLiteral("That is not an origin, e.g. https://ha.local:8123"));
+        QCOMPARE(f.model->page(), QStringLiteral("entry"));
+        QVERIFY(f.model->keyboardShown());
+        // Refused and unchanged since: OK closes the keyboard again.
+        f.press(Qt::Key_Return);
+        QVERIFY(!f.model->keyboardShown());
+        QVERIFY(f.settings().trustedOrigins.isEmpty());
+
+        // Down (or Tab) goes to the buttons and closes the keyboard; Left/Right move, Up and
+        // Backtab return.
+        f.press(Qt::Key_Select);
+        f.press(Qt::Key_Down);
+        QCOMPARE(f.model->entryButton(), 0);
+        QVERIFY(!f.model->keyboardShown());
+        QCOMPARE(f.model->hint(),
+                 QStringLiteral("Left/Right: choose   OK: save   Up: text field   Back: cancel"));
+        QVERIFY(f.press(Qt::Key_Down));
+        QVERIFY(!f.press(Qt::Key_A));
+        f.press(Qt::Key_Right);
+        QCOMPARE(f.model->entryButton(), 1);
+        QVERIFY(f.model->hint().contains(QStringLiteral("OK: cancel")));
+        f.press(Qt::Key_Right);
+        f.press(Qt::Key_Tab);
+        QCOMPARE(f.model->entryButton(), 1);
+        f.press(Qt::Key_Left);
+        f.press(Qt::Key_Left);
+        QCOMPARE(f.model->entryButton(), 0);
+        f.press(Qt::Key_Backtab);
+        QCOMPARE(f.model->entryButton(), -1);
+        f.press(Qt::Key_Tab);
+        QCOMPARE(f.model->entryButton(), 0);
+        f.press(Qt::Key_Up);
+        QCOMPARE(f.model->entryButton(), -1);
+        // Save refuses the same text again, and keeps the focus on Save.
+        f.press(Qt::Key_Down);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->page(), QStringLiteral("entry"));
+        QCOMPARE(f.model->entryButton(), 0);
+        QVERIFY(!f.model->message().isEmpty());
+        // Cancel, and Back on a button, leave without saving.
+        f.model->edited(QStringLiteral("https://no.lan"));
+        f.press(Qt::Key_Right);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->page(), QStringLiteral("list"));
+        QVERIFY(f.settings().trustedOrigins.isEmpty());
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->entryButton(), -1);
+        f.model->edited(QStringLiteral("https://no.lan"));
+        f.press(Qt::Key_Down);
+        f.press(Qt::Key_Escape);
+        QCOMPARE(f.model->page(), QStringLiteral("list"));
+        // Escape on the field (keyboard closed) leaves too.
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Escape);
+        QCOMPARE(f.model->page(), QStringLiteral("list"));
+        QVERIFY(f.settings().trustedOrigins.isEmpty());
+        // Save on the button adds.
+        f.press(Qt::Key_Return);
+        f.model->edited(QStringLiteral("https://ok.lan"));
+        f.press(Qt::Key_Down);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.settings().trustedOrigins, QStringList{QStringLiteral("https://ok.lan:443")});
+        QCOMPARE(f.model->page(), QStringLiteral("list"));
+        // The on-screen keyboard's Enter on a typed text saves, and the keyboard goes with the page.
+        f.press(Qt::Key_Up);
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Return);
+        QVERIFY(f.model->keyboardShown());
+        f.model->edited(QStringLiteral("https://two.lan"));
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.settings().trustedOrigins.size(), 2);
+        QCOMPARE(f.model->page(), QStringLiteral("list"));
+        QVERIFY(!f.model->keyboardShown());
+        QCOMPARE(f.model->keyboardRect(), QRectF());
     }
 
     // A refused camera's origin is offered at the top of Sources; allowing it takes OK, a move away
