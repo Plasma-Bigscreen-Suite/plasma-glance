@@ -18,7 +18,6 @@ class UpdateTimer : public QObject {
 
 public:
     enum class State { Unknown, On, Off, Missing };
-    Q_ENUM(State)
 
     explicit UpdateTimer(const QDBusConnection &bus, int timeoutMs = 5000, QObject *parent = nullptr);
 

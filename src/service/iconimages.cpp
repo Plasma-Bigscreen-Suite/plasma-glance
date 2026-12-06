@@ -6,7 +6,9 @@
 namespace glance {
 
 QPixmap IconImages::requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) {
-    const int side = requestedSize.isValid() ? qMax(requestedSize.width(), requestedSize.height()) : 64;
+    // Before its layout an Image may ask for nothing at all.
+    const int asked = qMax(requestedSize.width(), requestedSize.height());
+    const int side = asked > 0 ? asked : 64;
     QIcon icon = QIcon::fromTheme(id);
     if (icon.isNull())
         icon = QIcon::fromTheme(QLatin1String(kFallbackIcon));

@@ -279,6 +279,30 @@ private Q_SLOTS:
         QCOMPARE(codeOf(refused.reply()), QStringLiteral("locked"));
     }
 
+    void settingsWindow() {
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        QCOMPARE(runCli({QStringLiteral("settings")}).exitCode, 0);
+        QVERIFY(service.waitForLine(QStringLiteral("settings shown")));
+        // Opening again raises the same window.
+        QCOMPARE(runCli({QStringLiteral("settings")}).exitCode, 0);
+        QTest::qWait(200);
+        int shown = 0;
+        for (const QString &line : std::as_const(service.lines))
+            shown += line.contains(QStringLiteral("settings shown")) ? 1 : 0;
+        QCOMPARE(shown, 1);
+        // The lock closes it and refuses it.
+        saver.setActive(true);
+        QVERIFY(service.waitForLine(QStringLiteral("settings closed")));
+        const CliResult refused = runCli({QStringLiteral("settings")});
+        QCOMPARE(refused.exitCode, 1);
+        QVERIFY(refused.err.contains(QStringLiteral("locked: the session is locked")));
+        QCOMPARE(runCli({QStringLiteral("settings")}, withoutBus()).exitCode, 3);
+        QCOMPARE(service.stop(), 0);
+    }
+
     void idempotentRetry() {
         ServiceProcess service;
         QVERIFY(service.startReady());

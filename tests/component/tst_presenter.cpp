@@ -314,6 +314,16 @@ private Q_SLOTS:
         QVERIFY(!h.window.provider);
     }
 
+    void textSizeAndDefaultsFromTheSettings() {
+        Harness h(1500, R"({"text_scale": 1.5, "default_position": "bottom_left", "overscan": 0})");
+        h.run(notify(QStringLiteral("a")));
+        QCOMPARE(h.window.textScale, 1.5);
+        // A notification without a message asks for 120 px at 1080p; larger text, a taller card.
+        QCOMPARE(h.surface.last.size.height(), 180);
+        QCOMPARE(h.window.spec.position, QStringLiteral("bottom_left"));
+        QCOMPARE(h.surface.last.anchors, Qt::BottomEdge | Qt::LeftEdge);
+    }
+
     void replacingContentReloads() {
         Harness h;
         h.run(notify(QStringLiteral("a"), {{QStringLiteral("key"), QStringLiteral("k")}}));

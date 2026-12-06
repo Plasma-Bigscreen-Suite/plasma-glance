@@ -19,6 +19,9 @@ Item {
     readonly property color textColor: "#ffffff"
     readonly property color secondaryColor: "#c9d0dc"
     readonly property color dangerColor: "#ff8a80"
+    // What a delegate shows while the list it belongs to is being replaced.
+    readonly property var none: ({"label": "", "value": "", "hint": "", "kind": "", "title": "", "icon": "",
+                                  "enabled": true, "selected": false, "destructive": false})
     readonly property bool subPage: root.settings.page === "choices" || root.settings.page === "list"
                                     || root.settings.page === "confirm"
 
@@ -114,7 +117,7 @@ Item {
                     id: line
 
                     required property int index
-                    readonly property var modelData: root.settings.status[line.index]
+                    readonly property var modelData: root.settings.status[line.index] ?? root.none
 
                     anchors.verticalCenter: parent.verticalCenter
                     width: (statusCard.width - 64 * root.unit) / 5
@@ -164,7 +167,7 @@ Item {
                     id: sectionItem
 
                     required property int index
-                    readonly property var modelData: root.settings.sections[sectionItem.index]
+                    readonly property var modelData: root.settings.sections[sectionItem.index] ?? root.none
 
                     width: sectionColumn.width
                     height: 88 * root.unit
@@ -204,7 +207,7 @@ Item {
 
             objectName: "settingsRows"
             x: sectionColumn.width + 40 * root.unit
-            width: (root.settings.previewShown ? body.width - 560 * root.unit : body.width) - x
+            width: (root.settings.previewShown ? body.width - 480 * root.unit : body.width) - x
             height: body.height
             visible: root.settings.page === "sections" || root.settings.page === "rows"
             opacity: root.settings.page === "rows" ? 1.0 : 0.75
@@ -224,7 +227,7 @@ Item {
                 id: row
 
                 required property int index
-                readonly property var modelData: root.settings.rows[row.index]
+                readonly property var modelData: root.settings.rows[row.index] ?? root.none
                 readonly property bool valueKind: row.modelData.kind === "choice" || row.modelData.kind === "stepper"
                 readonly property bool pill: row.modelData.kind === "switch"
                                              && (row.modelData.value === "On" || row.modelData.value === "Off")
@@ -308,7 +311,7 @@ Item {
 
             objectName: "settingsPreview"
             anchors.right: parent.right
-            width: 520 * root.unit
+            width: 448 * root.unit
             height: width * 9 / 16
             visible: root.settings.previewShown
             radius: 12 * root.unit
@@ -418,7 +421,7 @@ Item {
                     id: entryItem
 
                     required property int index
-                    readonly property var modelData: root.settings.items[entryItem.index]
+                    readonly property var modelData: root.settings.items[entryItem.index] ?? root.none
 
                     width: items.width
                     height: 88 * root.unit

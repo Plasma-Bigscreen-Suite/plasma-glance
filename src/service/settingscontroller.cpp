@@ -165,44 +165,37 @@ const QList<SettingsController::Row> &SettingsController::sectionRows() const {
     static const QList<QList<Row>> rows{
         {
             {QStringLiteral("default_position"), QStringLiteral("Position"),
-             QStringLiteral("Where an overlay appears when the request does not say"),
-             QStringLiteral("choice")},
+             QStringLiteral("Where overlays appear by default"), QStringLiteral("choice")},
             {QStringLiteral("default_duration"), QStringLiteral("Shown for"),
-             QStringLiteral("How long an overlay stays when the request does not say"),
-             QStringLiteral("stepper")},
+             QStringLiteral("How long overlays stay by default"), QStringLiteral("stepper")},
             {QStringLiteral("default_pause_media"), QStringLiteral("Pause when expanded"),
-             QStringLiteral("Pause what is playing when an overlay fills the screen"),
-             QStringLiteral("switch")},
+             QStringLiteral("Pause playback for full-screen overlays"), QStringLiteral("switch")},
         },
         {
             {QStringLiteral("motion"), QStringLiteral("Animations"),
              QStringLiteral("How overlays and this window move"), QStringLiteral("choice")},
             {QStringLiteral("overscan"), QStringLiteral("Edge margin"),
-             QStringLiteral("Space kept free at the edges, for screens that crop the picture"),
-             QStringLiteral("stepper")},
+             QStringLiteral("Free space at the screen's edges"), QStringLiteral("stepper")},
             {QStringLiteral("text_scale"), QStringLiteral("Text size"),
-             QStringLiteral("Size of the text in notifications, cards and the TV controls"),
-             QStringLiteral("stepper")},
+             QStringLiteral("Text in notifications and cards"), QStringLiteral("stepper")},
         },
         {
             {QStringLiteral("trusted_origins"), QStringLiteral("Trusted origins"),
-             QStringLiteral("Servers that pictures, videos and camera streams may come from"),
-             QStringLiteral("list")},
+             QStringLiteral("Servers pictures and cameras come from"), QStringLiteral("list")},
             {QStringLiteral("cameras"), QStringLiteral("TV controls cameras"),
-             QStringLiteral("Cameras offered as buttons in the TV controls"), QStringLiteral("list")},
+             QStringLiteral("Cameras offered in the TV controls"), QStringLiteral("list")},
         },
         {
             {QStringLiteral("auto_update"), QStringLiteral("Nightly update"),
-             QStringLiteral("Install new releases at night, when nothing is shown"),
-             QStringLiteral("switch")},
+             QStringLiteral("Install new releases at night"), QStringLiteral("switch")},
             {QStringLiteral("update_now"), QStringLiteral("Update now"),
-             QStringLiteral("Look for a newer release and install it"), QStringLiteral("action")},
+             QStringLiteral("Look for a newer release now"), QStringLiteral("action")},
         },
         {
             {QStringLiteral("test_notification"), QStringLiteral("Show a test notification"),
              QStringLiteral("A notification with these settings"), QStringLiteral("action")},
             {QStringLiteral("tv_controls"), QStringLiteral("Open TV controls"),
-             QStringLiteral("The TV controls panel, above this window"), QStringLiteral("action")},
+             QStringLiteral("The TV controls, above this window"), QStringLiteral("action")},
             {QStringLiteral("reset_all"), QStringLiteral("Reset all settings"),
              QStringLiteral("Every setting back to its default"), QStringLiteral("action")},
         },
@@ -211,7 +204,8 @@ const QList<SettingsController::Row> &SettingsController::sectionRows() const {
 }
 
 const SettingsController::Row *SettingsController::currentRow() const {
-    return &sectionRows().at(m_row);
+    const QList<Row> &rows = sectionRows();
+    return &rows.at(qMin(m_row, static_cast<int>(rows.size()) - 1));
 }
 
 QJsonObject SettingsController::values() const {
@@ -269,14 +263,11 @@ QVariantList SettingsController::sections() const {
 }
 
 QVariantList SettingsController::rows() const {
-    const QJsonObject defaults = settingsToJson(Settings());
     const bool updates =
         m_updates.state() == UpdateTimer::State::On || m_updates.state() == UpdateTimer::State::Off;
     QVariantList rows;
     for (const Row &row : sectionRows()) {
-        QString hint = row.hint;
-        if (defaults.contains(row.key) && row.kind != QLatin1String("list"))
-            hint += QStringLiteral(" (default: %1)").arg(labelOf(row.key, defaults.value(row.key)));
+        const QString hint = row.hint;
         const bool enabled =
             updates || (row.key != QLatin1String("auto_update") && row.key != QLatin1String("update_now"));
         rows.append(QVariantMap{{QStringLiteral("key"), row.key},
@@ -380,13 +371,19 @@ QString SettingsController::hint() const {
         return QStringLiteral("Type with the on-screen keyboard   OK: add   Back: cancel");
     if (m_page == kConfirm)
         return QStringLiteral("Up/Down: choose   OK: confirm   Back: cancel");
+    // A value's default goes with what the keys do.
+    const QString key = currentRow()->key;
     const QString kind = currentRow()->kind;
+    const QJsonObject defaults = settingsToJson(Settings());
+    const QString suffix = defaults.contains(key) && kind != QLatin1String("list")
+                               ? QStringLiteral("   Default: ") + labelOf(key, defaults.value(key))
+                               : QString();
     if (kind == QLatin1String("switch"))
-        return QStringLiteral("OK: turn on or off   Left/Right: off/on   Back: sections");
+        return QStringLiteral("OK: on/off   Left/Right: off/on   Back: sections") + suffix;
     if (kind == QLatin1String("choice"))
-        return QStringLiteral("Left/Right: change   OK: all choices   Back: sections");
+        return QStringLiteral("Left/Right: change   OK: all choices   Back: sections") + suffix;
     if (kind == QLatin1String("stepper"))
-        return QStringLiteral("Left/Right: change (hold for faster)   OK: all values   Back: sections");
+        return QStringLiteral("Left/Right: change (hold: faster)   OK: all values   Back: sections") + suffix;
     if (kind == QLatin1String("list"))
         return QStringLiteral("OK: open the list   Left or Back: sections");
     return QStringLiteral("OK: do it   Left or Back: sections");
@@ -462,6 +459,7 @@ bool SettingsController::key(int key, bool autoRepeat) {
     const int side = key == Qt::Key_Left ? -1 : 1;
     if (m_page == kSections) {
         if (delta != 0) {
+            m_row = 0;
             move(&m_section, delta, static_cast<int>(sectionList().size()));
             Q_EMIT rowsChanged();
         } else if (isOk(key) || key == Qt::Key_Right) {
@@ -659,16 +657,15 @@ void SettingsController::execute(const QJsonObject &request, const QString &done
     QJsonObject command = request;
     command.insert(QStringLiteral("id"),
                    QStringLiteral("settings-") + QUuid::createUuid().toString(QUuid::WithoutBraces));
-    const QPointer<SettingsController> self(this);
+    // A notification and the TV controls are never forwarded to Home Assistant, so the answer comes
+    // at once, while this object exists.
     m_service.execute(
-        QJsonDocument(command).toJson(QJsonDocument::Compact), QString(), [self, done](const QString &text) {
+        QJsonDocument(command).toJson(QJsonDocument::Compact), QString(), [this, done](const QString &text) {
             const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
-            if (!self)
-                return;
             const QString problem =
                 reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
-            self->setMessage(
-                reply.value(QStringLiteral("ok")).toBool() ? done : QStringLiteral("Refused: ") + problem);
+            setMessage(reply.value(QStringLiteral("ok")).toBool() ? done
+                                                                  : QStringLiteral("Refused: ") + problem);
         });
 }
 

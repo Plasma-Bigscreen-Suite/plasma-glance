@@ -10,7 +10,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -325,6 +327,39 @@ private Q_SLOTS:
         QVERIFY(store.settings().trustedOrigins.isEmpty());
         QCOMPARE(store.settings().warnings.size(), 1);
         QVERIFY(store.settings().warnings.first().contains(QStringLiteral("64 KiB")));
+    }
+
+    void settingsSaveAppliesAndKeepsUnknownKeys() {
+        QTemporaryDir dir;
+        write(dir.path() + QStringLiteral("/settings.json"), R"({"motion": "none", "future_key": [1, 2]})");
+        glance::SettingsStore store(dir.path());
+        QSignalSpy changed(&store, &glance::SettingsStore::changed);
+        glance::Settings next = store.settings();
+        next.motion = QStringLiteral("full");
+        next.defaultDuration = 12;
+        next.trustedOrigins = {QStringLiteral("https://ha.lan:443")};
+        QVERIFY(store.save(next));
+        // Applied at once, without waiting for the file watcher.
+        QCOMPARE(store.settings().defaultDuration, 12);
+        QVERIFY(!changed.isEmpty());
+        QFile file(store.path());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        // Defaults are left out; what this version does not know stays.
+        QCOMPARE(QJsonDocument::fromJson(file.readAll()).object(),
+                 (QJsonObject{
+                     {QStringLiteral("future_key"), QJsonArray{1, 2}},
+                     {QStringLiteral("default_duration"), 12},
+                     {QStringLiteral("trusted_origins"), QJsonArray{QStringLiteral("https://ha.lan:443")}}}));
+    }
+
+    void settingsSaveWithoutFolder() {
+        QTemporaryDir dir;
+        write(dir.path() + QStringLiteral("/file"), "x");
+        glance::SettingsStore store(dir.path() + QStringLiteral("/file/plasma-glance"));
+        glance::Settings next;
+        next.motion = QStringLiteral("none");
+        QVERIFY(!store.save(next));
+        QCOMPARE(store.settings().motion, QStringLiteral("full"));
     }
 
     void settingsDefaultDirectory() {
