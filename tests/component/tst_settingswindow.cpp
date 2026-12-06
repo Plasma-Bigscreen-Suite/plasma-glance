@@ -12,6 +12,7 @@
 
 #include <QDir>
 #include <QIcon>
+#include <QJsonArray>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTemporaryDir>
@@ -75,6 +76,18 @@ int focusedItems(QQuickItem *root, int *focusable) {
     *focusable = 0;
     collect(root, &focused, focusable);
     return focused;
+}
+
+// Shows a camera whose stream comes from `origin`; Glance refuses it while the origin is not trusted.
+QJsonObject cameraFrom(const QString &id, const QString &origin) {
+    const QJsonObject source{
+        {QStringLiteral("kind"), QStringLiteral("mjpeg")},
+        {QStringLiteral("url"), origin + QStringLiteral("/api/camera_proxy_stream/camera.door")}};
+    return {{QStringLiteral("id"), id},
+            {QStringLiteral("command"), QStringLiteral("show")},
+            {QStringLiteral("content"), QJsonObject{{QStringLiteral("type"), QStringLiteral("camera")},
+                                                    {QStringLiteral("entity"), QStringLiteral("camera.door")},
+                                                    {QStringLiteral("sources"), QJsonArray{source}}}}};
 }
 
 } // namespace
@@ -311,6 +324,40 @@ private Q_SLOTS:
         QTRY_VERIFY(!f.window->view());
     }
 
+    // A camera from an origin that is not trusted: the status card says one waits, Sources offers it
+    // first, and allowing it takes OK, Down and OK, with Cancel focused at first.
+    void allowAPendingOriginByKeys() {
+        Fixture f;
+        const QString ha = QStringLiteral("http://homeassistant.local:8123");
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(QStringLiteral("a"), ha))), QStringLiteral("untrusted"));
+        f.harness.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QQuickView *view = f.openView();
+        QVERIFY(view);
+        glance::SettingsController *model = f.window->model();
+        key(view, Qt::Key_Down, 2);
+        checkFocus(view);
+        shoot(view, QStringLiteral("12-sources-pending"));
+        key(view, Qt::Key_Return);
+        checkFocus(view);
+        QCOMPARE(model->rows().at(0).toMap().value(QStringLiteral("key")).toString(),
+                 QStringLiteral("allow_origin"));
+        shoot(view, QStringLiteral("13-allow-origin-row"));
+        key(view, Qt::Key_Return);
+        QCOMPARE(model->page(), QStringLiteral("confirm"));
+        QCOMPARE(model->item(), 0);
+        checkFocus(view);
+        shoot(view, QStringLiteral("14-allow-origin-confirm"));
+        key(view, Qt::Key_Down);
+        checkFocus(view);
+        key(view, Qt::Key_Return);
+        QCOMPARE(f.harness.settings->settings().trustedOrigins, QStringList{ha});
+        QCOMPARE(model->page(), QStringLiteral("rows"));
+        checkFocus(view);
+        shoot(view, QStringLiteral("15-allowed"));
+        key(view, Qt::Key_Escape, 2);
+        QTRY_VERIFY(!f.window->view());
+    }
+
     void nothingIsCutOffAtAnyEdgeMargin_data() {
         QTest::addColumn<int>("overscan");
         QTest::newRow("no margin") << 0;
@@ -330,6 +377,12 @@ private Q_SLOTS:
             "\"https://a.lan\"], \"cameras\": [\"camera.front_door_doorbell_high_resolution_stream\"]}";
         Fixture f(settings);
         QCOMPARE(qRound(f.harness.settings->settings().overscan * 100), overscan);
+        // A long origin waits to be allowed: its row and question have to wrap too.
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(
+                     QStringLiteral("a"),
+                     QStringLiteral("https://home-assistant-upstairs.living-room.example.internal:8123")))),
+                 QStringLiteral("untrusted"));
+        f.harness.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
         QQuickView *view = f.openView();
         QVERIFY(view);
         glance::SettingsController *model = f.window->model();
@@ -343,8 +396,11 @@ private Q_SLOTS:
         const auto check = [&](const QString &where) {
             QTest::qWait(30);
             ++checks;
-            static const QStringList kept{QStringLiteral("section 3"), QStringLiteral("trusted_origins"),
+            static const QStringList kept{QStringLiteral("section 3"),
+                                          QStringLiteral("trusted_origins"),
                                           QStringLiteral("trusted_origins item 1"),
+                                          QStringLiteral("allow_origin"),
+                                          QStringLiteral("allow_origin item 2"),
                                           QStringLiteral("update_now")};
             if (kept.contains(where))
                 shoot(view, QStringLiteral("margin-%1-%2")
@@ -409,8 +465,9 @@ private Q_SLOTS:
         const QList<std::tuple<int, int, QString>> pages{
             {0, 0, QStringLiteral("default_position")}, {0, 1, QStringLiteral("default_duration")},
             {1, 0, QStringLiteral("motion")},           {1, 1, QStringLiteral("overscan")},
-            {1, 2, QStringLiteral("text_scale")},       {2, 0, QStringLiteral("trusted_origins")},
-            {2, 1, QStringLiteral("cameras")},          {4, 2, QStringLiteral("reset_all")}};
+            {1, 2, QStringLiteral("text_scale")},       {2, 0, QStringLiteral("allow_origin")},
+            {2, 1, QStringLiteral("trusted_origins")},  {2, 2, QStringLiteral("cameras")},
+            {4, 2, QStringLiteral("reset_all")}};
         for (const auto &[section, row, name] : pages) {
             goTo(section, row);
             press(Qt::Key_Return);
@@ -418,13 +475,13 @@ private Q_SLOTS:
             walkItems(name);
         }
         // A confirmation from a list, the text entry, and the longest messages.
-        goTo(2, 0);
+        goTo(2, 1);
         press(Qt::Key_Return);
         press(Qt::Key_Down);
         press(Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("confirm"));
         walkItems(QStringLiteral("remove"));
-        goTo(2, 0);
+        goTo(2, 1);
         press(Qt::Key_Return);
         press(Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("entry"));
@@ -437,6 +494,9 @@ private Q_SLOTS:
         press(Qt::Key_Return);
         QTRY_VERIFY(!model->message().isEmpty());
         check(QStringLiteral("update now"));
+        // The status card with an origin waiting to be allowed.
+        goTo(2, 0);
+        check(QStringLiteral("status pending"));
         QVERIFY(checks > 60);
     }
 

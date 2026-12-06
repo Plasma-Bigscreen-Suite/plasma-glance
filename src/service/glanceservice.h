@@ -30,6 +30,9 @@ inline constexpr int kForwardGiveUpMs = 10000;
 // five times per overlay.
 inline constexpr qint64 kRefreshIntervalMs = 60000;
 inline constexpr int kMaxRefreshes = 5;
+// The "Camera blocked" card: at most once per origin in this time, for at most this many origins.
+inline constexpr qint64 kBlockedCardIntervalMs = 10 * 60 * 1000;
+inline constexpr int kMaxBlockedCards = 16;
 
 struct ServiceDeps {
     Clock clock;
@@ -61,11 +64,17 @@ public:
     // The whole get_state result.
     QJsonObject stateJson() const;
     Engine &engine() { return m_engine; }
+    // The origin of the last camera that was refused because its origin is not trusted, until it is
+    // trusted or forgotten; empty when there is none. Kept in memory only, and never trusted by
+    // itself: the person allows it in the settings window (contracts, section 2).
+    QString pendingOrigin() const { return m_pendingOrigin; }
+    void forgetPendingOrigin();
 
 Q_SIGNALS:
     // The get_state result really changed.
     void stateChanged();
     void stateNameChanged(const QString &state);
+    void pendingOriginChanged();
 
 private:
     struct Forward {
@@ -85,6 +94,7 @@ private:
     void announce();
     void giveUp(quint64 serial);
     void refreshSources(const QString &overlayId);
+    void cameraRefused(const QString &origin);
 
     ServiceDeps m_deps;
     ExperienceRegistry m_registry;
@@ -98,6 +108,9 @@ private:
     QTimer m_expiry;
     QString m_announced;
     QString m_announcedState = QStringLiteral("idle");
+    QString m_pendingOrigin;
+    // When the "Camera blocked" card was last shown, by origin.
+    QHash<QString, qint64> m_blockedCards;
 };
 
 } // namespace glance
