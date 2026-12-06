@@ -29,7 +29,8 @@ public:
     QWindow *window() override { return &m_window; }
     QSize screenSize() const override { return QSize(1920, 1080); }
     void setContent(glance::ContentProvider *provider, const glance::ShowSpec &spec,
-                    glance::Presentation presentation, int motionMs) override {
+                    glance::Presentation presentation, int motionMs, double textScale) override {
+        this->textScale = textScale;
         this->provider = provider;
         this->spec = spec;
         this->presentation = presentation;
@@ -59,6 +60,7 @@ public:
     glance::ShowSpec spec;
     glance::Presentation presentation = glance::Presentation::Passive;
     int motionMs = -1;
+    double textScale = 0;
 
 private:
     QWindow m_window;

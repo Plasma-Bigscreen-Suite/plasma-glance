@@ -6,6 +6,8 @@ Item {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
 
     onProviderChanged: if (view.provider) view.provider.sink = output.videoSink
 

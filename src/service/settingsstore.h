@@ -1,4 +1,5 @@
-// settings.json in ~/.config/plasma-glance/, read at start and again whenever it changes.
+// settings.json in ~/.config/plasma-glance/, read at start and again whenever it changes, and
+// written by the settings window through save().
 #pragma once
 
 #include "settings.h"
@@ -16,6 +17,10 @@ public:
     explicit SettingsStore(const QString &directory, QObject *parent = nullptr);
     const Settings &settings() const { return m_settings; }
     QString path() const;
+    // Writes `settings` (already checked by changeSettings) and applies them at once. A key whose
+    // value is the default is left out of the file; keys this version does not know are kept.
+    // false when the file could not be written; then nothing changed.
+    bool save(const Settings &settings);
 
     // ~/.config/plasma-glance, honouring XDG_CONFIG_HOME.
     static QString defaultDirectory();

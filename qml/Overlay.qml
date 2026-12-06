@@ -11,7 +11,7 @@ Item {
     readonly property bool shown: root.provider !== null
 
     // The view gets the provider as it is created.
-    onProviderChanged: root.provider ? loader.setSource(root.provider.view, {"provider": root.provider}) : loader.setSource("")
+    onProviderChanged: root.provider ? loader.setSource(root.provider.view, {"provider": root.provider, "textScale": root.model.textScale}) : loader.setSource("")
 
     Card {
         id: card

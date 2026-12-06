@@ -6,6 +6,8 @@ Grid {
     id: view
 
     property var provider
+    // The text_scale setting.
+    property real textScale: 1
     readonly property int rowCount: view.provider ? Math.ceil(view.provider.cameras.length / view.provider.columns) : 1
 
     columns: view.provider ? view.provider.columns : 1
@@ -20,6 +22,7 @@ Grid {
             width: (view.width - (view.columns - 1) * view.spacing) / view.columns
             height: (view.height - (view.rowCount - 1) * view.spacing) / view.rowCount
             provider: modelData
+            textScale: view.textScale
         }
     }
 }
