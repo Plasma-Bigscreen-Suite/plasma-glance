@@ -10,6 +10,7 @@
 
 #include <QDateTime>
 #include <QGuiApplication>
+#include <QInputMethod>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
@@ -152,6 +153,13 @@ SettingsController::SettingsController(SettingsStore &store, GlanceService &serv
     connect(&m_bridge, &BridgeClient::presentChanged, this, &SettingsController::statusChanged);
     connect(&m_bridge, &BridgeClient::featuresChanged, this, &SettingsController::statusChanged);
     connect(&m_updates, &UpdateTimer::stateChanged, this, &SettingsController::rowsChanged);
+    connect(&m_service, &GlanceService::pendingOriginChanged, this, [this] {
+        // The Sources section gained or lost its first row; the cursor stays on a row.
+        m_row = qBound(0, m_row, static_cast<int>(sectionRows().size()) - 1);
+        Q_EMIT statusChanged();
+        Q_EMIT rowsChanged();
+        Q_EMIT focusChanged();
+    });
     connect(&m_store, &SettingsStore::changed, this, [this] {
         Q_EMIT statusChanged();
         Q_EMIT rowsChanged();
@@ -160,9 +168,17 @@ SettingsController::SettingsController(SettingsStore &store, GlanceService &serv
         Q_EMIT itemsChanged();
         Q_EMIT focusChanged();
     });
+    // The on-screen keyboard closed by its own key, and the part of the window it covers.
+    QInputMethod *inputMethod = QGuiApplication::inputMethod();
+    connect(inputMethod, &QInputMethod::visibleChanged, this, [this] {
+        if (!QGuiApplication::inputMethod()->isVisible())
+            setKeyboardShown(false);
+    });
+    connect(inputMethod, &QInputMethod::keyboardRectangleChanged, this,
+            [this] { setKeyboardRect(QGuiApplication::inputMethod()->keyboardRectangle()); });
 }
 
-const QList<SettingsController::Row> &SettingsController::sectionRows() const {
+QList<SettingsController::Row> SettingsController::sectionRows() const {
     static const QList<QList<Row>> rows{
         {
             {QStringLiteral("default_position"), QStringLiteral("Position"),
@@ -201,12 +217,23 @@ const QList<SettingsController::Row> &SettingsController::sectionRows() const {
              QStringLiteral("Every setting back to its default"), QStringLiteral("action")},
         },
     };
-    return rows.at(m_section);
+    QList<Row> section = rows.at(m_section);
+    // A camera was refused because its origin is not trusted: offering to allow it comes first.
+    const QString pending = m_service.pendingOrigin();
+    if (m_section == 2 && !pending.isEmpty()) {
+        Row row;
+        row.key = QStringLiteral("allow_origin");
+        row.label = QStringLiteral("Allow Home Assistant at ") + pending;
+        row.hint = QStringLiteral("A camera from this address was refused because it is not trusted");
+        row.kind = QStringLiteral("action");
+        section.prepend(row);
+    }
+    return section;
 }
 
-const SettingsController::Row *SettingsController::currentRow() const {
-    const QList<Row> &rows = sectionRows();
-    return &rows.at(qMin(m_row, static_cast<int>(rows.size()) - 1));
+SettingsController::Row SettingsController::currentRow() const {
+    const QList<Row> rows = sectionRows();
+    return rows.at(qMin(m_row, static_cast<int>(rows.size()) - 1));
 }
 
 QJsonObject SettingsController::values() const {
@@ -244,14 +271,15 @@ QVariantList SettingsController::status() const {
     if (queued > 0)
         showing += QStringLiteral(", %1 waiting").arg(queued);
     const qsizetype origins = m_store.settings().trustedOrigins.size();
+    QString trusted = origins == 0 ? QStringLiteral("None") : QString::number(origins);
+    if (!m_service.pendingOrigin().isEmpty())
+        trusted += QStringLiteral(", 1 to allow");
     const auto line = [](const QString &label, const QString &value) {
         return QVariantMap{{QStringLiteral("label"), label}, {QStringLiteral("value"), value}};
     };
     return {line(QStringLiteral("Version"), state.value(QStringLiteral("version")).toString()),
             line(QStringLiteral("Service"), QStringLiteral("Running")),
-            line(QStringLiteral("Bridge"), bridge),
-            line(QStringLiteral("Trusted origins"),
-                 origins == 0 ? QStringLiteral("None") : QString::number(origins)),
+            line(QStringLiteral("Bridge"), bridge), line(QStringLiteral("Trusted origins"), trusted),
             line(QStringLiteral("Showing"), showing)};
 }
 
@@ -290,7 +318,7 @@ QVariantList SettingsController::rows() const {
 
 QStringList SettingsController::listValues() const {
     const Settings &settings = m_store.settings();
-    return currentRow()->key == QLatin1String("cameras") ? settings.cameras : settings.trustedOrigins;
+    return currentRow().key == QLatin1String("cameras") ? settings.cameras : settings.trustedOrigins;
 }
 
 QVariantList SettingsController::items() const {
@@ -301,7 +329,7 @@ QVariantList SettingsController::items() const {
     };
     QVariantList items;
     if (m_page == kChoices) {
-        const QString key = currentRow()->key;
+        const QString key = currentRow().key;
         const QJsonValue current = values().value(key);
         items.append(
             entry(QStringLiteral("Default: ") + labelOf(key, settingsToJson(Settings()).value(key))));
@@ -309,8 +337,8 @@ QVariantList SettingsController::items() const {
             items.append(entry(labelOf(key, option), same(option, current)));
     } else if (m_page == kList) {
         const QStringList list = listValues();
-        items.append(entry(currentRow()->key == QLatin1String("cameras") ? QStringLiteral("Add a camera…")
-                                                                         : QStringLiteral("Add an origin…")));
+        items.append(entry(currentRow().key == QLatin1String("cameras") ? QStringLiteral("Add a camera…")
+                                                                        : QStringLiteral("Add an origin…")));
         for (const QString &value : list)
             items.append(entry(value));
         if (!list.isEmpty())
@@ -318,6 +346,8 @@ QVariantList SettingsController::items() const {
     } else if (m_page == kConfirm) {
         items.append(entry(QStringLiteral("Cancel")));
         items.append(entry(m_confirmButton, false, true));
+        if (!m_confirmOther.isEmpty())
+            items.append(entry(m_confirmOther));
     }
     return items;
 }
@@ -328,43 +358,50 @@ int SettingsController::itemCount() const {
 
 QString SettingsController::pageTitle() const {
     if (m_page == kEntry)
-        return currentRow()->key == QLatin1String("cameras") ? QStringLiteral("Add a camera")
-                                                             : QStringLiteral("Add a trusted origin");
+        return currentRow().key == QLatin1String("cameras") ? QStringLiteral("Add a camera")
+                                                            : QStringLiteral("Add a trusted origin");
     if (m_page == kConfirm)
         return m_confirmQuestion;
     if (m_page == kChoices || m_page == kList)
-        return currentRow()->label;
+        return currentRow().label;
     return QString();
 }
 
 QString SettingsController::pageHint() const {
-    const bool cameras = currentRow()->key == QLatin1String("cameras");
+    const bool cameras = currentRow().key == QLatin1String("cameras");
     if (m_page == kEntry)
         return cameras
                    ? QStringLiteral(
                          "A Home Assistant camera entity: camera. and lower-case letters, digits or _")
                    : QStringLiteral("Scheme, host and port, nothing after them, e.g. https://ha.local:8123");
+    if (m_page == kConfirm && m_confirmAction == QLatin1String("allow_origin"))
+        return QStringLiteral("%1 sent a camera. Only allow an address you know: pictures and cameras may "
+                              "then come from it.")
+            .arg(m_confirmOrigin);
     if (m_page == kConfirm)
         return QStringLiteral("Cancel is selected; choose the other button to go ahead.");
     if (m_page == kList)
-        return currentRow()->hint + QStringLiteral(" (%1 of %2)")
-                                        .arg(listValues().size())
-                                        .arg(cameras ? kMaxCameras : kMaxTrustedOrigins);
+        return currentRow().hint + QStringLiteral(" (%1 of %2)")
+                                       .arg(listValues().size())
+                                       .arg(cameras ? kMaxCameras : kMaxTrustedOrigins);
     if (m_page == kChoices)
-        return currentRow()->hint;
+        return currentRow().hint;
     return QString();
 }
 
 QString SettingsController::editPlaceholder() const {
-    return currentRow()->key == QLatin1String("cameras") ? QStringLiteral("camera.front_door")
-                                                         : QStringLiteral("https://homeassistant.local:8123");
+    return currentRow().key == QLatin1String("cameras") ? QStringLiteral("camera.front_door")
+                                                        : QStringLiteral("https://homeassistant.local:8123");
+}
+
+QStringList SettingsController::entryButtons() const {
+    return {QStringLiteral("Save"), QStringLiteral("Cancel")};
 }
 
 int SettingsController::editHints() const {
     const Qt::InputMethodHints common = Qt::ImhNoAutoUppercase | Qt::ImhNoPredictiveText;
-    return static_cast<int>(currentRow()->key == QLatin1String("cameras")
-                                ? common | Qt::ImhPreferLowercase
-                                : common | Qt::ImhUrlCharactersOnly);
+    return static_cast<int>(currentRow().key == QLatin1String("cameras") ? common | Qt::ImhPreferLowercase
+                                                                         : common | Qt::ImhUrlCharactersOnly);
 }
 
 QString SettingsController::hint() const {
@@ -375,13 +412,22 @@ QString SettingsController::hint() const {
     if (m_page == kList)
         return m_item == 0 ? QStringLiteral("Up/Down: move   OK: add   Back: done")
                            : QStringLiteral("Up/Down: move   OK: remove   Back: done");
+    if (m_page == kEntry && m_entryButton >= 0)
+        return QStringLiteral("Left/Right: choose   OK: %1   Up: text field   Back: cancel")
+            .arg(entryButtons().at(m_entryButton).toLower());
+    if (m_page == kEntry && m_keyboardShown)
+        return m_typed == m_baseline
+                   ? QStringLiteral("Type on the on-screen keyboard   Back: hide the keyboard")
+                   : QStringLiteral("Type on the on-screen keyboard   Enter: save   Back: hide the keyboard");
     if (m_page == kEntry)
-        return QStringLiteral("Type with the on-screen keyboard   OK: add   Back: cancel");
+        return m_typed == m_baseline
+                   ? QStringLiteral("Type on a keyboard   OK: on-screen keyboard   Down: Save   Back: cancel")
+                   : QStringLiteral("Type on a keyboard   OK: save   Down: Save   Back: cancel");
     if (m_page == kConfirm)
         return QStringLiteral("Up/Down: choose   OK: confirm   Back: cancel");
     // A value's default goes with what the keys do.
-    const QString key = currentRow()->key;
-    const QString kind = currentRow()->kind;
+    const QString key = currentRow().key;
+    const QString kind = currentRow().kind;
     const QJsonObject defaults = settingsToJson(Settings());
     const QString suffix = defaults.contains(key) && kind != QLatin1String("list")
                                ? QStringLiteral("   Default: ") + labelOf(key, defaults.value(key))
@@ -480,10 +526,19 @@ bool SettingsController::apply(const QJsonObject &changes) {
 void SettingsController::go(const QString &page, int item) {
     // A message belongs to the page it was said on.
     setMessage(QString());
+    // The on-screen keyboard goes with the text entry, and so does the text (a new entry starts
+    // empty).
+    if (m_keyboardShown)
+        showKeyboard(false);
     m_page = page;
     m_item = item;
+    m_entryButton = -1;
+    m_editStart.clear();
+    m_typed.clear();
+    m_baseline.clear();
     Q_EMIT itemsChanged();
     Q_EMIT focusChanged();
+    Q_EMIT fieldReset();
 }
 
 void SettingsController::move(int *index, int delta, int count) {
@@ -512,7 +567,7 @@ bool SettingsController::key(int key, bool autoRepeat) {
             return false;
         }
     } else if (m_page == kRows) {
-        const QString kind = currentRow()->kind;
+        const QString kind = currentRow().kind;
         const bool value = kind != QLatin1String("list") && kind != QLatin1String("action");
         if (delta != 0)
             move(&m_row, delta, static_cast<int>(sectionRows().size()));
@@ -525,10 +580,7 @@ bool SettingsController::key(int key, bool autoRepeat) {
         else
             return false;
     } else if (m_page == kEntry) {
-        // The text field has the other keys.
-        if (!isBack(key))
-            return false;
-        go(kList, m_item);
+        return entryKey(key);
     } else {
         if (delta != 0 || (sideways && m_page == kConfirm))
             move(&m_item, delta != 0 ? delta : side, itemCount());
@@ -544,9 +596,94 @@ bool SettingsController::key(int key, bool autoRepeat) {
     return true;
 }
 
+// The text entry. On the field: OK (Select) opens or closes the on-screen keyboard; Return or
+// Enter does too while the text is as it was when the field got the focus, and saves once it has
+// changed (a keyboard's Enter, the on-screen keyboard's Enter); Down or Tab goes to the buttons;
+// Back or Escape closes the on-screen keyboard first, then leaves without saving. Every other key
+// (letters, Left and Right for the caret, Backspace) is the field's. On the buttons: Left/Right
+// (Tab) choose, Up (Backtab) returns to the field, OK presses, Back leaves.
+bool SettingsController::entryKey(int key) {
+    const bool enter = key == Qt::Key_Return || key == Qt::Key_Enter;
+    const bool back = key == Qt::Key_Escape || key == Qt::Key_Back;
+    if (m_entryButton < 0) {
+        if (key == Qt::Key_Select || (enter && m_typed == m_baseline))
+            showKeyboard(!m_keyboardShown);
+        else if (enter)
+            save();
+        else if (isDown(key) || key == Qt::Key_Tab)
+            focusEntry(0);
+        else if (back && m_keyboardShown)
+            showKeyboard(false);
+        else if (back)
+            go(kList, m_item);
+        else
+            return isUp(key);
+        return true;
+    }
+    if (key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Tab)
+        focusEntry(qBound(0, m_entryButton + (key == Qt::Key_Left ? -1 : 1),
+                          static_cast<int>(entryButtons().size()) - 1));
+    else if (isUp(key) || key == Qt::Key_Backtab)
+        focusEntry(-1);
+    else if (isOk(key) && m_entryButton == 0)
+        save();
+    else if (isOk(key) || isBack(key))
+        go(kList, m_item);
+    else
+        return isDown(key);
+    return true;
+}
+
+void SettingsController::focusEntry(int button) {
+    // The on-screen keyboard belongs to the field; the field starts over from its text.
+    if (button >= 0 && m_keyboardShown)
+        showKeyboard(false);
+    m_entryButton = button;
+    m_baseline = m_typed;
+    Q_EMIT focusChanged();
+}
+
+void SettingsController::showKeyboard(bool shown) {
+    if (shown)
+        QGuiApplication::inputMethod()->show();
+    else
+        QGuiApplication::inputMethod()->hide();
+    setKeyboardShown(shown);
+}
+
+void SettingsController::setKeyboardShown(bool shown) {
+    if (m_keyboardShown == shown)
+        return;
+    m_keyboardShown = shown;
+    Q_EMIT keyboardChanged();
+    Q_EMIT focusChanged();
+}
+
+void SettingsController::setKeyboardRect(const QRectF &rect) {
+    m_keyboardRect = rect;
+    Q_EMIT keyboardChanged();
+}
+
+void SettingsController::edited(const QString &text) {
+    if (m_page != kEntry)
+        return;
+    const bool changed = m_typed != m_baseline;
+    m_typed = text;
+    // OK saves once the text has changed: the hint says so.
+    if (changed != (m_typed != m_baseline))
+        Q_EMIT focusChanged();
+}
+
+void SettingsController::save() {
+    // A refused text stays; OK on it unchanged opens the keyboard again.
+    if (!submitText(m_typed))
+        m_baseline = m_typed;
+    Q_EMIT focusChanged();
+}
+
 void SettingsController::step(int delta, bool autoRepeat) {
-    const QString key = currentRow()->key;
-    const QString kind = currentRow()->kind;
+    const QString key = currentRow().key;
+    const QString kind = currentRow().kind;
     const QJsonValue current = values().value(key);
     if (kind == QLatin1String("switch")) {
         if (current.toBool() != (delta > 0))
@@ -576,22 +713,22 @@ void SettingsController::step(int delta, bool autoRepeat) {
 }
 
 void SettingsController::activateRow() {
-    const Row *row = currentRow();
-    if (row->kind == QLatin1String("switch") && row->key == QLatin1String("auto_update")) {
-        run(row->key);
-    } else if (row->kind == QLatin1String("switch")) {
-        apply({{row->key, !values().value(row->key).toBool()}});
-    } else if (row->kind == QLatin1String("list")) {
+    const Row row = currentRow();
+    if (row.kind == QLatin1String("switch") && row.key == QLatin1String("auto_update")) {
+        run(row.key);
+    } else if (row.kind == QLatin1String("switch")) {
+        apply({{row.key, !values().value(row.key).toBool()}});
+    } else if (row.kind == QLatin1String("list")) {
         go(kList);
-    } else if (row->kind == QLatin1String("action")) {
-        run(row->key);
+    } else if (row.kind == QLatin1String("action")) {
+        run(row.key);
     } else {
         openChoices();
     }
 }
 
 void SettingsController::openChoices() {
-    const QString key = currentRow()->key;
+    const QString key = currentRow().key;
     const QList<QJsonValue> options = optionsOf(key);
     const QJsonValue current = values().value(key);
     int item = 0;
@@ -603,7 +740,7 @@ void SettingsController::openChoices() {
 }
 
 void SettingsController::chooseItem() {
-    const QString key = currentRow()->key;
+    const QString key = currentRow().key;
     if (m_page == kChoices) {
         const QJsonValue value =
             m_item == 0 ? settingsToJson(Settings()).value(key) : optionsOf(key).at(m_item - 1);
@@ -617,10 +754,15 @@ void SettingsController::chooseItem() {
             ask(QStringLiteral("remove"), QStringLiteral("Remove %1?").arg(list.at(m_item - 1)),
                 QStringLiteral("Remove"));
         else
-            ask(QStringLiteral("clear"), QStringLiteral("Remove all %1?").arg(currentRow()->label.toLower()),
+            ask(QStringLiteral("clear"), QStringLiteral("Remove all %1?").arg(currentRow().label.toLower()),
                 QStringLiteral("Remove all"));
     } else if (m_item == 0) {
         go(m_confirmFrom, m_confirmItem);
+    } else if (m_item == 2) {
+        // "Forget this request": the origin stays untrusted and is no longer offered.
+        go(kRows);
+        m_service.forgetPendingOrigin();
+        setMessage(QStringLiteral("Forgot the request from ") + m_confirmOrigin);
     } else {
         confirmed();
     }
@@ -632,12 +774,18 @@ void SettingsController::ask(const QString &action, const QString &question, con
     m_confirmButton = confirm;
     m_confirmFrom = m_page;
     m_confirmItem = m_item;
+    m_confirmOther =
+        action == QLatin1String("allow_origin") ? QStringLiteral("Forget this request") : QString();
     // Cancel first, and focused.
     go(kConfirm, 0);
 }
 
 void SettingsController::confirmed() {
-    const QString key = currentRow()->key;
+    if (m_confirmAction == QLatin1String("allow_origin")) {
+        allowOrigin(m_confirmOrigin);
+        return;
+    }
+    const QString key = currentRow().key;
     if (m_confirmAction == QLatin1String("reset_all")) {
         go(kRows);
         if (apply(settingsToJson(Settings())))
@@ -652,6 +800,24 @@ void SettingsController::confirmed() {
     // The cursor goes to the entry that took the removed one's place, else to the one before.
     go(kList, qMin(m_confirmItem, static_cast<int>(list.size())));
     apply({{key, QJsonArray::fromStringList(list)}});
+}
+
+void SettingsController::allowOrigin(const QString &origin) {
+    go(kRows);
+    // The same checks as an origin typed in the list.
+    QStringList list = m_store.settings().trustedOrigins;
+    if (list.size() >= kMaxTrustedOrigins) {
+        setMessage(QStringLiteral("The list of trusted origins is full; remove an entry first"));
+        return;
+    }
+    if (!list.contains(origin))
+        list.append(origin);
+    if (apply({{QStringLiteral("trusted_origins"), QJsonArray::fromStringList(list)}})) {
+        // The row went away with the request.
+        m_row = 0;
+        Q_EMIT focusChanged();
+        setMessage(QStringLiteral("Allowed ") + origin);
+    }
 }
 
 void SettingsController::run(const QString &action) {
@@ -674,6 +840,9 @@ void SettingsController::run(const QString &action) {
                 QStringLiteral("TV controls opened"));
     } else if (action == QLatin1String("reset_all")) {
         ask(action, QStringLiteral("Reset every setting?"), QStringLiteral("Reset"));
+    } else if (action == QLatin1String("allow_origin")) {
+        m_confirmOrigin = m_service.pendingOrigin();
+        ask(action, QStringLiteral("Allow this address?"), QStringLiteral("Allow"));
     } else if (!installed) {
         setMessage(QStringLiteral("The nightly update is not installed here"));
     } else if (action == QLatin1String("auto_update")) {
@@ -716,7 +885,7 @@ void SettingsController::execute(const QJsonObject &request, const QString &done
 bool SettingsController::submitText(const QString &text) {
     if (m_page != kEntry)
         return false;
-    const bool cameras = currentRow()->key == QLatin1String("cameras");
+    const bool cameras = currentRow().key == QLatin1String("cameras");
     const QString entry = text.trimmed();
     const QString value = cameras ? (isCameraEntity(entry) ? entry : QString()) : normalizeOrigin(entry);
     QStringList list = listValues();
@@ -734,7 +903,7 @@ bool SettingsController::submitText(const QString &text) {
         return false;
     }
     list.append(value);
-    if (!apply({{currentRow()->key, QJsonArray::fromStringList(list)}}))
+    if (!apply({{currentRow().key, QJsonArray::fromStringList(list)}}))
         return false;
     go(kList, static_cast<int>(list.size()));
     setMessage(QStringLiteral("Added ") + value);

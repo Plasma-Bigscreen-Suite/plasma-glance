@@ -14,12 +14,36 @@ made for the remote and needs six keys: Up, Down, Left, Right, OK and Back.
   first entry puts the default back. On a list, OK opens it. Back (or Left on a list or an action)
   returns to the sections.
 - A list (trusted origins, cameras) has "Add…" first, then its entries, then "Remove all". "Add…"
-  opens a text field for the on-screen keyboard; OK adds, Back cancels. OK on an entry removes it,
-  after a confirmation.
+  opens the text entry (below). OK on an entry removes it, after a confirmation.
 - Anything that removes or resets asks first, with **Cancel** selected.
+- When a camera was refused because its origin is not trusted, **Sources** starts with a row
+  **Allow Home Assistant at <origin>**. OK asks first, with **Cancel** selected; **Allow** adds the
+  origin to `trusted_origins` (through the same checks as one typed in), **Forget this request**
+  drops it. Only the last refused origin is offered, and only until Glance restarts. The status
+  card then reads "None, 1 to allow" (or "2, 1 to allow").
 - The bar at the bottom says what the keys do on the focused row, and the value's default.
 - For the Overlays and Appearance sections, a preview shows where a notification appears, at
   which text size, with the margin, animated as the Animations setting says.
+
+### The text entry
+
+The text entry has the text field and, under it, **Save** and **Cancel**.
+
+- The field has the focus when the entry opens, and the on-screen keyboard stays closed: a keyboard
+  plugged into the television types straight into the field.
+- OK on the field opens the on-screen keyboard; Back closes it again and stays in the entry. While
+  it is open, the entry, the message line and the hint bar move above it.
+- Down (or Tab) goes to the buttons, Left and Right move between them, Up returns to the field. OK
+  on Save adds the text; a text Glance refuses is explained on the message line and the entry
+  stays open. Cancel, or Back, leaves without adding anything.
+- On the field, Left and Right move the caret and Backspace deletes; they never leave the field.
+- Enter (on a keyboard or on the on-screen keyboard) saves once the text has changed since the
+  field got the focus (or since the last refusal); on an unchanged text it opens or closes the
+  on-screen keyboard, like OK. A remote's OK arrives as Enter or as Select, so the same button
+  opens the keyboard on a fresh field and saves what was typed. Escape closes the on-screen keyboard
+  first, then leaves.
+- While the on-screen keyboard is open, a remote's arrows and OK move and press its keys; its own
+  Enter saves.
 
 Every change is saved at once into `settings.json` and used at once: by the next request, the
 next overlay shown and the TV controls; the window itself follows the animation and margin
@@ -40,6 +64,7 @@ sections themselves. A value Glance does not know yet reads "Unknown", with a li
 | Appearance | Animations | `motion` | Full (default), Reduced, None |
 | Appearance | Edge margin | `overscan` | 0 to 15 %, default 5 % |
 | Appearance | Text size | `text_scale` | 80 % to 150 %, default 100 % |
+| Sources | Allow Home Assistant at … (only while a refused camera origin waits) | `trusted_origins` | Adds that origin after a confirmation |
 | Sources | Trusted origins | `trusted_origins` | Up to 32 origins; none by default |
 | Sources | TV controls cameras | `cameras` | Up to 12 camera entities; none by default |
 | Updates | Nightly update | the `plasma-glance-update.timer` user unit | On (as installed) or Off; Off stops every automatic update |

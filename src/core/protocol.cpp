@@ -29,6 +29,14 @@ QJsonObject errorReply(const QString &id, const Error &error) {
     return {{QStringLiteral("id"), id}, {QStringLiteral("ok"), false}, {QStringLiteral("error"), detail}};
 }
 
+QJsonObject errorReply(const QString &id, const Error &error, const QString &origin) {
+    QJsonObject reply = errorReply(id, error);
+    QJsonObject detail = reply.value(QStringLiteral("error")).toObject();
+    detail.insert(QStringLiteral("origin"), origin);
+    reply.insert(QStringLiteral("error"), detail);
+    return reply;
+}
+
 QString encodeReply(const QJsonObject &reply) {
     return QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact));
 }

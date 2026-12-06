@@ -174,6 +174,105 @@ private Q_SLOTS:
         QCOMPARE(codeOf(h.run(request)), QStringLiteral("untrusted"));
     }
 
+    // A camera from an origin that is not trusted: the reply names it, Glance remembers it as waiting
+    // to be allowed (never trusting it), and a card says so, at most once per origin in ten minutes.
+    void untrustedCameraIsRememberedAndExplained() {
+        Harness h;
+        QSignalSpy pending(h.service.get(), &glance::GlanceService::pendingOriginChanged);
+        QCOMPARE(h.service->pendingOrigin(), QString());
+        QJsonObject reply = h.run(resolvedCamera(QStringLiteral("a")));
+        QCOMPARE(codeOf(reply), QStringLiteral("untrusted"));
+        QCOMPARE(reply.value(QStringLiteral("error")).toObject().value(QStringLiteral("origin")).toString(),
+                 QStringLiteral("http://127.0.0.1:1"));
+        QCOMPARE(h.service->pendingOrigin(), QStringLiteral("http://127.0.0.1:1"));
+        QCOMPARE(pending.size(), 1);
+        QVERIFY(h.settings->settings().trustedOrigins.isEmpty());
+        const QJsonObject active = h.service->stateJson().value(QStringLiteral("active")).toObject();
+        QCOMPARE(active.value(QStringLiteral("key")).toString(), QStringLiteral("camera-blocked"));
+        QCOMPARE(active.value(QStringLiteral("title")).toString(), QStringLiteral("Camera blocked"));
+        QCOMPARE(active.value(QStringLiteral("content_type")).toString(), QStringLiteral("notification"));
+        QCOMPARE(h.service->engine().active()->spec.content.message,
+                 QStringLiteral("Open Glance Settings to allow http://127.0.0.1:1."));
+        // The same origin again: no new card while the first one is recent.
+        h.run(command(QStringLiteral("d1"), QStringLiteral("dismiss")));
+        QCOMPARE(codeOf(h.run(resolvedCamera(QStringLiteral("b")))), QStringLiteral("untrusted"));
+        QVERIFY(h.service->stateJson().value(QStringLiteral("active")).isNull());
+        QCOMPARE(pending.size(), 1);
+        // Ten minutes later it may be shown again.
+        h.now += glance::kBlockedCardIntervalMs;
+        QCOMPARE(codeOf(h.run(resolvedCamera(QStringLiteral("c")))), QStringLiteral("untrusted"));
+        QCOMPARE(
+            h.service->stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("key")),
+            QJsonValue(QStringLiteral("camera-blocked")));
+        // A picture from an untrusted origin is refused as before, without an origin or a card.
+        h.run(command(QStringLiteral("d2"), QStringLiteral("dismiss")));
+        QJsonObject image = notify(QStringLiteral("e"));
+        image.insert(QStringLiteral("content"),
+                     QJsonObject{{QStringLiteral("type"), QStringLiteral("image")},
+                                 {QStringLiteral("url"), QStringLiteral("https://pictures.lan/a.jpg")}});
+        reply = h.run(image);
+        QCOMPARE(codeOf(reply), QStringLiteral("untrusted"));
+        QVERIFY(!reply.value(QStringLiteral("error")).toObject().contains(QStringLiteral("origin")));
+        QCOMPARE(h.service->pendingOrigin(), QStringLiteral("http://127.0.0.1:1"));
+        QVERIFY(h.service->stateJson().value(QStringLiteral("active")).isNull());
+        // Forgetting clears it once.
+        h.service->forgetPendingOrigin();
+        h.service->forgetPendingOrigin();
+        QCOMPARE(h.service->pendingOrigin(), QString());
+        QCOMPARE(pending.size(), 2);
+    }
+
+    void blockedCardsAreBounded() {
+        Harness h;
+        for (int i = 0; i <= glance::kMaxBlockedCards; ++i) {
+            QJsonObject request = resolvedCamera(QStringLiteral("r%1").arg(i));
+            QJsonObject content = request.value(QStringLiteral("content")).toObject();
+            content.insert(QStringLiteral("sources"),
+                           QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("snapshot")},
+                                                  {QStringLiteral("url"),
+                                                   QStringLiteral("http://ha%1.lan:8123/api/x").arg(i)}}});
+            request.insert(QStringLiteral("content"), content);
+            QCOMPARE(codeOf(h.run(request)), QStringLiteral("untrusted"));
+            QCOMPARE(h.service->pendingOrigin(), QStringLiteral("http://ha%1.lan:8123").arg(i));
+            const bool card = !h.service->stateJson().value(QStringLiteral("active")).isNull();
+            QCOMPARE(card, i < glance::kMaxBlockedCards);
+            h.run(command(QStringLiteral("d%1").arg(i), QStringLiteral("dismiss")));
+        }
+    }
+
+    void noBlockedCardWhileLocked() {
+        FakeScreenSaver saver(true);
+        QVERIFY(saver.start());
+        Harness h;
+        QTRY_VERIFY(h.lock->locked());
+        QCOMPARE(codeOf(h.run(resolvedCamera(QStringLiteral("a")))), QStringLiteral("untrusted"));
+        QCOMPARE(h.service->pendingOrigin(), QStringLiteral("http://127.0.0.1:1"));
+        QCOMPARE(h.service->state(), QStringLiteral("idle"));
+        // Unlocked, the next refusal shows it: none was counted while locked.
+        saver.setActive(false);
+        QTRY_VERIFY(!h.lock->locked());
+        QCOMPARE(codeOf(h.run(resolvedCamera(QStringLiteral("b")))), QStringLiteral("untrusted"));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+    }
+
+    void trustingThePendingOriginClearsIt() {
+        Harness h;
+        QCOMPARE(codeOf(h.run(resolvedCamera(QStringLiteral("a")))), QStringLiteral("untrusted"));
+        QSignalSpy changed(h.settings.get(), &glance::SettingsStore::changed);
+        // Another origin trusted: still waiting.
+        h.writeSettings("{\"trusted_origins\": [\"http://ha.lan:8123\"]}");
+        QVERIFY(changed.wait(5000));
+        QCOMPARE(h.service->pendingOrigin(), QStringLiteral("http://127.0.0.1:1"));
+        h.writeSettings(kTrustHa);
+        QVERIFY(changed.wait(5000));
+        QCOMPARE(h.service->pendingOrigin(), QString());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QVERIFY(h.run(resolvedCamera(QStringLiteral("b"))).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(
+            h.service->stateJson().value(QStringLiteral("active")).toObject().value(QStringLiteral("camera")),
+            QJsonValue(QStringLiteral("camera.door")));
+    }
+
     void settingsReloadChangesTrust() {
         Harness h;
         QJsonObject request{

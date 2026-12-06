@@ -21,7 +21,8 @@ class UpdateTimer;
 
 class SettingsController : public QObject {
     Q_OBJECT
-    // Lines {"label", "value"}: version, service, bridge, trusted origins, what is showing.
+    // Lines {"label", "value"}: version, service, bridge, trusted origins (and whether one waits to
+    // be allowed), what is showing.
     Q_PROPERTY(QVariantList status READ status NOTIFY statusChanged)
     // The sections {"title", "icon"} and the selected one.
     Q_PROPERTY(QVariantList sections READ sections CONSTANT)
@@ -38,9 +39,19 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString pageHint READ pageHint NOTIFY focusChanged)
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     Q_PROPERTY(int item READ item NOTIFY focusChanged)
-    // The text entry: example text and Qt::InputMethodHints for the on-screen keyboard.
+    // The text entry: the text the field starts from (fieldReset() asks the view to put it in),
+    // example text and Qt::InputMethodHints for the on-screen keyboard.
+    Q_PROPERTY(QString editText READ editText NOTIFY focusChanged)
     Q_PROPERTY(QString editPlaceholder READ editPlaceholder NOTIFY focusChanged)
     Q_PROPERTY(int editHints READ editHints NOTIFY focusChanged)
+    // The entry's buttons under the field ("Save", "Cancel") and the one with the focus; -1 while
+    // the text field has it.
+    Q_PROPERTY(QStringList entryButtons READ entryButtons NOTIFY focusChanged)
+    Q_PROPERTY(int entryButton READ entryButton NOTIFY focusChanged)
+    // Whether the on-screen keyboard was asked for (OK on the text field), and the part of the
+    // window it covers while it is (empty otherwise, or when the input method does not say).
+    Q_PROPERTY(bool keyboardShown READ keyboardShown NOTIFY keyboardChanged)
+    Q_PROPERTY(QRectF keyboardRect READ keyboardRect NOTIFY keyboardChanged)
     // What OK, Back, Left and Right do now, for the hint bar.
     Q_PROPERTY(QString hint READ hint NOTIFY focusChanged)
     // The last result or problem, one line.
@@ -74,8 +85,13 @@ public:
     QString pageHint() const;
     QVariantList items() const;
     int item() const { return m_item; }
+    QString editText() const { return m_editStart; }
     QString editPlaceholder() const;
     int editHints() const;
+    QStringList entryButtons() const;
+    int entryButton() const { return m_entryButton; }
+    bool keyboardShown() const { return m_keyboardShown; }
+    QRectF keyboardRect() const { return m_keyboardShown ? m_keyboardRect : QRectF(); }
     QString hint() const;
     QString message() const { return m_message; }
     bool previewShown() const;
@@ -89,8 +105,12 @@ public:
 
     // A key from the remote (Qt::Key); `autoRepeat` while it is held. true when it was used.
     Q_INVOKABLE bool key(int key, bool autoRepeat = false);
-    // OK in the text entry. false (and a message) when the text is refused; the entry stays open.
+    // Save in the text entry. false (and a message) when the text is refused; the entry stays open.
     Q_INVOKABLE bool submitText(const QString &text);
+    // The text field's text, after every change.
+    Q_INVOKABLE void edited(const QString &text);
+    // The part of the window the on-screen keyboard covers, as the input method reports it.
+    void setKeyboardRect(const QRectF &rect);
 
 Q_SIGNALS:
     void statusChanged();
@@ -98,24 +118,33 @@ Q_SIGNALS:
     void itemsChanged();
     void focusChanged();
     void messageChanged();
+    void keyboardChanged();
+    // The view puts editText into the text field.
+    void fieldReset();
     void closeRequested();
 
 private:
     struct Row;
-    const QList<Row> &sectionRows() const;
-    const Row *currentRow() const;
+    QList<Row> sectionRows() const;
+    Row currentRow() const;
     QJsonObject values() const;
     QString valueText(const QString &key) const;
     bool apply(const QJsonObject &changes);
     void setMessage(const QString &message);
     void go(const QString &page, int item = 0);
     void move(int *index, int delta, int count);
+    bool entryKey(int key);
+    void focusEntry(int button);
+    void showKeyboard(bool shown);
+    void setKeyboardShown(bool shown);
+    void save();
     void step(int delta, bool autoRepeat);
     void activateRow();
     void chooseItem();
     void openChoices();
     void ask(const QString &action, const QString &question, const QString &confirm);
     void confirmed();
+    void allowOrigin(const QString &origin);
     void run(const QString &action);
     void execute(const QJsonObject &request, const QString &done);
     QStringList listValues() const;
@@ -135,8 +164,20 @@ private:
     QString m_confirmQuestion;
     QString m_confirmButton;
     QString m_confirmFrom;
+    // A third button after the destructive one (empty: none), and the origin an "allow" is about.
+    QString m_confirmOther;
+    QString m_confirmOrigin;
     int m_confirmItem = 0;
     QString m_message;
+    // The text entry: the focused button (-1: the field), the on-screen keyboard, the text the
+    // field started from, its text now, and its text when the field last got the focus or was
+    // last saved (OK saves only a changed text; on an unchanged one it opens the keyboard).
+    int m_entryButton = -1;
+    bool m_keyboardShown = false;
+    QRectF m_keyboardRect;
+    QString m_editStart;
+    QString m_typed;
+    QString m_baseline;
 };
 
 } // namespace glance
