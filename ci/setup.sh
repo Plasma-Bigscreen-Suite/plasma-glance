@@ -4,7 +4,7 @@
 # installs the suite's contract kit into /opt/kit-venv.
 set -eu
 # The contract kit's branch or tag (main once the kit is merged there).
-: "${KIT_REF:=feat/contract-kit}"
+: "${KIT_REF:=main}"
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 echo "c4b8558bd2df11bfb3d35f736a2554cc62def7f40815520b3ee404bce4435412  $here/neon-archive-keyring.asc" | sha256sum -c -
 install -D -m 644 "$here/neon-archive-keyring.asc" /etc/apt/keyrings/neon-archive-keyring.asc
