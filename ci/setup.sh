@@ -16,7 +16,9 @@ for profile in "$@"; do
         build) ;;
         lint) packages="$packages shellcheck" ;;
         test) packages="$packages qt6-multimedia qt6-wayland layer-shell-qt libgl1-mesa-dri" ;;
-        kwin) packages="$packages kwin-wayland libegl-mesa0" ;;
+        # KWin pulls in the PipeWire client library without its client.conf, and Qt's audio
+        # output then never lets a video start; the televisions have the whole of PipeWire.
+        kwin) packages="$packages kwin-wayland libegl-mesa0 libpipewire-0.3-common" ;;
         kit) packages="$packages git" ;;
         *) echo "unknown profile: $profile" >&2; exit 2 ;;
     esac
