@@ -288,13 +288,19 @@ private Q_SLOTS:
         QVERIFY(service.startReady());
         QCOMPARE(runCli({QStringLiteral("settings")}).exitCode, 0);
         QVERIFY(service.waitForLine(QStringLiteral("settings shown")));
+        // Closed from outside, and opened again.
+        QCOMPARE(runCli({QStringLiteral("settings"), QStringLiteral("--close")}).exitCode, 0);
+        QVERIFY(service.waitForLine(QStringLiteral("settings closed")));
+        QCOMPARE(runCli({QStringLiteral("settings"), QStringLiteral("--close")}).exitCode, 0);
+        QCOMPARE(runCli({QStringLiteral("settings")}).exitCode, 0);
+        QTRY_COMPARE(service.lines.filter(QStringLiteral("settings shown")).size(), 2);
         // Opening again raises the same window.
         QCOMPARE(runCli({QStringLiteral("settings")}).exitCode, 0);
         QTest::qWait(200);
         int shown = 0;
         for (const QString &line : std::as_const(service.lines))
             shown += line.contains(QStringLiteral("settings shown")) ? 1 : 0;
-        QCOMPARE(shown, 1);
+        QCOMPARE(shown, 2);
         // The lock closes it and refuses it.
         saver.setActive(true);
         QVERIFY(service.waitForLine(QStringLiteral("settings closed")));
@@ -302,6 +308,10 @@ private Q_SLOTS:
         QCOMPARE(refused.exitCode, 1);
         QVERIFY(refused.err.contains(QStringLiteral("locked: the session is locked")));
         QCOMPARE(runCli({QStringLiteral("settings")}, withoutBus()).exitCode, 3);
+        const CliResult unreachable =
+            runCli({QStringLiteral("settings"), QStringLiteral("--close")}, withoutBus());
+        QCOMPARE(unreachable.exitCode, 3);
+        QVERIFY(unreachable.err.contains(QStringLiteral("not running")));
         QCOMPARE(service.stop(), 0);
     }
 

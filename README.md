@@ -112,6 +112,7 @@ plasma-glance open --experience tv-controls
 plasma-glance dismiss --all
 plasma-glance state
 plasma-glance settings
+plasma-glance settings --close
 ```
 
 **Glance Settings**, in the application list or `plasma-glance settings`, is a window for the

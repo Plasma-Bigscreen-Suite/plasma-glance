@@ -24,7 +24,13 @@ made for the remote and needs six keys: Up, Down, Left, Right, OK and Back.
 Every change is saved at once into `settings.json` and used at once: by the next request, the
 next overlay shown and the TV controls; the window itself follows the animation and margin
 settings. The window opens only when the session is unlocked, and closes when it locks. Only one
-window is open at a time; opening it again brings it to the front.
+window is open at a time; opening it again brings it to the front. `plasma-glance settings --close` closes it from
+outside.
+
+Nothing in the window is cut short at any edge margin (0 to 15 %): explanations, values and list
+entries wrap and their rows grow, a long value moves under its explanation, and the focused row is
+always whole on screen. At large margins the gaps between the sections shrink first, then the
+sections themselves. A value Glance does not know yet reads "Unknown", with a line saying why.
 
 | Section | Row | Setting | Values |
 | --- | --- | --- | --- |
