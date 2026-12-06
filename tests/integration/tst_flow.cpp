@@ -200,6 +200,22 @@ private Q_SLOTS:
         QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
     }
 
+    // The default build has no web engine: a dashboard is refused, and nothing is shown.
+    void dashboardUnsupported() {
+        trust(QStringLiteral("https://ha.example:8123"));
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        const QJsonObject reply =
+            execute(open(QStringLiteral("d1"), QStringLiteral("dashboard"),
+                         {{QStringLiteral("url"), QStringLiteral("https://ha.example:8123/lovelace/0")}}));
+        QCOMPARE(reply.value(QStringLiteral("ok")).toBool(true), false);
+        QCOMPARE(codeOf(reply), QStringLiteral("unsupported"));
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        const QJsonArray experiences = state().value(QStringLiteral("experiences")).toArray();
+        for (const QJsonValue &entry : experiences)
+            QVERIFY(entry.toObject().value(QStringLiteral("id")).toString() != QLatin1String("dashboard"));
+    }
+
     void lockRefusal() {
         FakeScreenSaver saver;
         QVERIFY(saver.start());

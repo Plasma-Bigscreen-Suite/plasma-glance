@@ -6,6 +6,10 @@
 #include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
 #include "providers/videoprovider.h"
+#ifdef GLANCE_HAS_WEBENGINE
+#include "providers/dashboardprovider.h"
+#include "settingsstore.h"
+#endif
 
 #include <QStringList>
 
@@ -51,15 +55,17 @@ QUrl viewUrl(const QString &file) {
 }
 
 QStringList builtinViews(bool webEngine) {
-    Q_UNUSED(webEngine);
-    return {QStringLiteral("Overlay.qml"),    QStringLiteral("NotificationView.qml"),
-            QStringLiteral("SensorView.qml"), QStringLiteral("PictureView.qml"),
-            QStringLiteral("CameraView.qml"), QStringLiteral("CamerasView.qml"),
-            QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml")};
+    QStringList views{QStringLiteral("Overlay.qml"),    QStringLiteral("NotificationView.qml"),
+                      QStringLiteral("SensorView.qml"), QStringLiteral("PictureView.qml"),
+                      QStringLiteral("CameraView.qml"), QStringLiteral("CamerasView.qml"),
+                      QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml")};
+    if (webEngine)
+        views.append(QStringLiteral("DashboardView.qml"));
+    return views;
 }
 
 void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
-    Q_UNUSED(webEngine);
+    Q_UNUSED(webEngine); // used only in a build with Qt WebEngine
     const ProviderFactory text = [](const ShowSpec &spec, const ProviderContext &, QObject *parent) {
         return new TextProvider(spec.content, parent);
     };
@@ -87,6 +93,16 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new ControlsProvider(context, parent);
     };
     registry.add(QStringLiteral("tv-controls"), controls);
+#ifdef GLANCE_HAS_WEBENGINE
+    if (webEngine) {
+        const ProviderFactory dashboard = [](const ShowSpec &spec, const ProviderContext &context,
+                                             QObject *parent) {
+            return new DashboardProvider(spec.content.url, context.settings->settings().trustedOrigins,
+                                         parent);
+        };
+        registry.add(QStringLiteral("dashboard"), dashboard);
+    }
+#endif
 }
 
 } // namespace glance

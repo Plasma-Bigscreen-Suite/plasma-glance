@@ -20,6 +20,10 @@
 
 #include <cstdio>
 
+#ifdef GLANCE_HAS_WEBENGINE
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#endif
+
 using namespace glance;
 
 namespace {
@@ -33,6 +37,9 @@ constexpr bool kWebEngine = false;
 } // namespace
 
 int main(int argc, char **argv) {
+#ifdef GLANCE_HAS_WEBENGINE
+    QtWebEngineQuick::initialize();
+#endif
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("plasma-glance"));
     QGuiApplication::setApplicationVersion(QStringLiteral(GLANCE_VERSION));

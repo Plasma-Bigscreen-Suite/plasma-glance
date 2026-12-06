@@ -1,6 +1,10 @@
 # The views, compiled into the binaries as the QML module org.bigscreen.glance. Views only: no
 # decisions in QML (QML cannot be measured for coverage).
 qt_add_library(glance_views STATIC)
+set(_glance_optional_views)
+if(GLANCE_WEBENGINE)
+    list(APPEND _glance_optional_views DashboardView.qml)
+endif()
 qt_add_qml_module(glance_views
     URI org.bigscreen.glance
     VERSION 1.0
@@ -19,4 +23,8 @@ qt_add_qml_module(glance_views
         CamerasView.qml
         VideoView.qml
         ControlsView.qml
+        ${_glance_optional_views}
 )
+if(GLANCE_WEBENGINE)
+    target_link_libraries(glance_views PRIVATE Qt6::WebEngineQuick)
+endif()

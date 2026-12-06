@@ -133,6 +133,12 @@ private Q_SLOTS:
         }
     }
 
+    void webEngineBuildAddsTheDashboardView() {
+        const QStringList plain = builtinViews(false);
+        QVERIFY(!plain.contains(QStringLiteral("DashboardView.qml")));
+        QCOMPARE(builtinViews(true), plain + QStringList{QStringLiteral("DashboardView.qml")});
+    }
+
     void registryMakesEveryProvider() {
         ProviderRegistry registry;
         registerBuiltinProviders(registry, false);

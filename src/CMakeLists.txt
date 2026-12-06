@@ -54,6 +54,13 @@ target_link_libraries(glance_service_lib PUBLIC
     glance_core glance_views glance_viewsplugin
     Qt6::Gui Qt6::Quick Qt6::Qml Qt6::DBus Qt6::Network Qt6::Multimedia LayerShellQt::Interface)
 
+# The dashboard experience needs Qt WebEngine; it is off by default and not built in CI.
+if(GLANCE_WEBENGINE)
+    target_sources(glance_service_lib PRIVATE service/providers/dashboardprovider.cpp)
+    target_compile_definitions(glance_service_lib PUBLIC GLANCE_HAS_WEBENGINE)
+    target_link_libraries(glance_service_lib PUBLIC Qt6::WebEngineQuick)
+endif()
+
 add_executable(plasma-glance-service service/main.cpp)
 target_link_libraries(plasma-glance-service PRIVATE glance_service_lib)
 set_target_properties(plasma-glance-service PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
