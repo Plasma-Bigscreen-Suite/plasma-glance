@@ -39,6 +39,9 @@ struct Error {
 
 QJsonObject okReply(const QString &id, const QJsonObject &result);
 QJsonObject errorReply(const QString &id, const Error &error);
+// An `untrusted` reply that also names the origin that was refused (`error.origin`), so a client can
+// say which address the television has to trust.
+QJsonObject errorReply(const QString &id, const Error &error, const QString &origin);
 QString encodeReply(const QJsonObject &reply);
 // The error in another component's reply envelope, or nothing when it is `ok`. An answer that is
 // not an envelope, or names a code outside the list, is `unavailable` with `notUnderstood`.

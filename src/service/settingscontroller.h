@@ -21,7 +21,8 @@ class UpdateTimer;
 
 class SettingsController : public QObject {
     Q_OBJECT
-    // Lines {"label", "value"}: version, service, bridge, trusted origins, what is showing.
+    // Lines {"label", "value"}: version, service, bridge, trusted origins (and whether one waits to
+    // be allowed), what is showing.
     Q_PROPERTY(QVariantList status READ status NOTIFY statusChanged)
     // The sections {"title", "icon"} and the selected one.
     Q_PROPERTY(QVariantList sections READ sections CONSTANT)
@@ -102,8 +103,8 @@ Q_SIGNALS:
 
 private:
     struct Row;
-    const QList<Row> &sectionRows() const;
-    const Row *currentRow() const;
+    QList<Row> sectionRows() const;
+    Row currentRow() const;
     QJsonObject values() const;
     QString valueText(const QString &key) const;
     bool apply(const QJsonObject &changes);
@@ -116,6 +117,7 @@ private:
     void openChoices();
     void ask(const QString &action, const QString &question, const QString &confirm);
     void confirmed();
+    void allowOrigin(const QString &origin);
     void run(const QString &action);
     void execute(const QJsonObject &request, const QString &done);
     QStringList listValues() const;
@@ -135,6 +137,9 @@ private:
     QString m_confirmQuestion;
     QString m_confirmButton;
     QString m_confirmFrom;
+    // A third button after the destructive one (empty: none), and the origin an "allow" is about.
+    QString m_confirmOther;
+    QString m_confirmOrigin;
     int m_confirmItem = 0;
     QString m_message;
 };

@@ -105,4 +105,13 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context);
 // entity.
 std::optional<QJsonObject> refreshRequest(const ShowSpec &spec, const QString &key, qint64 durationMs);
 
+// The longest origin Glance reports or remembers ("https://" + a 253-character host + ":65535").
+inline constexpr int kMaxOriginLength = 270;
+
+// The origin of the first camera source URL in a `show` or `open` that is a URL but not from a
+// trusted origin; empty when there is none, or when it is longer than kMaxOriginLength. Pictures,
+// videos and dashboards are not looked at: only Home Assistant sends camera sources.
+QString untrustedCameraOrigin(Command command, const QJsonObject &arguments,
+                              const QStringList &trustedOrigins);
+
 } // namespace glance

@@ -70,6 +70,18 @@ QString statusValue(const SettingsController &model, const QString &label) {
     return QStringLiteral("<missing>");
 }
 
+// Shows a camera whose stream comes from `origin`; Glance refuses it while the origin is not trusted.
+QJsonObject cameraFrom(const QString &id, const QString &origin) {
+    const QJsonObject source{
+        {QStringLiteral("kind"), QStringLiteral("mjpeg")},
+        {QStringLiteral("url"), origin + QStringLiteral("/api/camera_proxy_stream/camera.door")}};
+    return {{QStringLiteral("id"), id},
+            {QStringLiteral("command"), QStringLiteral("show")},
+            {QStringLiteral("content"), QJsonObject{{QStringLiteral("type"), QStringLiteral("camera")},
+                                                    {QStringLiteral("entity"), QStringLiteral("camera.door")},
+                                                    {QStringLiteral("sources"), QJsonArray{source}}}}};
+}
+
 } // namespace
 
 class SettingsControllerTest : public QObject {
@@ -385,6 +397,101 @@ private Q_SLOTS:
         f.press(Qt::Key_Escape);
         QCOMPARE(f.model->page(), QStringLiteral("rows"));
         QCOMPARE(f.value(0), QStringLiteral("None"));
+    }
+
+    // A refused camera's origin is offered at the top of Sources; allowing it takes OK, a move away
+    // from Cancel and OK again.
+    void allowAPendingOrigin() {
+        Fixture f;
+        const QString ha = QStringLiteral("http://ha.lan:8123");
+        f.goTo(Sources, 1);
+        QCOMPARE(f.model->rows().size(), 2);
+        QSignalSpy rows(f.model.get(), &SettingsController::rowsChanged);
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(QStringLiteral("a"), ha))), QStringLiteral("untrusted"));
+        QVERIFY(!rows.isEmpty());
+        QCOMPARE(statusValue(*f.model, QStringLiteral("Trusted origins")),
+                 QStringLiteral("None, 1 to allow"));
+        QCOMPARE(f.model->rows().size(), 3);
+        QCOMPARE(f.row(0).value(QStringLiteral("key")).toString(), QStringLiteral("allow_origin"));
+        QCOMPARE(f.row(0).value(QStringLiteral("label")).toString(),
+                 QStringLiteral("Allow Home Assistant at ") + ha);
+        QCOMPARE(f.row(0).value(QStringLiteral("kind")).toString(), QStringLiteral("action"));
+        QVERIFY(f.row(0).value(QStringLiteral("hint")).toString().contains(QStringLiteral("refused")));
+        QCOMPARE(f.value(0), QString());
+        // Other sections do not show it.
+        f.goTo(Overlays, 0);
+        QCOMPARE(f.model->rows().size(), 3);
+        f.goTo(Sources, 0);
+        QVERIFY(f.model->hint().contains(QStringLiteral("OK: do it")));
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->page(), QStringLiteral("confirm"));
+        QCOMPARE(f.model->pageTitle(), QStringLiteral("Allow this address?"));
+        QCOMPARE(f.model->pageHint(), ha + QStringLiteral(" sent a camera. Only allow an address you know: "
+                                                          "pictures and cameras may then come from it."));
+        QCOMPARE(f.model->items().size(), 3);
+        QCOMPARE(f.itemLabel(0), QStringLiteral("Cancel"));
+        QCOMPARE(f.itemLabel(1), QStringLiteral("Allow"));
+        QCOMPARE(f.itemLabel(2), QStringLiteral("Forget this request"));
+        QCOMPARE(f.model->item(), 0);
+        // OK on Cancel and Back both leave it waiting.
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->page(), QStringLiteral("rows"));
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Escape);
+        QCOMPARE(f.model->page(), QStringLiteral("rows"));
+        QCOMPARE(f.harness.service->pendingOrigin(), ha);
+        QVERIFY(f.settings().trustedOrigins.isEmpty());
+        // Allow.
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Down);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.settings().trustedOrigins, QStringList{ha});
+        QCOMPARE(f.model->message(), QStringLiteral("Allowed ") + ha);
+        QCOMPARE(f.harness.service->pendingOrigin(), QString());
+        QCOMPARE(f.model->page(), QStringLiteral("rows"));
+        QCOMPARE(f.model->row(), 0);
+        QCOMPARE(f.row(0).value(QStringLiteral("key")).toString(), QStringLiteral("trusted_origins"));
+        QCOMPARE(statusValue(*f.model, QStringLiteral("Trusted origins")), QStringLiteral("1"));
+        QVERIFY(f.harness.run(cameraFrom(QStringLiteral("b"), ha)).value(QStringLiteral("ok")).toBool());
+
+        // Forget a second one: it stays untrusted.
+        const QString other = QStringLiteral("https://other.lan:8443");
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(QStringLiteral("c"), other))), QStringLiteral("untrusted"));
+        QCOMPARE(statusValue(*f.model, QStringLiteral("Trusted origins")), QStringLiteral("1, 1 to allow"));
+        f.goTo(Sources, 0);
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Right, 2);
+        QCOMPARE(f.model->item(), 2);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->message(), QStringLiteral("Forgot the request from ") + other);
+        QCOMPARE(f.settings().trustedOrigins, QStringList{ha});
+        QCOMPARE(f.harness.service->pendingOrigin(), QString());
+        QCOMPARE(f.model->rows().size(), 2);
+
+        // On the last row when the request goes away: the cursor stays on a row.
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(QStringLiteral("d"), other))), QStringLiteral("untrusted"));
+        f.goTo(Sources, 2);
+        f.harness.service->forgetPendingOrigin();
+        QCOMPARE(f.model->row(), 1);
+        QCOMPARE(f.model->rows().size(), 2);
+    }
+
+    void allowingIntoAFullList() {
+        QStringList origins;
+        for (int i = 0; i < glance::kMaxTrustedOrigins; ++i)
+            origins.append(QStringLiteral("\"https://h%1.lan:443\"").arg(i));
+        Fixture f(true, "{\"trusted_origins\": [" + origins.join(QLatin1Char(',')).toUtf8() + "]}");
+        QCOMPARE(f.settings().trustedOrigins.size(), glance::kMaxTrustedOrigins);
+        QCOMPARE(codeOf(f.harness.run(cameraFrom(QStringLiteral("a"), QStringLiteral("http://ha.lan:8123")))),
+                 QStringLiteral("untrusted"));
+        f.goTo(Sources, 0);
+        f.press(Qt::Key_Return);
+        f.press(Qt::Key_Down);
+        f.press(Qt::Key_Return);
+        QCOMPARE(f.model->message(),
+                 QStringLiteral("The list of trusted origins is full; remove an entry first"));
+        QCOMPARE(f.settings().trustedOrigins.size(), glance::kMaxTrustedOrigins);
+        QCOMPARE(f.harness.service->pendingOrigin(), QStringLiteral("http://ha.lan:8123"));
     }
 
     void listLimitsAndCameras() {

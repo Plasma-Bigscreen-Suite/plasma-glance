@@ -538,4 +538,49 @@ std::optional<QJsonObject> refreshRequest(const ShowSpec &spec, const QString &k
     return request;
 }
 
+namespace {
+
+// The camera objects of a `show` or `open`, wherever they sit, without checking them.
+QList<QJsonObject> cameraObjects(Command command, const QJsonObject &arguments) {
+    QString experience;
+    QJsonObject params;
+    if (command == Command::Show) {
+        const QJsonObject content = arguments.value(QStringLiteral("content")).toObject();
+        const QString type = content.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("camera"))
+            return {content};
+        if (type != QLatin1String("experience"))
+            return {};
+        experience = content.value(QStringLiteral("experience")).toString();
+        params = content.value(QStringLiteral("params")).toObject();
+    } else if (command == Command::Open) {
+        experience = arguments.value(QStringLiteral("experience")).toString();
+        params = arguments.value(QStringLiteral("params")).toObject();
+    }
+    if (experience == QLatin1String("camera"))
+        return {params};
+    QList<QJsonObject> cameras;
+    if (experience == QLatin1String("cameras")) {
+        for (const QJsonValue &camera : params.value(QStringLiteral("cameras")).toArray())
+            cameras.append(camera.toObject());
+    }
+    return cameras;
+}
+
+} // namespace
+
+QString untrustedCameraOrigin(Command command, const QJsonObject &arguments,
+                              const QStringList &trustedOrigins) {
+    for (const QJsonObject &camera : cameraObjects(command, arguments)) {
+        for (const QJsonValue &source : camera.value(QStringLiteral("sources")).toArray()) {
+            const QString text = source.toObject().value(QStringLiteral("url")).toString();
+            if (checkUrl(text, trustedOrigins) != UrlVerdict::Untrusted)
+                continue;
+            const QString origin = originOf(QUrl(text, QUrl::StrictMode));
+            return origin.size() <= kMaxOriginLength ? origin : QString();
+        }
+    }
+    return {};
+}
+
 } // namespace glance

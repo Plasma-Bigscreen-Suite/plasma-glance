@@ -17,6 +17,11 @@ made for the remote and needs six keys: Up, Down, Left, Right, OK and Back.
   opens a text field for the on-screen keyboard; OK adds, Back cancels. OK on an entry removes it,
   after a confirmation.
 - Anything that removes or resets asks first, with **Cancel** selected.
+- When a camera was refused because its origin is not trusted, **Sources** starts with a row
+  **Allow Home Assistant at <origin>**. OK asks first, with **Cancel** selected; **Allow** adds the
+  origin to `trusted_origins` (through the same checks as one typed in), **Forget this request**
+  drops it. Only the last refused origin is offered, and only until Glance restarts. The status
+  card then reads "None, 1 to allow" (or "2, 1 to allow").
 - The bar at the bottom says what the keys do on the focused row, and the value's default.
 - For the Overlays and Appearance sections, a preview shows where a notification appears, at
   which text size, with the margin, animated as the Animations setting says.
@@ -40,6 +45,7 @@ sections themselves. A value Glance does not know yet reads "Unknown", with a li
 | Appearance | Animations | `motion` | Full (default), Reduced, None |
 | Appearance | Edge margin | `overscan` | 0 to 15 %, default 5 % |
 | Appearance | Text size | `text_scale` | 80 % to 150 %, default 100 % |
+| Sources | Allow Home Assistant at … (only while a refused camera origin waits) | `trusted_origins` | Adds that origin after a confirmation |
 | Sources | Trusted origins | `trusted_origins` | Up to 32 origins; none by default |
 | Sources | TV controls cameras | `cameras` | Up to 12 camera entities; none by default |
 | Updates | Nightly update | the `plasma-glance-update.timer` user unit | On (as installed) or Off; Off stops every automatic update |

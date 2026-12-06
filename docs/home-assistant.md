@@ -1,17 +1,38 @@
 # Home Assistant and the remote
 
-## Home Assistant actions
+## Show a camera on the television
 
-> These actions arrive with the extension of the Bigscreen Bridge integration
-> (`ha-bigscreen-bridge`) and are not available yet. The examples show the shape the suite's
-> contracts (section 7) define; the field names may still change when the integration is released.
+Home Assistant sends a camera as short-lived addresses on its own server, so Glance has to trust
+that server once. Nothing is trusted unless someone allows it on the television.
+
+1. In Home Assistant, pick a camera in the television's **Camera on screen** select (or call
+   `bigscreen_bridge.show_overlay` with `camera_entity`).
+2. The first time, Glance refuses it because Home Assistant's address is not trusted yet. Home
+   Assistant says "The television does not trust <address> yet", and the television shows a short
+   card: "Camera blocked. Open Glance Settings to allow <address>." (at most once per address in
+   ten minutes, and never while the session is locked).
+3. On the television open **Glance Settings** and go to **Sources**. The first row reads
+   **Allow Home Assistant at <address>**. Press OK: a question opens with **Cancel** selected.
+   Press Down to **Allow** and OK. The address is added to **Trusted origins** through the same
+   checks as one typed in, and the row goes away. **Forget this request** drops it without trusting
+   it.
+4. Pick the camera again in Home Assistant. It shows in the corner for the default time (Overlays,
+   **Shown for**); **Expand overlay** makes it fullscreen and choosing **None** closes it.
+
+Glance remembers only the last refused address, only in memory (a restart forgets it), and only
+from camera requests; it never trusts it by itself. The status card's **Trusted origins** reads
+"None, 1 to allow" (or "2, 1 to allow") while one waits. Typing the address under **Trusted
+origins** (for example `http://homeassistant.local:8123`, the address set as **Home Assistant
+address for the television** in the integration) does the same.
+
+## Home Assistant actions
 
 The integration adds actions in the `bigscreen_bridge` domain: `show_overlay`, `open_experience`,
 `expand_overlay`, `minimize_overlay` and `dismiss_overlay`. Each targets one or more Bigscreen
 devices and passes a Glance request ([commands.md](commands.md)) to the television. For a camera,
 the integration turns `camera_entity` into signed addresses that the television can reach, so
 Glance never needs a Home Assistant token. Home Assistant's own address must be in Glance's
-`trusted_origins` ([settings.md](settings.md)).
+`trusted_origins` ([settings.md](settings.md)); see above for allowing it with the remote.
 
 In the examples `living_room_tv` stands for the television's device id.
 
@@ -29,10 +50,8 @@ automation:
         target:
           device_id: living_room_tv
         data:
-          content:
-            type: camera
-            camera_entity: camera.front_door
-            title: Front door
+          camera_entity: camera.front_door
+          title: Front door
           position: top_right
           duration: 60
           priority: 80
@@ -46,8 +65,7 @@ A notification:
   target:
     device_id: living_room_tv
   data:
-    content:
-      type: notification
+    notification:
       title: Washing machine
       message: The wash is done
       icon: dialog-information

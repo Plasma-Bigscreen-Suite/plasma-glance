@@ -253,6 +253,11 @@ QJsonObject Engine::stateJson() const {
             {QStringLiteral("title"), orNull(spec.content.title)},
             {QStringLiteral("priority"), spec.priority},
             {QStringLiteral("expandable"), spec.expandable},
+            // The camera entity of a single camera, so a client can tell which one is showing.
+            {QStringLiteral("camera"),
+             spec.content.type == QLatin1String("camera") && !spec.content.cameras.isEmpty()
+                 ? orNull(spec.content.cameras.first().entity)
+                 : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("expires_at"),
              left < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue((m_clock() + left) / 1000)},
         };
