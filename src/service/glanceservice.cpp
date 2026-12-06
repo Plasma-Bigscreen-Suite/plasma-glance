@@ -6,6 +6,7 @@
 #include "presenter.h"
 #include "request.h"
 #include "settingsstore.h"
+#include "urls.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -48,6 +49,11 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
         changed();
     });
     m_engine.setLocked(m_deps.lock->locked());
+    // An origin that became trusted (in the settings window or the file) is no longer waiting.
+    connect(m_deps.settings, &SettingsStore::changed, this, [this] {
+        if (m_deps.settings->settings().trustedOrigins.contains(m_pendingOrigin))
+            forgetPendingOrigin();
+    });
     m_announced = QString::fromUtf8(QJsonDocument(stateJson()).toJson(QJsonDocument::Compact));
 }
 
@@ -80,7 +86,16 @@ void GlanceService::execute(const QByteArray &text, const QString &sender, Reply
         }
     }
     if (parsed.error) {
-        finish(parsed.id, errorReply(parsed.id, *parsed.error), reply);
+        const QString origin = parsed.error->code == ErrorCode::Untrusted
+                                   ? untrustedCameraOrigin(parsed.request.command, parsed.request.arguments,
+                                                           settings.trustedOrigins)
+                                   : QString();
+        if (origin.isEmpty()) {
+            finish(parsed.id, errorReply(parsed.id, *parsed.error), reply);
+            return;
+        }
+        finish(parsed.id, errorReply(parsed.id, *parsed.error, origin), reply);
+        cameraRefused(origin);
         return;
     }
     dispatch(parsed, originOf(sender, parsed.request), reply);
@@ -191,6 +206,46 @@ void GlanceService::giveUp(quint64 serial) {
     qCInfo(lcService) << "Home Assistant did not answer a camera request in time";
     m_engine.show(spec, Origin::Person);
     changed();
+}
+
+void GlanceService::cameraRefused(const QString &origin) {
+    // Remembered as it would be stored, so allowing it is exactly this origin.
+    if (normalizeOrigin(origin) != origin)
+        return;
+    if (m_pendingOrigin != origin) {
+        m_pendingOrigin = origin;
+        Q_EMIT pendingOriginChanged();
+    }
+    qCInfo(lcService) << "refused a camera from an origin that is not trusted";
+    if (m_engine.locked())
+        return;
+    const qint64 now = m_deps.clock();
+    for (auto it = m_blockedCards.begin(); it != m_blockedCards.end();) {
+        if (now - it.value() >= kBlockedCardIntervalMs)
+            it = m_blockedCards.erase(it);
+        else
+            ++it;
+    }
+    if (m_blockedCards.contains(origin) || m_blockedCards.size() >= kMaxBlockedCards)
+        return;
+    m_blockedCards.insert(origin, now);
+    ShowSpec spec;
+    spec.content.type = QStringLiteral("notification");
+    spec.content.title = QStringLiteral("Camera blocked");
+    spec.content.message = QStringLiteral("Open Glance Settings to allow %1.").arg(origin);
+    spec.content.icon = QStringLiteral("camera-off");
+    spec.aspect = QStringLiteral("auto");
+    spec.duration = 15;
+    spec.key = QStringLiteral("camera-blocked");
+    m_engine.show(spec, Origin::Person);
+    changed();
+}
+
+void GlanceService::forgetPendingOrigin() {
+    if (m_pendingOrigin.isEmpty())
+        return;
+    m_pendingOrigin.clear();
+    Q_EMIT pendingOriginChanged();
 }
 
 void GlanceService::finish(const QString &id, const QJsonObject &reply, const Reply &callback) {

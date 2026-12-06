@@ -744,6 +744,49 @@ private Q_SLOTS:
                  3600);
     }
 
+    void untrustedCameraOrigins() {
+        const auto source = [](const QString &url) {
+            return QJsonArray{
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mjpeg")}, {QStringLiteral("url"), url}}};
+        };
+        const QString other = QStringLiteral("http://Other.LAN/api/camera_proxy_stream/camera.x?authSig=1");
+        const QString origin = QStringLiteral("http://other.lan:80");
+        QJsonObject camera = cameraContent();
+        camera.insert(QStringLiteral("sources"), source(other));
+        // Refused while parsing, and the origin is found for each place a camera can sit.
+        ParseResult result = parse(show(camera));
+        QCOMPARE(result.error->code, ErrorCode::Untrusted);
+        QCOMPARE(untrustedCameraOrigin(result.request.command, result.request.arguments, {kHa}), origin);
+        QJsonObject params = camera;
+        params.remove(QStringLiteral("type"));
+        const QJsonObject nested{{QStringLiteral("type"), QStringLiteral("experience")},
+                                 {QStringLiteral("experience"), QStringLiteral("camera")},
+                                 {QStringLiteral("params"), params}};
+        QCOMPARE(untrustedCameraOrigin(Command::Show, show(nested), {kHa}), origin);
+        QCOMPARE(untrustedCameraOrigin(Command::Open, open(QStringLiteral("camera"), params), {kHa}), origin);
+        QJsonObject trusted = params;
+        trusted.insert(QStringLiteral("sources"), source(kHls));
+        const QJsonObject grid{{QStringLiteral("cameras"), QJsonArray{trusted, params}}};
+        result = parse(open(QStringLiteral("cameras"), grid));
+        QCOMPARE(result.error->code, ErrorCode::Untrusted);
+        QCOMPARE(untrustedCameraOrigin(Command::Open, open(QStringLiteral("cameras"), grid), {kHa}), origin);
+        // Nothing for trusted, invalid or missing URLs, other content and other commands.
+        QCOMPARE(untrustedCameraOrigin(Command::Show, show(cameraContent()), {kHa}), QString());
+        camera.insert(QStringLiteral("sources"), source(QStringLiteral("ftp://x.lan/a")));
+        QCOMPARE(untrustedCameraOrigin(Command::Show, show(camera), {kHa}), QString());
+        const QJsonObject image{{QStringLiteral("type"), QStringLiteral("image")},
+                                {QStringLiteral("url"), other}};
+        QCOMPARE(untrustedCameraOrigin(Command::Show, show(image), {kHa}), QString());
+        QCOMPARE(untrustedCameraOrigin(Command::Open, open(QStringLiteral("image"), image), {kHa}),
+                 QString());
+        QCOMPARE(untrustedCameraOrigin(Command::Dismiss, show(camera), {kHa}), QString());
+        // An origin too long to show is not reported.
+        camera.insert(QStringLiteral("sources"),
+                      source(QStringLiteral("https://%1lan/a")
+                                 .arg(QString(50, QLatin1Char('a')).append(QLatin1Char('.')).repeated(6))));
+        QCOMPARE(untrustedCameraOrigin(Command::Show, show(camera), {kHa}), QString());
+    }
+
     void noRefreshWithoutEntities() {
         // Not cameras.
         QVERIFY(!refreshRequest(parse(show(notification())).request.show, QStringLiteral("k"), -1));

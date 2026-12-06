@@ -26,6 +26,15 @@ must be in `trusted_origins` ([settings.md](settings.md)). Otherwise the request
 `untrusted` (or `invalid_request` for a URL that is not one) before anything is fetched. The list
 is empty by default.
 
+When a camera source is refused this way, the reply's `error.origin` names the origin, so Home
+Assistant can tell the person which address to allow. Glance keeps that origin (only the last one,
+in memory, at most 270 characters, checked like an entry of the list) and offers it in the
+settings window, where a person on the television has to confirm it; it is never trusted by
+itself, and a request cannot add to the list. A "Camera blocked" card says so on the screen, at
+most once per origin in ten minutes, for at most 16 origins in that time, and never while the
+session is locked. Pictures, videos and dashboards from untrusted origins are refused without
+this.
+
 Pictures, camera snapshots and MJPEG streams are fetched by Glance itself:
 
 - A redirect is followed only to a URL that passes the same checks, at most 3 in a row. A redirect

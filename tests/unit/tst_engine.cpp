@@ -88,6 +88,35 @@ private Q_SLOTS:
         QCOMPARE(e.stateName(), QStringLiteral("idle"));
     }
 
+    void activeNamesItsCamera() {
+        Engine e = engine();
+        ShowSpec camera = spec();
+        camera.content.type = QStringLiteral("camera");
+        camera.content.cameras.append(Camera{QStringLiteral("camera.front_door"), QString(), {}, 5});
+        QVERIFY(!e.show(camera, Origin::Automation).error);
+        QCOMPARE(e.stateJson()
+                     .value(QStringLiteral("active"))
+                     .toObject()
+                     .value(QStringLiteral("camera"))
+                     .toString(),
+                 QStringLiteral("camera.front_door"));
+        // A grid of cameras and other content name none.
+        ShowSpec grid = camera;
+        grid.content.type = QStringLiteral("cameras");
+        grid.content.cameras.append(Camera{QStringLiteral("camera.garden"), QString(), {}, 5});
+        grid.priority = 90;
+        QVERIFY(!e.show(grid, Origin::Automation).error);
+        QVERIFY(e.stateJson()
+                    .value(QStringLiteral("active"))
+                    .toObject()
+                    .value(QStringLiteral("camera"))
+                    .isNull());
+        ShowSpec note = spec(95);
+        QVERIFY(!e.show(note, Origin::Automation).error);
+        const QJsonObject active = e.stateJson().value(QStringLiteral("active")).toObject();
+        QVERIFY(active.contains(QStringLiteral("camera")) && active.value(QStringLiteral("camera")).isNull());
+    }
+
     void untilDismissed() {
         Engine e = engine();
         e.show(spec(50, 0), Origin::Automation);

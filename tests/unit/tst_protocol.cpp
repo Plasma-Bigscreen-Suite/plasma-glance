@@ -38,6 +38,22 @@ private Q_SLOTS:
                  QStringLiteral("m"));
     }
 
+    void untrustedRepliesNameTheOrigin() {
+        const QJsonObject reply =
+            errorReply(QStringLiteral("a"), Error{ErrorCode::Untrusted, QStringLiteral("m")},
+                       QStringLiteral("http://ha.lan:8123"));
+        const QJsonObject error = reply.value(QStringLiteral("error")).toObject();
+        QCOMPARE(error.value(QStringLiteral("code")).toString(), QStringLiteral("untrusted"));
+        QCOMPARE(error.value(QStringLiteral("message")).toString(), QStringLiteral("m"));
+        QCOMPARE(error.value(QStringLiteral("origin")).toString(), QStringLiteral("http://ha.lan:8123"));
+        QCOMPARE(reply.value(QStringLiteral("id")).toString(), QStringLiteral("a"));
+        // The plain reply has no origin.
+        QVERIFY(!errorReply(QStringLiteral("a"), Error{ErrorCode::Untrusted, QStringLiteral("m")})
+                     .value(QStringLiteral("error"))
+                     .toObject()
+                     .contains(QStringLiteral("origin")));
+    }
+
     void envelopeErrors() {
         const QString odd = QStringLiteral("odd");
         QVERIFY(!envelopeError(encodeReply(okReply(QStringLiteral("a"), {})), odd));
