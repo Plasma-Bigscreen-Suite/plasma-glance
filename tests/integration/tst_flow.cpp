@@ -436,7 +436,9 @@ private Q_SLOTS:
                     .toBool());
         // The clip is short: it may already have ended by the time get_state is asked. The player
         // can take more than the default five seconds to start in an instrumented build.
-        QTRY_VERIFY_WITH_TIMEOUT(server.requested.contains(QStringLiteral("/index.m3u8")), 30000);
+        const bool fetched =
+            QTest::qWaitFor([&] { return server.requested.contains(QStringLiteral("/index.m3u8")); }, 30000);
+        QVERIFY2(fetched, qPrintable(service.lines.join(QLatin1Char('\n'))));
         QTRY_COMPARE_WITH_TIMEOUT(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"),
                                   30000);
 
