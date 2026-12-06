@@ -440,6 +440,8 @@ bool SettingsController::apply(const QJsonObject &changes) {
 }
 
 void SettingsController::go(const QString &page, int item) {
+    // A message belongs to the page it was said on.
+    setMessage(QString());
     m_page = page;
     m_item = item;
     Q_EMIT itemsChanged();
@@ -460,6 +462,7 @@ bool SettingsController::key(int key, bool autoRepeat) {
     if (m_page == kSections) {
         if (delta != 0) {
             m_row = 0;
+            setMessage(QString());
             move(&m_section, delta, static_cast<int>(sectionList().size()));
             Q_EMIT rowsChanged();
         } else if (isOk(key) || key == Qt::Key_Right) {
@@ -566,8 +569,8 @@ void SettingsController::chooseItem() {
     if (m_page == kChoices) {
         const QJsonValue value =
             m_item == 0 ? settingsToJson(Settings()).value(key) : optionsOf(key).at(m_item - 1);
-        apply({{key, value}});
         go(kRows);
+        apply({{key, value}});
     } else if (m_page == kList) {
         const QStringList list = listValues();
         if (m_item == 0)
@@ -598,9 +601,9 @@ void SettingsController::ask(const QString &action, const QString &question, con
 void SettingsController::confirmed() {
     const QString key = currentRow()->key;
     if (m_confirmAction == QLatin1String("reset_all")) {
+        go(kRows);
         if (apply(settingsToJson(Settings())))
             setMessage(QStringLiteral("Every setting is back to its default"));
-        go(kRows);
         return;
     }
     QStringList list = listValues();
@@ -608,9 +611,9 @@ void SettingsController::confirmed() {
         list.removeAt(m_confirmItem - 1);
     else
         list.clear();
-    apply({{key, QJsonArray::fromStringList(list)}});
     // The cursor goes to the entry that took the removed one's place, else to the one before.
     go(kList, qMin(m_confirmItem, static_cast<int>(list.size())));
+    apply({{key, QJsonArray::fromStringList(list)}});
 }
 
 void SettingsController::run(const QString &action) {
@@ -692,8 +695,8 @@ bool SettingsController::submitText(const QString &text) {
     list.append(value);
     if (!apply({{currentRow()->key, QJsonArray::fromStringList(list)}}))
         return false;
-    setMessage(QStringLiteral("Added ") + value);
     go(kList, static_cast<int>(list.size()));
+    setMessage(QStringLiteral("Added ") + value);
     return true;
 }
 

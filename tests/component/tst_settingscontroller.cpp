@@ -321,6 +321,14 @@ private Q_SLOTS:
         QCOMPARE(f.model->page(), QStringLiteral("list"));
         QCOMPARE(f.model->item(), 1);
         QVERIFY(f.model->hint().contains(QStringLiteral("OK: remove")));
+        // A refusal is not left on the next page.
+        f.press(Qt::Key_Up);
+        f.press(Qt::Key_Return);
+        QVERIFY(!f.model->submitText(QStringLiteral("ftp://x")));
+        QVERIFY(!f.model->message().isEmpty());
+        f.press(Qt::Key_Escape);
+        QCOMPARE(f.model->message(), QString());
+        f.press(Qt::Key_Down);
         // Back from the entry adds nothing.
         f.press(Qt::Key_Up);
         f.press(Qt::Key_Return);
@@ -340,6 +348,8 @@ private Q_SLOTS:
         f.press(Qt::Key_Return);
         QCOMPARE(f.model->page(), QStringLiteral("confirm"));
         QCOMPARE(f.model->pageTitle(), QStringLiteral("Remove https://ha.lan:8123?"));
+        // The message of the last step is not shown with the question.
+        QCOMPARE(f.model->message(), QString());
         QVERIFY(f.model->pageHint().contains(QStringLiteral("Cancel is selected")));
         QCOMPARE(f.model->item(), 0);
         QCOMPARE(f.itemLabel(0), QStringLiteral("Cancel"));

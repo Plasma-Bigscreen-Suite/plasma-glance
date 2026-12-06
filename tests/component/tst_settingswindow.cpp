@@ -240,6 +240,8 @@ private Q_SLOTS:
         key(view, Qt::Key_Return);
         QCOMPARE(model->page(), QStringLiteral("confirm"));
         checkFocus(view);
+        // The earlier refusal is not shown with the question.
+        QCOMPARE(model->message(), QString());
         shoot(view, QStringLiteral("08-remove-confirm"));
         key(view, Qt::Key_Right);
         checkFocus(view);
