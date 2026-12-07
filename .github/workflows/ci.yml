@@ -25,7 +25,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@fix/report-newest-artifact
     with:
       container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
       env: |
@@ -75,7 +75,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    uses: shreyasajj/ci/.github/workflows/report.yml@fix/report-newest-artifact
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
@@ -85,7 +85,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@fix/report-newest-artifact
     with:
       initial-version: "0.1.0"
 
@@ -127,7 +127,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     permissions:
       contents: write
-    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    uses: shreyasajj/ci/.github/workflows/publish.yml@fix/report-newest-artifact
     with:
       version: ${{ needs.version.outputs.version }}
       tag: ${{ needs.version.outputs.tag }}
