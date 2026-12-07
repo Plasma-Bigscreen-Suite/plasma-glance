@@ -1,4 +1,6 @@
-# plasma-glance
+# Living Room Glance
+
+> **Independent project:** Living Room Glance is part of the [Living Room Suite](https://github.com/Plasma-Bigscreen-Suite), an unofficial, independent project for Linux television setups. It is not affiliated with or endorsed by KDE. Existing repository, release, package, command and service identifiers remain unchanged during the naming transition.
 
 Floating overlays, live cameras and fullscreen experiences for a KDE Plasma Bigscreen television.
 A notification in a corner, a doorbell camera that can be expanded to the whole screen, a grid of
@@ -7,7 +9,7 @@ fullscreen player.
 
 Glance is driven over D-Bus (`org.bigscreen.Glance`), by the `plasma-glance` command and by
 `plasma-glance://` links. It is part of the
-[Plasma Bigscreen Suite](https://github.com/Plasma-Bigscreen-Suite/plasma-bigscreen-suite); the
+[Living Room Suite](https://github.com/Plasma-Bigscreen-Suite/plasma-bigscreen-suite); the
 interface it implements is that repository's `docs/contracts.md` (sections 1, 2, 5, 6 and 9).
 
 ## Install
