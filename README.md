@@ -70,6 +70,8 @@ no update tries it again.
 ```
 
 This stops the service and removes everything above except `~/.config/plasma-glance`.
+If stopping an installed service or timer fails, the uninstaller reports the unit and keeps
+the installed files. Correct the user-service error and run the same command again.
 
 ### Updates
 
