@@ -359,6 +359,32 @@ private Q_SLOTS:
                  QStringList{QStringLiteral("0.2.0")});
     }
 
+    void uninstallKeepsFilesAfterStopFailure_data() {
+        QTest::addColumn<QString>("unit");
+        QTest::newRow("timer") << QStringLiteral("plasma-glance-update.timer");
+        QTest::newRow("service") << QStringLiteral("plasma-glance.service");
+    }
+
+    void uninstallKeepsFilesAfterStopFailure() {
+        QFETCH(QString, unit);
+        QCOMPARE(install(release()).exitCode, 0);
+        const QString script = s->data() + QStringLiteral("/current/share/plasma-glance/install.sh");
+        const QString stub = s->pathDir() + QStringLiteral("/systemctl");
+        QVERIFY(QFile::remove(stub));
+        QVERIFY(writeFile(
+            stub, "#!/bin/sh\ncase \"$*\" in *\"" + unit.toUtf8() + "\"*) exit 1 ;; esac\nexit 0\n", true));
+        const ScriptResult result = s->run(script, {QStringLiteral("--uninstall")});
+        QCOMPARE(result.exitCode, 1);
+        QVERIFY(result.err.contains(unit));
+        QVERIFY(QFile::exists(s->data()));
+        QVERIFY(QFile::exists(s->units() + QStringLiteral("/plasma-glance.service")));
+        QVERIFY(QFile::exists(script));
+        QVERIFY(
+            writeFile(stub, readFile(sourceDir() + QStringLiteral("/tests/fixtures/stubs/systemctl")), true));
+        QCOMPARE(s->run(script, {QStringLiteral("--uninstall")}).exitCode, 0);
+        QVERIFY(!QFile::exists(s->data()));
+    }
+
     void uninstallRemovesEverythingButConfig() {
         QCOMPARE(install(release()).exitCode, 0);
         writeFile(s->home() + QStringLiteral("/.config/plasma-glance/settings.json"), "{}");
@@ -366,8 +392,8 @@ private Q_SLOTS:
             s->run(s->data() + QStringLiteral("/current/share/plasma-glance/install.sh"),
                    {QStringLiteral("--uninstall")});
         QCOMPARE(result.exitCode, 0);
-        QVERIFY(s->logged(QStringLiteral(
-            "systemctl --user disable --now plasma-glance-update.timer plasma-glance.service")));
+        QVERIFY(s->logged(QStringLiteral("systemctl --user disable --now plasma-glance-update.timer")));
+        QVERIFY(s->logged(QStringLiteral("systemctl --user disable --now plasma-glance.service")));
         QVERIFY(!QFile::exists(s->data()));
         QVERIFY(!QFile::exists(s->units() + QStringLiteral("/plasma-glance.service")));
         QVERIFY(!QFile::exists(s->units() + QStringLiteral("/plasma-glance-update.timer")));

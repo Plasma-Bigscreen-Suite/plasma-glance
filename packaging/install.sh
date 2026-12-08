@@ -97,7 +97,11 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$uninstall" = 1 ]; then
-    systemctl --user disable --now plasma-glance-update.timer plasma-glance.service 2>/dev/null || true
+    for unit in plasma-glance-update.timer plasma-glance.service; do
+        if [ -f "$units/$unit" ] && ! systemctl --user disable --now "$unit"; then
+            fail "could not stop $unit; installed files were kept. Fix the user service error and retry --uninstall"
+        fi
+    done
     rm -f "$units/plasma-glance.service" "$units/plasma-glance-update.service" "$units/plasma-glance-update.timer" \
         "$dbus_dir/org.bigscreen.Glance.service" "$apps_dir/plasma-glance-url.desktop" "$apps_dir/plasma-glance.desktop" \
         "$bin/plasma-glance"
