@@ -13,6 +13,8 @@
 #include "settingsstore.h"
 #endif
 
+#include "geometry.h"
+
 #include <QStringList>
 
 namespace glance {
@@ -80,7 +82,8 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
     };
     registry.add(QStringLiteral("image"), picture);
     const ProviderFactory camera = [](const ShowSpec &spec, const ProviderContext &context, QObject *parent) {
-        return new CameraProvider(spec.content.cameras.value(0), !spec.muted, context, parent);
+        return new CameraProvider(spec.content.cameras.value(0), !spec.muted, context, parent,
+                                  followsPicture(spec));
     };
     registry.add(QStringLiteral("camera"), camera);
     const ProviderFactory cameras = [](const ShowSpec &spec, const ProviderContext &context,

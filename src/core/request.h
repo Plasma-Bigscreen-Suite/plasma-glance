@@ -111,6 +111,8 @@ struct Request {
     Command command = Command::GetState;
     ShowSpec show;
     QString overlayId;
+    // expand, minimize, dismiss: the overlay shown (or, for dismiss, also queued) with this key.
+    QString key;
     bool all = false;
     // A camera was named by entity only: Home Assistant has to resolve it (contracts, section 6).
     bool needsResolve = false;

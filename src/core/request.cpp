@@ -14,6 +14,12 @@ namespace glance {
 
 namespace {
 
+// The key of an overlay (contracts, section 2).
+const QRegularExpression &keyPattern() {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
+    return pattern;
+}
+
 // Overlay and experience ids (contracts, section 1).
 const QRegularExpression &idPattern() {
     static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9_.:-]{1,128}$"));
@@ -434,7 +440,8 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
         return error;
     const bool text =
         spec.content.type == QLatin1String("notification") || spec.content.type == QLatin1String("sensor");
-    static const QRegularExpression key(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
+    // Text is as tall as it needs; a camera takes the shape of its picture.
+    const bool ownShape = text || spec.content.type == QLatin1String("camera");
     spec.position = context.defaultPosition;
     spec.duration = context.defaultDuration;
     spec.pauseMedia = context.defaultPauseMedia;
@@ -449,7 +456,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.aspect = fields.choice(
         QStringLiteral("aspect"),
         {QStringLiteral("16:9"), QStringLiteral("4:3"), QStringLiteral("1:1"), QStringLiteral("auto")},
-        text ? QStringLiteral("auto") : spec.aspect);
+        ownShape ? QStringLiteral("auto") : spec.aspect);
     spec.margin = fields.integer(QStringLiteral("margin"), 0, 400, spec.margin);
     spec.radius = fields.integer(QStringLiteral("radius"), 0, 64, spec.radius);
     spec.opacity = fields.number(QStringLiteral("opacity"), 0.2, 1.0, spec.opacity);
@@ -461,7 +468,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.animation = fields.choice(QStringLiteral("animation"),
                                    {QStringLiteral("fade"), QStringLiteral("slide"), QStringLiteral("none")},
                                    spec.animation);
-    spec.key = fields.pattern(QStringLiteral("key"), false, key);
+    spec.key = fields.pattern(QStringLiteral("key"), false, keyPattern());
     checkPresentation(fields, spec, context);
     fields.finish();
     return fields.error();
@@ -480,6 +487,8 @@ std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Requ
         presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.last()));
     spec.position = QStringLiteral("center");
     spec.width = 0.5;
+    if (spec.content.type == QLatin1String("camera"))
+        spec.aspect = QStringLiteral("auto");
     spec.duration = 0;
     spec.muted = info->audio != QLatin1String("on");
     spec.pauseMedia =
@@ -546,8 +555,12 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context) {
         [[fallthrough]];
     case Command::Expand:
     case Command::Minimize:
+        if (fields.has(QStringLiteral("overlay_id")) && fields.has(QStringLiteral("key")))
+            fields.invalid(QStringLiteral("key"), QStringLiteral("cannot go with overlay_id"));
         if (fields.has(QStringLiteral("overlay_id")))
             result.request.overlayId = fields.pattern(QStringLiteral("overlay_id"), true, idPattern());
+        if (fields.has(QStringLiteral("key")))
+            result.request.key = fields.pattern(QStringLiteral("key"), true, keyPattern());
         [[fallthrough]];
     case Command::Toggle:
     case Command::GetState:

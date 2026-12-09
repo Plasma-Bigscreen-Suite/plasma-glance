@@ -1,5 +1,6 @@
 #include "cameraprovider.h"
 
+#include "geometry.h"
 #include "logging.h"
 #include "media/hlssource.h"
 #include "media/mediabackend.h"
@@ -12,15 +13,46 @@
 namespace glance {
 
 CameraProvider::CameraProvider(const Camera &camera, bool wantsSound, const ProviderContext &context,
-                               QObject *parent)
+                               QObject *parent, bool fitted)
     : ContentProvider(parent), m_camera(camera), m_wantsSound(wantsSound), m_context(context),
-      m_plan(camera.sources) {
+      m_plan(camera.sources), m_fitted(fitted) {
     m_retry.setSingleShot(true);
     connect(&m_retry, &QTimer::timeout, this, &CameraProvider::startCurrent);
-    connect(&m_frames, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-        if (m_sink)
-            m_sink->setVideoFrame(frame);
-    });
+    connect(&m_frames, &QVideoSink::videoFrameChanged, this, &CameraProvider::onPicture);
+}
+
+qint64 CameraProvider::now() const {
+    return m_context.clock ? m_context.clock() : 0;
+}
+
+void CameraProvider::onPicture(const QVideoFrame &frame) {
+    if (m_sink)
+        m_sink->setVideoFrame(frame);
+    if (!frame.isValid())
+        return;
+    m_lastPictureAt = now();
+    const QSize seen =
+        displaySize(frame.size(), frame.surfaceFormat().viewport(), static_cast<int>(frame.rotation()));
+    if (seen == m_pictureSize)
+        return;
+    m_pictureSize = seen;
+    Q_EMIT pictureSizeChanged();
+}
+
+void CameraProvider::setScreen(const QSize &screen, double overscan) {
+    Q_UNUSED(overscan);
+    m_screen = screen;
+    updateLayout();
+}
+
+void CameraProvider::updateLayout() {
+    const int height = m_fitted && !m_screen.isEmpty()
+                           ? cameraTitleHeight(m_screen, !m_camera.title.isEmpty(), m_presentation)
+                           : 0;
+    if (height == m_titleHeight)
+        return;
+    m_titleHeight = height;
+    Q_EMIT layoutChanged();
 }
 
 CameraProvider::~CameraProvider() {
@@ -41,7 +73,7 @@ void CameraProvider::setSink(QVideoSink *sink) {
 }
 
 void CameraProvider::start() {
-    m_startedAt = m_context.clock ? m_context.clock() : 0;
+    m_startedAt = m_lastPictureAt = now();
     if (!m_plan.current()) {
         setStatus(QStringLiteral("error"), QStringLiteral("The camera is not reachable"));
         return;
@@ -59,6 +91,8 @@ void CameraProvider::setPresentation(Presentation presentation) {
     m_muted = !(m_wantsSound && presentation == Presentation::Fullscreen);
     if (m_source)
         m_source->setMuted(m_muted);
+    m_presentation = presentation;
+    updateLayout();
 }
 
 QString CameraProvider::currentKind() const {
@@ -119,11 +153,19 @@ void CameraProvider::onFailed(const QString &reason) {
     if (refusals.contains(reason))
         ++m_roundRefusals;
     const int wait = m_plan.failed();
+    if (wait > 0 && now() - m_lastPictureAt >= kCameraGiveUpMs) {
+        // A whole round failed and nothing came for long: the camera is gone. Its overlay must not
+        // stay up for ever, also when it was shown until dismissed.
+        qCInfo(lcMedia) << "camera gave up";
+        setStatus(QStringLiteral("error"), QStringLiteral("The camera is not reachable"));
+        Q_EMIT gaveUp();
+        return;
+    }
     if (wait > 0) {
         // A whole round failed. Every URL refused, or the overlay has been up long enough for
         // signed URLs to run out: ask for new ones (the service decides whether it may).
-        const qint64 now = m_context.clock ? m_context.clock() : 0;
-        const bool expired = m_roundRefusals == m_roundFailures || now - m_startedAt >= kSignedUrlsSuspectMs;
+        const bool expired =
+            m_roundRefusals == m_roundFailures || now() - m_startedAt >= kSignedUrlsSuspectMs;
         m_roundFailures = m_roundRefusals = 0;
         if (expired)
             Q_EMIT sourcesExpired();

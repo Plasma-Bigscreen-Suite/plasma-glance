@@ -61,6 +61,9 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             m_provider = m_deps.providers->create(overlay->spec, m_deps.context, this);
             connect(m_provider, &ContentProvider::sourcesExpired, this,
                     [this, id = overlay->id] { Q_EMIT sourcesExpired(id); });
+            connect(m_provider, &ContentProvider::gaveUp, this,
+                    [this, id = overlay->id] { Q_EMIT contentGaveUp(id); });
+            connect(m_provider, &ContentProvider::pictureSizeChanged, this, &Presenter::refit);
             m_provider->setPresentation(overlay->presentation);
             m_provider->start();
             break;
@@ -112,18 +115,49 @@ void Presenter::configure(const Overlay &overlay, Presentation presentation) {
         m_attached = true;
     }
     const Settings &settings = m_deps.settings->settings();
-    // Text that is larger needs a taller card where the card is as tall as its text.
-    const Placement placement =
-        place(m_deps.window->screenSize(), overlay.spec, presentation, settings.overscan,
-              static_cast<int>(std::lround(m_provider->autoHeight() * settings.textScale)));
+    const Placement placement = placementOf(overlay.spec, presentation);
     const bool focused = presentation != Presentation::Passive;
     m_deps.surface->configure(window, placement, focused);
+    m_placedFor = m_provider;
+    m_placedSpec = overlay.spec;
+    m_placedPresentation = presentation;
+    m_placement = placement;
     m_provider->setScreen(m_deps.window->screenSize(), settings.overscan);
     m_provider->setPresentation(presentation);
     m_deps.window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion),
                               settings.textScale);
     if (m_mapped)
         logSurface(focused);
+}
+
+Placement Presenter::placementOf(const ShowSpec &spec, Presentation presentation) {
+    const Settings &settings = m_deps.settings->settings();
+    const QString entity =
+        spec.content.type == QLatin1String("camera") ? spec.content.cameras.value(0).entity : QString();
+    QSize picture = m_provider->pictureSize();
+    if (picture.isEmpty()) {
+        picture = m_pictures.value(entity);
+    } else if (!entity.isEmpty()) {
+        if (m_pictures.size() >= kRememberedPictures && !m_pictures.contains(entity))
+            m_pictures.clear();
+        m_pictures.insert(entity, picture);
+    }
+    // Text that is larger needs a taller card where the card is as tall as its text.
+    return place(m_deps.window->screenSize(), spec, presentation, settings.overscan,
+                 static_cast<int>(std::lround(m_provider->autoHeight() * settings.textScale)), picture);
+}
+
+void Presenter::refit() {
+    // Only once the surface was placed for this content; before that, configuring places it.
+    if (sender() != m_provider || m_placedFor != m_provider)
+        return;
+    const Placement placement = placementOf(m_placedSpec, m_placedPresentation);
+    if (placement == m_placement)
+        return;
+    m_placement = placement;
+    qCInfo(lcSurface) << "surface takes the shape of the picture";
+    m_deps.surface->configure(m_deps.window->window(), placement,
+                              m_placedPresentation != Presentation::Passive);
 }
 
 void Presenter::logSurface(bool exclusive) const {
