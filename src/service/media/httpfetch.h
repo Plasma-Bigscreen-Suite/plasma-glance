@@ -39,7 +39,7 @@ public:
     void stream(const QUrl &url, const QStringList &trustedOrigins, const FetchLimits &limits = {0, 0});
     // Stops without a signal.
     void abort();
-    bool running() const { return m_reply != nullptr; }
+    bool running() const;
 
 Q_SIGNALS:
     void response(const QByteArray &contentType);
