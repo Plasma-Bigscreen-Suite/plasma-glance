@@ -13,9 +13,9 @@ plasma-glance COMMAND [OPTIONS]
 | --- | --- |
 | `show` | exactly one of `--camera ENTITY`, `--image URL`, `--video URL`, `--notify TITLE`; then any of the show options below |
 | `open` | `ID` or `--experience ID` (required), then `--camera ENTITY` or `--params JSON` (the experience's `params` object, passed on unchanged and checked by Glance), `--mode interactive\|fullscreen` |
-| `expand` | `--overlay ID` |
-| `minimize` | `--overlay ID` |
-| `dismiss` | `--overlay ID`, `--all` |
+| `expand` | `--overlay ID` or `--key KEY` |
+| `minimize` | `--overlay ID` or `--key KEY` |
+| `dismiss` | `--overlay ID` or `--key KEY`, `--all` |
 | `toggle` | none |
 | `state` | none: prints the `get_state` reply |
 | `settings` | `--close` (optional): opens the settings window on the television, or closes it ([settings.md](settings.md)) |
@@ -52,6 +52,8 @@ Examples:
 plasma-glance show --notify "Washing machine" --message "The wash is done" --icon dialog-information
 plasma-glance show --image https://ha.example:8123/local/plan.png --position center --duration 60
 plasma-glance show --camera camera.front_door --mode interactive --key doorbell
+plasma-glance show --camera camera.front_door --key doorbell --duration 0   # until dismissed
+plasma-glance dismiss --key doorbell
 plasma-glance open --experience camera --camera camera.front_door
 plasma-glance open tv-controls
 plasma-glance open timer --mode interactive \
@@ -142,7 +144,7 @@ position for a few seconds (for as long as it is paused).
 | Object path | `/org/bigscreen/Glance` |
 | Method | `Execute(s request) -> s reply` |
 | Properties | `Protocol` (`u`, 1), `Version` (`s`), `State` (`s`: `idle`, `passive`, `interactive`, `fullscreen`) |
-| Signal | `StateChanged()` |
+| Signals | `StateChanged()`, `OverlayEvent(s event)` (below) |
 
 A request is a JSON object with a fresh `id` (1..128 characters) and a `command`:
 
@@ -159,6 +161,65 @@ accepts exactly that and nothing more. The command line offers a subset: sensor 
 available only through `Execute`.
 
 A request repeated with the same `id` returns the first reply and does nothing again.
+
+### Cameras and their shape
+
+A camera card takes the shape of the camera's own picture: a square or a tall camera gets a square
+or tall card, a wide one a wide card, and the whole picture is shown, never cropped or stretched.
+Its name sits in a strip below the picture. Until the first picture arrives the card is the usual
+16:9 one of the requested `width`; when the picture's size is known the card changes to it, keeping
+the corner it is anchored to. The card covers the area a 16:9 card of that `width` would (so a
+square camera is not smaller than a wide one), stays inside the overscan-safe margin, and never
+shows a picture at more than twice its own size. Glance remembers the shape of the last 32 cameras
+in memory, so a camera's next card opens in its shape at once. Fullscreen shows the whole picture
+with bars where its shape differs from the screen's. This is aspect `auto`, the default for camera
+content; an explicit `aspect` (`16:9`, `4:3`, `1:1`) keeps a fixed card with the picture fitted
+inside it.
+
+### Until dismissed
+
+`duration: 0` (`--duration 0`) keeps an overlay until it is dismissed: `dismiss` (by `overlay_id`
+or `key`), a `show` with its `key` that replaces it, `dismiss` with `all`, or Back while it has the
+keyboard (Back reaches Glance only while an overlay is interactive or fullscreen; a passive overlay
+takes no keys). Locking the session dismisses it. A camera that shows no picture for two minutes
+while all its sources keep failing gives up, and its overlay is dismissed with the reason `error`,
+also when it was shown until dismissed.
+
+`expand`, `minimize` and `dismiss` take `key` instead of `overlay_id` (not both): the overlay that
+was shown with that `key`. An unknown key answers `not_found`; `expand` and `minimize` of an
+overlay that waits in the queue answer `not_found` too, while `dismiss` removes it from the queue.
+
+### Overlay events
+
+`OverlayEvent(s event)` tells what happened to an overlay, as a JSON object, just before the
+`StateChanged()` of the same change:
+
+```json
+{"event": "dismissed", "overlay_id": "3fa1-4", "key": "doorbell", "content_type": "camera",
+ "presentation": "passive", "camera": "camera.front_door", "cameras": ["camera.front_door"],
+ "experience": null, "reason": "timeout"}
+```
+
+| `event` | When |
+| --- | --- |
+| `shown` | it came on screen: new, or next from the queue |
+| `updated` | a `show` with its `key` replaced its content in place (the same `overlay_id`) |
+| `expanded` | its presentation grew (passive to fullscreen with `expand`) |
+| `minimized` | its presentation shrank back (`minimize`, Back, `toggle`) |
+| `hidden` | an overlay of higher priority took the screen; it waits at the head of the queue (`reason` `preempted`) |
+| `dismissed` | it is gone, from the screen or from the queue |
+
+`reason` (only for `dismissed` and `hidden`, otherwise `null`): `timeout` (its duration ran out),
+`user` (Back, or a command from a person: the remote, voice, the command line, the quick menu, the
+end of a video), `command` (a command from an automation through Bigscreen Bridge), `locked` (the
+session was locked), `error` (its camera gave up), `preempted`. Every field is always present,
+`null` when it does not apply; `presentation` is the one after the event (for `dismissed`, the last
+one it had), `camera` is the entity of a single camera and `cameras` every camera entity shown.
+
+`get_state` also has `last_dismissed`: `null`, or the last `dismissed` event with `at` (UTC
+seconds), so a client that connects later can tell why the last overlay went away; and `features`,
+`["key_targets", "overlay_events"]`, by which a client tells a Glance that has `key` on `expand`,
+`minimize` and `dismiss` and the `OverlayEvent` signal from an older one.
 
 A second interface on the same object, `org.bigscreen.Glance.Local`, has two methods.
 `OpenSettings()` shows the settings window (or raises it), and answers the error

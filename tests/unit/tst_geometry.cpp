@@ -5,6 +5,25 @@
 
 using namespace glance;
 
+namespace {
+
+// A camera overlay as Home Assistant asks for it: no aspect, so the camera's own shape.
+ShowSpec cameraSpec(const QString &title = QStringLiteral("Front door")) {
+    ShowSpec spec;
+    spec.content.type = QStringLiteral("camera");
+    spec.content.cameras = {Camera{QStringLiteral("camera.front_door"), title, {}, 5}};
+    spec.aspect = QStringLiteral("auto");
+    return spec;
+}
+
+QRect safeArea(const QSize &screen, double overscan) {
+    const int x = qRound(overscan * screen.width());
+    const int y = qRound(overscan * screen.height());
+    return QRect(x, y, screen.width() - 2 * x, screen.height() - 2 * y);
+}
+
+} // namespace
+
 class GeometryTest : public QObject {
     Q_OBJECT
 
@@ -197,6 +216,120 @@ private Q_SLOTS:
                  QMargins(0, 100, 100, 0));
         QCOMPARE(place(QSize(1280, 720), spec, Presentation::Passive, 0.05, 0).margins,
                  QMargins(0, 33, 33, 0));
+    }
+    // What the owner saw: a square camera in a camera card. Before the fix the card was a fixed
+    // 16:9 frame (the picture a narrow square between bars, its name over its bottom sixth), and
+    // with aspect "auto" a camera, which has no text height, got a card one pixel tall.
+    void squareCameraFillsItsCard() {
+        const QSize screen(1920, 1080);
+        ShowSpec spec = cameraSpec(QString());
+        const Placement p = place(screen, spec, Presentation::Passive, 0.05, 0, QSize(1024, 1024));
+        QCOMPARE(p.size, QSize(404, 404));
+        // Not a line, and the same area as the 16:9 card of the same width (538x302).
+        QVERIFY(qAbs(p.size.width() * p.size.height() - 538 * 303) < 538 * 3);
+    }
+
+    void followsPictureOnlyForAutoCameras() {
+        QVERIFY(followsPicture(cameraSpec()));
+        ShowSpec fixed = cameraSpec();
+        fixed.aspect = QStringLiteral("16:9");
+        QVERIFY(!followsPicture(fixed));
+        ShowSpec text;
+        text.content.type = QStringLiteral("notification");
+        text.aspect = QStringLiteral("auto");
+        QVERIFY(!followsPicture(text));
+    }
+
+    void displaySizes() {
+        QCOMPARE(displaySize(QSize(640, 480), QRect(), 0), QSize(640, 480));
+        QCOMPARE(displaySize(QSize(640, 480), QRect(0, 0, 600, 480), 0), QSize(600, 480));
+        QCOMPARE(displaySize(QSize(640, 480), QRect(), 90), QSize(480, 640));
+        QCOMPARE(displaySize(QSize(640, 480), QRect(), 180), QSize(640, 480));
+        QCOMPARE(displaySize(QSize(640, 480), QRect(), 270), QSize(480, 640));
+        QCOMPARE(displaySize(QSize(640, 480), QRect(), -90), QSize(480, 640));
+    }
+
+    void titleStrip() {
+        QCOMPARE(cameraTitleHeight(QSize(1920, 1080), true, Presentation::Passive), 48);
+        QCOMPARE(cameraTitleHeight(QSize(1280, 720), true, Presentation::Interactive), 32);
+        QCOMPARE(cameraTitleHeight(QSize(1920, 1080), false, Presentation::Passive), 0);
+        QCOMPARE(cameraTitleHeight(QSize(1920, 1080), true, Presentation::Fullscreen), 0);
+    }
+
+    // Before the first picture: the 16:9 card of the requested width, as before.
+    void placeholderIsTheUsualCard() {
+        QCOMPARE(pictureBox(538, QSize(), QSize(1728, 972)), QSize(538, 303));
+        QCOMPARE(place(QSize(1920, 1080), cameraSpec(QString()), Presentation::Passive, 0.05, 0).size,
+                 QSize(538, 303));
+    }
+
+    void cameraShapes_data() {
+        QTest::addColumn<QSize>("screen");
+        QTest::addColumn<QSize>("picture");
+        QTest::addColumn<QString>("position");
+        QTest::addColumn<double>("width");
+        for (const QSize &screen : {QSize(1280, 720), QSize(1920, 1080)}) {
+            for (const QSize &picture : {QSize(1920, 1080), QSize(1024, 1024), QSize(640, 480),
+                                         QSize(480, 640), QSize(3840, 1080), QSize(1080, 1920)}) {
+                for (const QString &position : {QStringLiteral("top_right"), QStringLiteral("center")}) {
+                    for (const double width : {0.28, 0.5, 1.0}) {
+                        const QByteArray name = QByteArray::number(screen.height()) + "p " +
+                                                QByteArray::number(picture.width()) + "x" +
+                                                QByteArray::number(picture.height()) + " " +
+                                                position.toLatin1() + " " + QByteArray::number(width);
+                        QTest::newRow(name.constData()) << screen << picture << position << width;
+                    }
+                }
+            }
+        }
+    }
+
+    // The card has the picture's shape (to a pixel of rounding), stays inside the overscan-safe
+    // area, keeps the area a 16:9 card of that width would have unless it hits the edges, and the
+    // name is in a strip of its own.
+    void cameraShapes() {
+        QFETCH(QSize, screen);
+        QFETCH(QSize, picture);
+        QFETCH(QString, position);
+        QFETCH(double, width);
+        ShowSpec spec = cameraSpec();
+        spec.position = position;
+        spec.width = width;
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive}) {
+            const Placement p = place(screen, spec, presentation, 0.05, 0, picture);
+            const QRect rect = rectOf(screen, p);
+            QVERIFY2(safeArea(screen, 0.05).contains(rect), qPrintable(QStringLiteral("%1x%2 at %3,%4")
+                                                                           .arg(rect.width())
+                                                                           .arg(rect.height())
+                                                                           .arg(rect.x())
+                                                                           .arg(rect.y())));
+            const int strip = cameraTitleHeight(screen, true, presentation);
+            const QSize box(p.size.width(), p.size.height() - strip);
+            const double want = static_cast<double>(picture.width()) / picture.height();
+            const double got = static_cast<double>(box.width()) / box.height();
+            QVERIFY2(qAbs(got - want) / want < 0.01, qPrintable(QString::number(got)));
+            QVERIFY(box.width() <= picture.width() * kMaxPictureUpscale + 1);
+            const int requested = qMin(qRound(width * screen.width()), safeArea(screen, 0.05).width());
+            const double area = requested * (requested * 9.0 / 16.0);
+            const bool edge = box.width() >= safeArea(screen, 0.05).width() - 1 ||
+                              box.height() >= safeArea(screen, 0.05).height() - strip - 1;
+            QVERIFY(edge || qAbs(box.width() * box.height() - area) / area < 0.01);
+        }
+        // Fullscreen is the whole screen; the view puts bars around the picture.
+        QCOMPARE(place(screen, spec, Presentation::Fullscreen, 0.05, 0, picture).size, screen);
+    }
+
+    void tinyPictureIsNotBlownUp() {
+        QCOMPARE(pictureBox(538, QSize(160, 120), QSize(1728, 972)), QSize(320, 240));
+        // A thin strip of a picture still gets a card at least a pixel wide and tall.
+        QCOMPARE(pictureBox(538, QSize(4000, 1), QSize(1728, 972)), QSize(1728, 1));
+    }
+
+    void fixedAspectCameraKeepsItsFrame() {
+        ShowSpec spec = cameraSpec();
+        spec.aspect = QStringLiteral("16:9");
+        QCOMPARE(place(QSize(1920, 1080), spec, Presentation::Passive, 0.05, 0, QSize(1024, 1024)).size,
+                 QSize(538, 303));
     }
 };
 

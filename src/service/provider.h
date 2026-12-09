@@ -44,6 +44,9 @@ public:
         Q_UNUSED(screen);
         Q_UNUSED(overscan);
     }
+    // The size the content's picture is seen at, for a card that takes its shape; invalid until
+    // the first picture, and for content without one.
+    virtual QSize pictureSize() const { return {}; }
     // A key press on a focused overlay; true when consumed.
     virtual bool handleKey(int key) {
         Q_UNUSED(key);
@@ -59,6 +62,10 @@ Q_SIGNALS:
     void statusChanged();
     // The content's signed URLs look expired: Home Assistant should be asked for new ones.
     void sourcesExpired();
+    // pictureSize() changed.
+    void pictureSizeChanged();
+    // The content stopped trying: nothing it could show came for too long. The overlay goes away.
+    void gaveUp();
 
 protected:
     void setStatus(const QString &status, const QString &errorText = QString());

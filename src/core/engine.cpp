@@ -221,6 +221,18 @@ Outcome Engine::toggle(Origin origin) {
     return expand(QString(), origin);
 }
 
+QString Engine::idOfKey(const QString &key) const {
+    if (key.isEmpty())
+        return {};
+    if (m_active && m_active->spec.key == key)
+        return m_active->id;
+    for (const Overlay &queued : m_queue) {
+        if (queued.spec.key == key)
+            return queued.id;
+    }
+    return {};
+}
+
 bool Engine::expire() {
     if (!m_active || msUntilExpiry() != 0)
         return false;

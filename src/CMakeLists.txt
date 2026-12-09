@@ -1,6 +1,7 @@
 # Logic without GUI or I/O.
 add_library(glance_core STATIC
     core/engine.cpp
+    core/events.cpp
     core/experiences.cpp
     core/cards.cpp
     core/controls.cpp

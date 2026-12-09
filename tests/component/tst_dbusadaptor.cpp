@@ -16,9 +16,20 @@ class Listener : public QObject {
 public:
     QStringList changedStates;
     int stateChanged = 0;
+    // OverlayEvent payloads and, in one list with StateChanged, the order they came in.
+    QList<QJsonObject> events;
+    QStringList order;
 
 public Q_SLOTS:
-    void onStateChanged() { ++stateChanged; }
+    void onStateChanged() {
+        ++stateChanged;
+        order.append(QStringLiteral("StateChanged"));
+    }
+    void onOverlayEvent(const QString &event) {
+        events.append(QJsonDocument::fromJson(event.toUtf8()).object());
+        order.append(QStringLiteral("OverlayEvent ") +
+                     events.last().value(QStringLiteral("event")).toString());
+    }
     void onProperties(const QString &interface, const QVariantMap &changed, const QStringList &) {
         if (interface == QLatin1String(glance::kGlanceService))
             changedStates.append(changed.value(QStringLiteral("State")).toString());
@@ -127,6 +138,38 @@ private Q_SLOTS:
         QCOMPARE(busProperty(client, QStringLiteral("State")).toString(), QStringLiteral("passive"));
         // A person on the client connection sent it.
         QCOMPARE(h->service->engine().active()->person, true);
+    }
+
+    // Home Assistant follows the doorbell overlay: shown, expanded, dismissed by its key, each event
+    // before the StateChanged of the same change.
+    void overlayEventsOnTheBus() {
+        Listener listener;
+        QVERIFY(client.connect(QLatin1String(glance::kGlanceService), QLatin1String(glance::kGlancePath),
+                               QLatin1String(glance::kGlanceService), QStringLiteral("StateChanged"),
+                               &listener, SLOT(onStateChanged())));
+        QVERIFY(client.connect(QLatin1String(glance::kGlanceService), QLatin1String(glance::kGlancePath),
+                               QLatin1String(glance::kGlanceService), QStringLiteral("OverlayEvent"),
+                               &listener, SLOT(onOverlayEvent(QString))));
+        execute(client, QJsonDocument(
+                            notify(QStringLiteral("a"), {{QStringLiteral("key"), QStringLiteral("doorbell")},
+                                                         {QStringLiteral("duration"), 0}}))
+                            .toJson());
+        execute(client, QJsonDocument(command(QStringLiteral("b"), QStringLiteral("expand"),
+                                              {{QStringLiteral("key"), QStringLiteral("doorbell")}}))
+                            .toJson());
+        execute(client, QJsonDocument(command(QStringLiteral("c"), QStringLiteral("dismiss"),
+                                              {{QStringLiteral("key"), QStringLiteral("doorbell")}}))
+                            .toJson());
+        QTRY_COMPARE(listener.order,
+                     (QStringList{QStringLiteral("OverlayEvent shown"), QStringLiteral("StateChanged"),
+                                  QStringLiteral("OverlayEvent expanded"), QStringLiteral("StateChanged"),
+                                  QStringLiteral("OverlayEvent dismissed"), QStringLiteral("StateChanged")}));
+        const QJsonObject dismissed = listener.events.last();
+        QCOMPARE(dismissed.value(QStringLiteral("overlay_id")).toString(), QStringLiteral("t-1"));
+        QCOMPARE(dismissed.value(QStringLiteral("key")).toString(), QStringLiteral("doorbell"));
+        QCOMPARE(dismissed.value(QStringLiteral("presentation")).toString(), QStringLiteral("fullscreen"));
+        // The client is not the bridge: a person's command.
+        QCOMPARE(dismissed.value(QStringLiteral("reason")).toString(), QStringLiteral("user"));
     }
 
     void oversizedRequestHasEmptyId() {

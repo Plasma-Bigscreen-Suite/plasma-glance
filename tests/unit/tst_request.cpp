@@ -187,7 +187,8 @@ private Q_SLOTS:
         QCOMPARE(spec.presentation, Presentation::Passive);
         QCOMPARE(spec.position, QStringLiteral("top_right"));
         QCOMPARE(spec.width, 0.28);
-        QCOMPARE(spec.aspect, QStringLiteral("16:9"));
+        // A camera takes the shape of its own picture unless the request fixes an aspect.
+        QCOMPARE(spec.aspect, QStringLiteral("auto"));
         QCOMPARE(spec.margin, -1);
         QCOMPARE(spec.duration, 30);
         QCOMPARE(spec.priority, 50);
@@ -198,6 +199,67 @@ private Q_SLOTS:
         QVERIFY(!result.request.needsResolve);
         QVERIFY(result.request.arguments.contains(QStringLiteral("content")));
         QVERIFY(!result.request.arguments.contains(QStringLiteral("id")));
+    }
+
+    void cameraAspect() {
+        ParseResult result =
+            parse(show(cameraContent(), {{QStringLiteral("aspect"), QStringLiteral("16:9")}}));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.aspect, QStringLiteral("16:9"));
+        result = parse(show(QJsonObject{{QStringLiteral("type"), QStringLiteral("image")},
+                                        {QStringLiteral("url"), kHa + QStringLiteral("/i.jpg")}}));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.aspect, QStringLiteral("16:9"));
+        QJsonObject camera = cameraContent();
+        camera.remove(QStringLiteral("type"));
+        result = parse(open(QStringLiteral("camera"), camera));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.aspect, QStringLiteral("auto"));
+        result = parse(open(QStringLiteral("image"),
+                            QJsonObject{{QStringLiteral("url"), kHa + QStringLiteral("/i.jpg")}}));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.aspect, QStringLiteral("16:9"));
+    }
+
+    // An automation names "the doorbell overlay" by the key it showed it with.
+    void targetsByKey_data() {
+        QTest::addColumn<QString>("command");
+        QTest::newRow("expand") << "expand";
+        QTest::newRow("minimize") << "minimize";
+        QTest::newRow("dismiss") << "dismiss";
+    }
+
+    void targetsByKey() {
+        QFETCH(QString, command);
+        const ParseContext context{{kHa}, &m_registry};
+        ParseResult result = parseRequest(
+            QStringLiteral(R"({"id":"a","command":"%1","key":"doorbell"})").arg(command).toUtf8(), context);
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.key, QStringLiteral("doorbell"));
+        QVERIFY(result.request.overlayId.isEmpty());
+
+        result =
+            parseRequest(QStringLiteral(R"({"id":"a","command":"%1","key":"doorbell","overlay_id":"g-1"})")
+                             .arg(command)
+                             .toUtf8(),
+                         context);
+        QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
+        QCOMPARE(result.error->message, QStringLiteral("key cannot go with overlay_id"));
+
+        for (const QByteArray &bad : {QByteArray(R"("Door")"), QByteArray(R"("")"), QByteArray("1"),
+                                      QByteArray("\"") + QByteArray(65, 'a') + QByteArray("\"")}) {
+            result = parseRequest(QStringLiteral(R"({"id":"a","command":"%1","key":%2})")
+                                      .arg(command, QString::fromUtf8(bad))
+                                      .toUtf8(),
+                                  context);
+            QVERIFY2(result.error && result.error->code == ErrorCode::InvalidRequest, bad.constData());
+        }
+    }
+
+    void keyIsNotForToggle() {
+        const ParseResult result = parseRequest(R"({"id":"a","command":"toggle","key":"doorbell"})",
+                                                ParseContext{{kHa}, &m_registry});
+        QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
     }
 
     void showDefaultsComeFromTheSettings() {
