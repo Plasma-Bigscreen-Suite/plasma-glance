@@ -27,8 +27,39 @@ double referenceScale(const QSize &screen) {
     return screen.height() > 0 ? static_cast<double>(screen.height()) / kReferenceHeight : 1.0;
 }
 
+bool sidePanel(const Content &content) {
+    return content.type == QLatin1String("tv-controls");
+}
+
+MenuLayout menuLayout(const QSize &screen, double overscan) {
+    const double scale = referenceScale(screen);
+    MenuLayout layout;
+    layout.scale = scale;
+    layout.padding = round(MenuMetrics::padding * scale);
+    layout.headerHeight = round(MenuMetrics::headerHeight * scale);
+    layout.footerHeight = round(MenuMetrics::footerHeight * scale);
+    layout.spacing = round(MenuMetrics::spacing * scale);
+    layout.tileWidth = round(MenuMetrics::tileWidth * scale);
+    layout.tileHeight = round(MenuMetrics::tileHeight * scale);
+    layout.gap = round(MenuMetrics::gap * scale);
+    const int marginX = round(overscan * screen.width());
+    const int marginY = round(overscan * screen.height());
+    const int width =
+        2 * layout.padding + layout.columns * layout.tileWidth + (layout.columns - 1) * layout.gap;
+    layout.panel = QRect(marginX, marginY, qMin(width, qMax(1, screen.width() - 2 * marginX)),
+                         qMax(1, screen.height() - 2 * marginY));
+    const int room = layout.panel.height() - 2 * layout.padding - layout.headerHeight - layout.footerHeight -
+                     2 * layout.spacing;
+    layout.rowsFit = qMax(0, (room + layout.gap) / qMax(1, layout.tileHeight + layout.gap));
+    return layout;
+}
+
 Placement place(const QSize &screen, const ShowSpec &spec, Presentation presentation, double overscan,
                 int autoHeight) {
+    if (sidePanel(spec.content)) {
+        const QRect panel = menuLayout(screen, overscan).panel;
+        return {Qt::TopEdge | Qt::LeftEdge, QMargins(panel.x(), panel.y(), 0, 0), panel.size()};
+    }
     if (presentation == Presentation::Fullscreen) {
         return {Qt::TopEdge | Qt::BottomEdge | Qt::LeftEdge | Qt::RightEdge, QMargins(), screen};
     }

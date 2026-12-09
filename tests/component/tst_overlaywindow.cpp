@@ -90,6 +90,10 @@ private Q_SLOTS:
         QCOMPARE(model.opacity(), 1.0);
         QCOMPARE(model.motionMs(), 0);
         QVERIFY(model.fullscreen());
+        // The quick menu stays a rounded side panel.
+        spec.content.type = QStringLiteral("tv-controls");
+        model.set(spec, Presentation::Fullscreen, 200, 1.0, 1.0);
+        QCOMPARE(model.radius(), 12);
     }
 
     void contentReachesTheView() {
@@ -150,7 +154,9 @@ private Q_SLOTS:
             {QStringLiteral("camera"), QStringLiteral("CameraView.qml")},
             {QStringLiteral("cameras"), QStringLiteral("CamerasView.qml")},
             {QStringLiteral("video"), QStringLiteral("VideoView.qml")},
-            {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")}};
+            {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")},
+            {QStringLiteral("timer"), QStringLiteral("TimerView.qml")},
+            {QStringLiteral("weather"), QStringLiteral("WeatherView.qml")}};
         for (const auto &[type, view] : types) {
             ShowSpec spec;
             spec.content.type = type;
@@ -204,6 +210,21 @@ private Q_SLOTS:
         icons->requestPixmap(QStringLiteral("no-such-icon-anywhere"), &size, QSize());
         // Without an icon theme the pixmap is empty; the size is reported either way.
         QVERIFY(size.width() == 0 || size.width() == 64);
+        // name@rrggbb: one colour wherever the icon (or the disc that stands in for it) is drawn.
+        const QPixmap tinted =
+            icons->requestPixmap(QStringLiteral("no-such-icon-anywhere@ff0000"), &size, QSize(32, 32));
+        const QImage image = tinted.toImage().convertToFormat(QImage::Format_ARGB32);
+        int drawn = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                if (pixel.alpha() < 128)
+                    continue;
+                ++drawn;
+                QVERIFY(pixel.red() >= 250 && pixel.green() <= 5 && pixel.blue() <= 5);
+            }
+        }
+        QVERIFY(image.isNull() || drawn > 0);
     }
 
     void keys() {

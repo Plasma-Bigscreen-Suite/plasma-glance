@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTest>
 
 using namespace glance;
@@ -295,29 +296,153 @@ private Q_SLOTS:
             0.0);
     }
 
-    void moveFocusClampsAndKeepsColumn() {
-        const QList<ControlRow> rows = buildControls(full());
-        // playback 4, volume 3, apps 2, cameras 1, ambient 1
-        Focus focus;
-        focus = moveFocus(rows, focus, Qt::Key_Up);
-        QCOMPARE(focus, (Focus{0, 0}));
-        focus = moveFocus(rows, focus, Qt::Key_Left);
-        QCOMPARE(focus, (Focus{0, 0}));
-        for (int i = 0; i < 6; ++i)
-            focus = moveFocus(rows, focus, Qt::Key_Right);
-        QCOMPARE(focus, (Focus{0, 3}));
-        focus = moveFocus(rows, focus, Qt::Key_Down);
-        QCOMPARE(focus, (Focus{1, 2}));
-        focus = moveFocus(rows, focus, Qt::Key_Down);
-        QCOMPARE(focus, (Focus{2, 1}));
-        focus = moveFocus(rows, focus, Qt::Key_Return);
-        QCOMPARE(focus, (Focus{2, 1}));
-        for (int i = 0; i < 6; ++i)
-            focus = moveFocus(rows, focus, Qt::Key_Down);
-        QCOMPARE(focus, (Focus{4, 0}));
-        // A focus left over from rows that changed is brought back inside.
-        QCOMPARE(moveFocus(rows, Focus{9, 9}, Qt::Key_A), (Focus{4, 0}));
-        QCOMPARE(moveFocus({}, Focus{2, 2}, Qt::Key_Down), (Focus{0, 0}));
+    // The first level: seven tiles in a fixed order, so the page never changes shape.
+    void menuFirstLevel() {
+        const QList<MenuTile> menu = buildMenu(full());
+        QStringList ids;
+        QStringList labels;
+        for (const MenuTile &tile : menu) {
+            ids.append(tile.item.id);
+            labels.append(tile.item.label);
+            QVERIFY2(tile.item.enabled, qPrintable(tile.item.id));
+            QVERIFY(!tile.item.icon.isEmpty());
+        }
+        QCOMPARE(ids, (QStringList{QStringLiteral("playpause"), QStringLiteral("mute"),
+                                   QStringLiteral("group:playback"), QStringLiteral("group:volume"),
+                                   QStringLiteral("group:apps"), QStringLiteral("group:cameras"),
+                                   QStringLiteral("ambient")}));
+        QCOMPARE(labels,
+                 (QStringList{QStringLiteral("Pause"), QStringLiteral("Mute"), QStringLiteral("Playback"),
+                              QStringLiteral("Volume"), QStringLiteral("Apps"), QStringLiteral("Cameras"),
+                              QStringLiteral("Screensaver")}));
+        QCOMPARE(menu.size(), kMenuTiles);
+        QVERIFY(!menu.at(0).group());
+        QVERIFY(menu.at(2).group());
+        // The second levels hold every action of the inventory.
+        const auto childIds = [&menu](int index) {
+            QStringList ids;
+            for (const ControlItem &child : menu.at(index).children)
+                ids.append(child.id);
+            return ids;
+        };
+        QCOMPARE(childIds(2), (QStringList{QStringLiteral("back"), QStringLiteral("forward"),
+                                           QStringLiteral("playpause"), QStringLiteral("stop")}));
+        QCOMPARE(childIds(3), (QStringList{QStringLiteral("volume_down"), QStringLiteral("volume_up"),
+                                           QStringLiteral("mute")}));
+        QCOMPARE(childIds(4), (QStringList{QStringLiteral("app:stremio"), QStringLiteral("app:flimmer")}));
+        QVERIFY(menu.at(4).children.first().active);
+        QCOMPARE(childIds(5), QStringList{QStringLiteral("camera:camera.front_door")});
+        // The screensaver tile does what the inventory's item does.
+        QCOMPARE(actionFor(full(), menu.at(6).item.id).kind, ControlAction::AmbientStart);
+        // A group is not an action of its own.
+        QCOMPARE(actionFor(full(), QStringLiteral("group:volume")).kind, ControlAction::None);
+    }
+
+    // Nothing reachable: every tile says why, and a group gives its tiles' reason.
+    void menuWithoutBridge() {
+        ControlsInput input;
+        const QList<MenuTile> menu = buildMenu(input);
+        QCOMPARE(menu.size(), kMenuTiles);
+        for (const MenuTile &tile : menu) {
+            QVERIFY2(!tile.item.enabled, qPrintable(tile.item.id));
+            QVERIFY(!tile.item.reason.isEmpty());
+        }
+        QCOMPARE(menu.at(2).item.reason, QStringLiteral("Bigscreen Bridge is not running"));
+        QCOMPARE(menu.at(4).item.reason, QStringLiteral("Bigscreen Bridge is not running"));
+        QVERIFY(menu.at(4).children.isEmpty());
+        QCOMPARE(menu.at(5).item.reason, QStringLiteral("No cameras are set up"));
+        QCOMPARE(menu.at(6).item.reason, QStringLiteral("Plasma Ambient is not installed"));
+        QCOMPARE(firstEnabled(menu.at(5).children), 0);
+
+        input.bridgePresent = true;
+        QCOMPARE(buildMenu(input).at(4).item.reason, QStringLiteral("Needs a newer Bigscreen Bridge"));
+        input.bridgeControl = true;
+        QCOMPARE(buildMenu(input).at(4).item.reason, QStringLiteral("No applications are known"));
+        // A group with one enabled tile is enabled.
+        input.ambientPresent = true;
+        input.snapshot = snapshot();
+        QJsonObject audio = input.snapshot.value(QStringLiteral("audio")).toObject();
+        audio.insert(QStringLiteral("capabilities"), QJsonArray{QStringLiteral("mute")});
+        input.snapshot.insert(QStringLiteral("audio"), audio);
+        const QList<MenuTile> partly = buildMenu(input);
+        QVERIFY(partly.at(3).item.enabled);
+        QCOMPARE(firstEnabled(partly.at(3).children), 2);
+    }
+
+    // Opening focuses a useful tile: the first enabled one.
+    void firstEnabledTile() {
+        QList<MenuTile> menu = buildMenu(full());
+        QList<ControlItem> items;
+        for (const MenuTile &tile : menu)
+            items.append(tile.item);
+        QCOMPARE(firstEnabled(items), 0);
+        ControlsInput input;
+        input.ambientPresent = true;
+        items.clear();
+        for (const MenuTile &tile : buildMenu(input))
+            items.append(tile.item);
+        QCOMPARE(firstEnabled(items), 6);
+        QCOMPARE(firstEnabled({}), 0);
+    }
+
+    // Seven tiles in two columns: rows of two, two, two, one.
+    void gridMovesAndStopsAtEdges() {
+        const int count = kMenuTiles;
+        const int columns = kMenuColumns;
+        GridFocus focus;
+        QCOMPARE(moveGridFocus(count, columns, focus, Qt::Key_Up), (GridFocus{0, 0}));
+        QCOMPARE(moveGridFocus(count, columns, focus, Qt::Key_Left), (GridFocus{0, 0}));
+        focus = moveGridFocus(count, columns, focus, Qt::Key_Right);
+        QCOMPARE(focus, (GridFocus{0, 1}));
+        QCOMPARE(gridIndex(count, columns, focus), 1);
+        // No wrapping at the right edge.
+        QCOMPARE(moveGridFocus(count, columns, focus, Qt::Key_Right), (GridFocus{0, 1}));
+        focus = moveGridFocus(count, columns, focus, Qt::Key_Down);
+        focus = moveGridFocus(count, columns, focus, Qt::Key_Down);
+        QCOMPARE(gridIndex(count, columns, focus), 5);
+        // Down to the short last row: its only tile, and the column is remembered.
+        focus = moveGridFocus(count, columns, focus, Qt::Key_Down);
+        QCOMPARE(focus, (GridFocus{3, 1}));
+        QCOMPARE(gridIndex(count, columns, focus), 6);
+        QCOMPARE(moveGridFocus(count, columns, focus, Qt::Key_Down), focus);
+        focus = moveGridFocus(count, columns, focus, Qt::Key_Up);
+        QCOMPARE(gridIndex(count, columns, focus), 5);
+        // On the short row, Right goes nowhere and Left stops at the edge.
+        focus = moveGridFocus(count, columns, GridFocus{3, 1}, Qt::Key_Right);
+        QCOMPARE(focus, (GridFocus{3, 0}));
+        QCOMPARE(moveGridFocus(count, columns, GridFocus{3, 1}, Qt::Key_Left), (GridFocus{3, 0}));
+        // Every tile is reachable, none is skipped: a walk visits all seven.
+        QSet<int> seen;
+        focus = GridFocus();
+        for (int row = 0; row < 4; ++row) {
+            seen.insert(gridIndex(count, columns, focus));
+            seen.insert(gridIndex(count, columns, moveGridFocus(count, columns, focus, Qt::Key_Right)));
+            focus = moveGridFocus(count, columns, focus, Qt::Key_Down);
+        }
+        QCOMPARE(seen.size(), count);
+        // Other keys keep it; a focus outside a grid that shrank comes back inside.
+        QCOMPARE(moveGridFocus(count, columns, GridFocus{1, 1}, Qt::Key_Return), (GridFocus{1, 1}));
+        QCOMPARE(moveGridFocus(3, columns, GridFocus{9, 9}, Qt::Key_A), (GridFocus{1, 1}));
+        QCOMPARE(gridIndex(3, columns, GridFocus{1, 1}), 2);
+        QCOMPARE(gridIndex(3, columns, GridFocus{-4, -4}), 0);
+        QCOMPARE(moveGridFocus(0, columns, GridFocus{2, 2}, Qt::Key_Down), GridFocus());
+        QCOMPARE(gridIndex(0, columns, GridFocus{2, 2}), 0);
+        QCOMPARE(gridFocusAt(columns, 5), (GridFocus{2, 1}));
+        QCOMPARE(gridFocusAt(columns, 6), (GridFocus{3, 0}));
+    }
+
+    void visibleRowsFollowTheFocus() {
+        // Everything fits: always from the top.
+        QCOMPARE(firstVisibleRow(4, 6, 3, 2), 0);
+        QCOMPARE(firstVisibleRow(4, 0, 3, 2), 0);
+        // Ten rows, four visible.
+        QCOMPARE(firstVisibleRow(10, 4, 0, 0), 0);
+        QCOMPARE(firstVisibleRow(10, 4, 3, 0), 0);
+        QCOMPARE(firstVisibleRow(10, 4, 4, 0), 1);
+        QCOMPARE(firstVisibleRow(10, 4, 9, 1), 6);
+        QCOMPARE(firstVisibleRow(10, 4, 5, 6), 5);
+        QCOMPARE(firstVisibleRow(10, 4, 7, 6), 6);
+        QCOMPARE(firstVisibleRow(10, 4, 7, 99), 6);
     }
 
     void nowPlaying_data() {

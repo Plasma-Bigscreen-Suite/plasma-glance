@@ -70,6 +70,20 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
     if (m_locked && refusedWhileLocked(spec.content))
         return fail(ErrorCode::Locked, QStringLiteral("the session is locked"));
 
+    // An experience that is already shown or waiting is not opened a second time: a remote button
+    // pressed twice opens one menu, not two. A show with a key replaces in place instead (below).
+    if (!spec.content.experience.isEmpty() && spec.key.isEmpty()) {
+        if (m_active && m_active->spec.content == spec.content) {
+            if (origin == Origin::Person)
+                m_active->person = true;
+            return ok({{QStringLiteral("overlay_id"), m_active->id}});
+        }
+        for (const Overlay &queued : std::as_const(m_queue)) {
+            if (queued.spec.content == spec.content)
+                return ok({{QStringLiteral("overlay_id"), queued.id}});
+        }
+    }
+
     if (!spec.key.isEmpty()) {
         if (m_active && m_active->key() == spec.key) {
             Overlay replaced = *m_active;

@@ -1,4 +1,5 @@
-// image://icon/<name>: a freedesktop icon from the current theme, for every view. A name the theme
+// image://icon/<name>: a freedesktop icon from the current theme, for every view;
+// image://icon/<name>@<rrggbb> draws it in that one colour. A name the theme
 // does not have falls back to a generic icon, and without any icon theme to a drawn disc, so a
 // missing icon never leaves a hole.
 #pragma once

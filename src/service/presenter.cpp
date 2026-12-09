@@ -118,6 +118,7 @@ void Presenter::configure(const Overlay &overlay, Presentation presentation) {
               static_cast<int>(std::lround(m_provider->autoHeight() * settings.textScale)));
     const bool focused = presentation != Presentation::Passive;
     m_deps.surface->configure(window, placement, focused);
+    m_provider->setScreen(m_deps.window->screenSize(), settings.overscan);
     m_provider->setPresentation(presentation);
     m_deps.window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion),
                               settings.textScale);
