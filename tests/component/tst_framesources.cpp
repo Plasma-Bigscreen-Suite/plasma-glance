@@ -196,6 +196,55 @@ private Q_SLOTS:
         QVERIFY(!backend.playing);
     }
 
+    // A stream whose playback stops moving after its first picture (a camera or server that no
+    // longer answers; the player itself reports nothing) fails, so the next source is tried. One
+    // that moves on does not.
+    void hlsStallAfterFirstFrameTimesOut() {
+        FakeMediaBackend backend;
+        HlsSource source(&backend, QUrl(QStringLiteral("http://127.0.0.1:1/index.m3u8")), true, 60000);
+        source.setStallTimeout(1000);
+        QVideoSink sink;
+        QSignalSpy failed(&source, &FrameSource::failed);
+        source.start(&sink);
+        backend.deliver();
+        for (int i = 1; i <= 8; ++i) {
+            QTest::qWait(200);
+            Q_EMIT backend.progress(i * 200, 0);
+        }
+        QCOMPARE(failed.size(), 0);
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("timeout"));
+        QVERIFY(!backend.playing);
+    }
+
+    // Before the first picture the first-picture limit applies, whatever the player reports.
+    void hlsProgressBeforeFirstFrameKeepsItsLimit() {
+        FakeMediaBackend backend;
+        HlsSource source(&backend, QUrl(QStringLiteral("http://127.0.0.1:1/index.m3u8")), true, 300);
+        source.setStallTimeout(60000);
+        QVideoSink sink;
+        QSignalSpy failed(&source, &FrameSource::failed);
+        source.start(&sink);
+        Q_EMIT backend.progress(0, 0);
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("timeout"));
+    }
+
+    // The player reports its position as it stops: a stopped source stays quiet.
+    void hlsStoppedSourceStaysQuiet() {
+        FakeMediaBackend backend;
+        HlsSource source(&backend, QUrl(QStringLiteral("http://127.0.0.1:1/index.m3u8")), true, 60000);
+        source.setStallTimeout(100);
+        QVideoSink sink;
+        QSignalSpy failed(&source, &FrameSource::failed);
+        source.start(&sink);
+        backend.deliver();
+        source.stop();
+        Q_EMIT backend.progress(0, 0);
+        QTest::qWait(500);
+        QCOMPARE(failed.size(), 0);
+    }
+
     void hlsBackendErrorAndEnd() {
         FakeMediaBackend backend;
         HlsSource source(&backend, QUrl(QStringLiteral("http://127.0.0.1:1/index.m3u8")), false);
