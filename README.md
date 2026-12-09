@@ -175,3 +175,17 @@ sh ci/package.sh 0.0.0
 ```
 
 See [AGENTS.md](AGENTS.md) for the rules the code follows.
+
+### Standard settings editor pilot
+
+The settings text-entry field uses Qt Quick Controls' Basic TextField for its placeholder and
+accessible editable-text interface. The existing SettingsController still owns remote key
+routing, Save/Cancel, text validation, focus return and when the on-screen keyboard opens. The
+surrounding TV focus outline, scale and overscan layout remain application-owned. Qt Quick
+Controls 2 is a required Qt module, resolved during CMake configuration; no KDE Frameworks or
+new shared service is introduced.
+
+This is the first control migration for audit finding LRS-12. It does not replace every custom
+settings delegate or establish runtime/accessibility parity for Ambient, Assist, Remote or
+Couchside. Validate physical remote input, screen-reader announcements and the deployed input
+method before applying this pattern to more settings surfaces.

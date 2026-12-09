@@ -12,6 +12,7 @@
 #include "stubhome.h"
 #include "updatetimer.h"
 
+#include <QAccessible>
 #include <QDir>
 #include <QIcon>
 #include <QInputMethodEvent>
@@ -266,6 +267,11 @@ private Q_SLOTS:
         QTRY_VERIFY(entry->hasActiveFocus());
         QVERIFY(!entry->property("activeFocusOnPress").toBool());
         QVERIFY(!model->keyboardShown());
+        auto *accessible = QAccessible::queryAccessibleInterface(entry);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::EditableText);
+        QCOMPARE(accessible->text(QAccessible::Name), model->pageTitle());
+        QCOMPARE(entry->property("placeholderText").toString(), model->editPlaceholder());
         QVERIFY(model->hint().contains(QStringLiteral("OK: on-screen keyboard")));
         QVERIFY(Qt::InputMethodHints(entry->property("inputMethodHints").toInt())
                     .testFlag(Qt::ImhUrlCharactersOnly));
