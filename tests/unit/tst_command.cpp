@@ -45,6 +45,20 @@ private Q_SLOTS:
         QTest::newRow("open camera")
             << args("open --experience camera --camera camera.x --mode interactive")
             << R"({"command":"open","experience":"camera","params":{"entity":"camera.x"},"presentation":"interactive"})";
+        QTest::newRow("open by name")
+            << args("open tv-controls") << R"({"command":"open","experience":"tv-controls"})";
+        QTest::newRow("open timer")
+            << (QStringList{QStringLiteral("open"), QStringLiteral("timer"), QStringLiteral("--params"),
+                            QStringLiteral(R"({"ends_at": 1765280000, "duration": 300, "label": "Tea"})"),
+                            QStringLiteral("--mode"), QStringLiteral("interactive")})
+            << R"({"command":"open","experience":"timer","params":{"duration":300,"ends_at":1765280000,"label":"Tea"},"presentation":"interactive"})";
+        QTest::newRow("open weather")
+            << (QStringList{
+                   QStringLiteral("open"), QStringLiteral("--experience"), QStringLiteral("weather"),
+                   QStringLiteral("--params=") +
+                       QStringLiteral(
+                           R"({"current": {"condition": "sunny", "temperature": 21, "unit": "°C"}})")})
+            << R"({"command":"open","experience":"weather","params":{"current":{"condition":"sunny","temperature":21,"unit":"°C"}}})";
         QTest::newRow("expand") << args("expand") << R"({"command":"expand"})";
         QTest::newRow("minimize") << args("minimize --overlay g-1")
                                   << R"({"command":"minimize","overlay_id":"g-1"})";
@@ -105,6 +119,11 @@ private Q_SLOTS:
         QTest::newRow("message without notify") << args("show --image https://h/a --message m");
         QTest::newRow("title with notify") << args("show --notify a --title b");
         QTest::newRow("open without experience") << args("open --camera camera.x");
+        QTest::newRow("open named twice") << args("open timer --experience weather");
+        QTest::newRow("open second positional") << args("open timer weather");
+        QTest::newRow("params not json") << args("open timer --params nope");
+        QTest::newRow("params not object") << args("open timer --params [1]");
+        QTest::newRow("camera and params") << args("open camera --camera camera.x --params {}");
     }
 
     void errors() {
@@ -126,6 +145,9 @@ private Q_SLOTS:
                                      << R"({"all":true,"command":"dismiss"})";
         QTest::newRow("open") << "plasma-glance://open?experience=tv-controls"
                               << R"({"command":"open","experience":"tv-controls"})";
+        QTest::newRow("open timer")
+            << "plasma-glance://open?experience=timer&params=%7B%22ends_at%22%3A5%2C%22duration%22%3A5%7D"
+            << R"({"command":"open","experience":"timer","params":{"duration":5,"ends_at":5}})";
     }
 
     void links() {
