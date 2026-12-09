@@ -89,6 +89,9 @@ Item {
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: tile.ink
+                        // Fonts differ between systems: shrink a long label before eliding it.
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 20 * view.unit * view.textScale
                         font.pixelSize: 28 * view.unit * view.textScale
                         font.bold: tile.hasFocus
                         text: tile.modelData.label
