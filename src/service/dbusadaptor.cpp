@@ -3,6 +3,7 @@
 #include "glanceservice.h"
 
 #include <QDBusConnectionInterface>
+#include <QJsonDocument>
 
 namespace glance {
 
@@ -11,6 +12,9 @@ DBusAdaptor::DBusAdaptor(GlanceService *service, const QDBusConnection &bus, con
     setAutoRelaySignals(false);
     connect(service, &GlanceService::stateChanged, this, &DBusAdaptor::StateChanged);
     connect(service, &GlanceService::stateNameChanged, this, &DBusAdaptor::announceState);
+    connect(service, &GlanceService::overlayEvent, this, [this](const QJsonObject &event) {
+        Q_EMIT OverlayEvent(QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact)));
+    });
 }
 
 uint DBusAdaptor::protocol() const {

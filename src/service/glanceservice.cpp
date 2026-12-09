@@ -35,18 +35,24 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     connect(&m_expiry, &QTimer::timeout, this, [this] {
         // Not yet expired (the timer fired a little early): changed() sets it again.
         m_engine.expire();
-        changed();
+        changed(reason::timeout);
     });
     m_deps.presenter->setEngine(&m_engine);
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
     connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
         m_engine.back();
-        changed();
+        changed(reason::user);
+    });
+    connect(m_deps.presenter, &Presenter::contentGaveUp, this, [this](const QString &overlayId) {
+        if (!m_engine.active() || m_engine.active()->id != overlayId)
+            return;
+        m_engine.dismiss(overlayId, false);
+        changed(reason::error);
     });
     connect(m_deps.presenter, &Presenter::sourcesExpired, this, &GlanceService::refreshSources);
     connect(m_deps.lock, &LockMonitor::lockedChanged, this, [this](bool locked) {
         m_engine.setLocked(locked);
-        changed();
+        changed(reason::locked);
     });
     m_engine.setLocked(m_deps.lock->locked());
     // An origin that became trusted (in the settings window or the file) is no longer waiting.
@@ -66,6 +72,11 @@ QJsonObject GlanceService::stateJson() const {
     state.insert(QStringLiteral("capabilities"), QJsonArray::fromStringList(commandNames()));
     state.insert(QStringLiteral("experiences"), m_registry.toJson());
     state.insert(QStringLiteral("interruption"), m_deps.presenter->holdsInterruption());
+    // What this build adds within protocol 1: `key` on expand, minimize and dismiss, and the
+    // OverlayEvent signal with `last_dismissed`.
+    state.insert(QStringLiteral("features"),
+                 QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events")});
+    state.insert(QStringLiteral("last_dismissed"), m_lastDismissed);
     return state;
 }
 
@@ -122,6 +133,16 @@ Origin GlanceService::originOf(const QString &sender, const Request &request) {
 
 void GlanceService::dispatch(const ParseResult &parsed, Origin origin, Reply reply) {
     const Request &request = parsed.request;
+    QString overlayId = request.overlayId;
+    if (!request.key.isEmpty() && !request.all) {
+        overlayId = m_engine.idOfKey(request.key);
+        if (overlayId.isEmpty()) {
+            finish(parsed.id,
+                   errorReply(parsed.id, {ErrorCode::NotFound, QStringLiteral("no overlay has this key")}),
+                   reply);
+            return;
+        }
+    }
     Outcome outcome;
     switch (request.command) {
     case Command::Show:
@@ -133,13 +154,13 @@ void GlanceService::dispatch(const ParseResult &parsed, Origin origin, Reply rep
         outcome = m_engine.show(request.show, origin);
         break;
     case Command::Expand:
-        outcome = m_engine.expand(request.overlayId, origin);
+        outcome = m_engine.expand(overlayId, origin);
         break;
     case Command::Minimize:
-        outcome = m_engine.minimize(request.overlayId);
+        outcome = m_engine.minimize(overlayId);
         break;
     case Command::Dismiss:
-        outcome = m_engine.dismiss(request.overlayId, request.all);
+        outcome = m_engine.dismiss(overlayId, request.all);
         break;
     case Command::Toggle:
         outcome = m_engine.toggle(origin);
@@ -150,7 +171,7 @@ void GlanceService::dispatch(const ParseResult &parsed, Origin origin, Reply rep
     }
     finish(parsed.id,
            outcome.error ? errorReply(parsed.id, *outcome.error) : okReply(parsed.id, outcome.result), reply);
-    changed();
+    changed(origin == Origin::Person ? reason::user : reason::command);
 }
 
 void GlanceService::forward(const ParseResult &parsed, Reply reply) {
@@ -205,7 +226,7 @@ void GlanceService::giveUp(quint64 serial) {
     m_forwards.erase(it);
     qCInfo(lcService) << "Home Assistant did not answer a camera request in time";
     m_engine.show(spec, Origin::Person);
-    changed();
+    changed(reason::user);
 }
 
 void GlanceService::cameraRefused(const QString &origin) {
@@ -238,7 +259,7 @@ void GlanceService::cameraRefused(const QString &origin) {
     spec.duration = 15;
     spec.key = QStringLiteral("camera-blocked");
     m_engine.show(spec, Origin::Person);
-    changed();
+    changed(reason::user);
 }
 
 void GlanceService::forgetPendingOrigin() {
@@ -273,7 +294,18 @@ void GlanceService::refreshSources(const QString &overlayId) {
     runOwn(*request);
 }
 
-void GlanceService::changed() {
+void GlanceService::changed(const QString &reason) {
+    const Snapshot now = snapshotOf(m_engine);
+    const QList<QJsonObject> events = overlayEvents(m_snapshot, now, reason);
+    m_snapshot = now;
+    for (const QJsonObject &event : events) {
+        if (event.value(QStringLiteral("event")) == QLatin1String("dismissed")) {
+            QJsonObject last = event;
+            last.insert(QStringLiteral("at"), m_deps.clock() / 1000);
+            m_lastDismissed = last;
+        }
+        Q_EMIT overlayEvent(event);
+    }
     // Forget the refreshes of overlays that are gone.
     for (auto it = m_refreshes.begin(); it != m_refreshes.end();) {
         if (m_engine.active() && m_engine.active()->id == it.key())

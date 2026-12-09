@@ -33,6 +33,30 @@ QJsonObject resolvedCamera(const QString &id) {
 
 const QByteArray kTrustHa = "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}";
 
+// The OverlayEvent payloads, also as "event:reason overlay_id".
+struct EventLog {
+    explicit EventLog(glance::GlanceService *service) {
+        QObject::connect(
+            service, &glance::GlanceService::overlayEvent, service, [this](const QJsonObject &event) {
+                const QString reason = event.value(QStringLiteral("reason")).toString();
+                names.append(event.value(QStringLiteral("event")).toString() +
+                             (reason.isEmpty() ? QString() : QLatin1Char(':') + reason) + QLatin1Char(' ') +
+                             event.value(QStringLiteral("overlay_id")).toString());
+                all.append(event);
+            });
+    }
+    QStringList take() { return std::exchange(names, {}); }
+
+    QStringList names;
+    QList<QJsonObject> all;
+};
+
+QJsonObject keyed(const QString &id, const QString &key, const QJsonObject &extra = {}) {
+    QJsonObject request = notify(id, extra);
+    request.insert(QStringLiteral("key"), key);
+    return request;
+}
+
 } // namespace
 
 class GlanceServiceTest : public QObject {
@@ -59,6 +83,9 @@ private Q_SLOTS:
         QVERIFY(state.value(QStringLiteral("experience")).isNull());
         QCOMPARE(state.value(QStringLiteral("experiences")).toArray().size(), 7);
         QCOMPARE(state.value(QStringLiteral("interruption")).toBool(), false);
+        QCOMPARE(state.value(QStringLiteral("features")).toArray(),
+                 (QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events")}));
+        QVERIFY(state.value(QStringLiteral("last_dismissed")).isNull());
         QCOMPARE(h.service->stateJson(), state);
     }
 
@@ -639,6 +666,142 @@ private Q_SLOTS:
         Q_EMIT h.presenter->sourcesExpired(id);
         QTest::qWait(100);
         QVERIFY(bridge.requests.isEmpty());
+    }
+
+    // A doorbell overlay from Home Assistant stays until it is dismissed, and every step of it is
+    // told, with why it went away.
+    void doorbellLifecycleFromHomeAssistant() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        EventLog log(h.service.get());
+        const QJsonObject shown =
+            h.run(keyed(QStringLiteral("a"), QStringLiteral("doorbell"), {{QStringLiteral("duration"), 0}}),
+                  bridge.uniqueName());
+        QCOMPARE(resultOf(shown).value(QStringLiteral("overlay_id")).toString(), QStringLiteral("t-1"));
+        QCOMPARE(log.take(), QStringList{QStringLiteral("shown t-1")});
+        // No timer: an hour later it is still there.
+        QVERIFY(resultOf(h.run(command(QStringLiteral("s"), QStringLiteral("get_state"))))
+                    .value(QStringLiteral("active"))
+                    .toObject()
+                    .value(QStringLiteral("expires_at"))
+                    .isNull());
+        h.now += 3600 * 1000;
+        QCOMPARE(h.service->engine().msUntilExpiry(), -1);
+        // Someone rings again: the same overlay, updated.
+        h.run(keyed(QStringLiteral("b"), QStringLiteral("doorbell"), {{QStringLiteral("duration"), 0}}),
+              bridge.uniqueName());
+        QCOMPARE(log.take(), QStringList{QStringLiteral("updated t-1")});
+        QVERIFY(h.run(command(QStringLiteral("c"), QStringLiteral("expand"),
+                              {{QStringLiteral("key"), QStringLiteral("doorbell")}}),
+                      bridge.uniqueName())
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QTRY_COMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        QCOMPARE(log.take(), QStringList{QStringLiteral("expanded t-1")});
+        h.window.pressBack();
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        QCOMPARE(log.take(), QStringList{QStringLiteral("minimized t-1")});
+        QVERIFY(h.run(command(QStringLiteral("d"), QStringLiteral("dismiss"),
+                              {{QStringLiteral("key"), QStringLiteral("doorbell")}}),
+                      bridge.uniqueName())
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QCOMPARE(log.take(), QStringList{QStringLiteral("dismissed:command t-1")});
+        const QJsonObject last = resultOf(h.run(command(QStringLiteral("e"), QStringLiteral("get_state"))))
+                                     .value(QStringLiteral("last_dismissed"))
+                                     .toObject();
+        QCOMPARE(last.value(QStringLiteral("overlay_id")).toString(), QStringLiteral("t-1"));
+        QCOMPARE(last.value(QStringLiteral("key")).toString(), QStringLiteral("doorbell"));
+        QCOMPARE(last.value(QStringLiteral("reason")).toString(), QStringLiteral("command"));
+        QCOMPARE(last.value(QStringLiteral("event")).toString(), QStringLiteral("dismissed"));
+        QCOMPARE(last.value(QStringLiteral("at")).toInteger(), h.now / 1000);
+    }
+
+    void reasons() {
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        Harness h;
+        EventLog log(h.service.get());
+        h.run(notify(QStringLiteral("a"), {{QStringLiteral("duration"), 1}}));
+        h.now += 1000;
+        QTRY_COMPARE_WITH_TIMEOUT(h.service->state(), QStringLiteral("idle"), 3000);
+        QCOMPARE(log.take(),
+                 (QStringList{QStringLiteral("shown t-1"), QStringLiteral("dismissed:timeout t-1")}));
+        // A person: a command from the remote or the command line, and Back on an experience.
+        h.run(notify(QStringLiteral("b")));
+        h.run(command(QStringLiteral("c"), QStringLiteral("dismiss")));
+        QCOMPARE(log.take(),
+                 (QStringList{QStringLiteral("shown t-2"), QStringLiteral("dismissed:user t-2")}));
+        h.run(command(QStringLiteral("d"), QStringLiteral("open"),
+                      {{QStringLiteral("experience"), QStringLiteral("tv-controls")}}));
+        h.window.pressBack();
+        QCOMPARE(log.take(),
+                 (QStringList{QStringLiteral("shown t-3"), QStringLiteral("dismissed:user t-3")}));
+        // A higher priority overlay hides the one shown until it is gone.
+        h.run(notify(QStringLiteral("e")));
+        h.run(notify(QStringLiteral("f"), {{QStringLiteral("priority"), 90}}));
+        QCOMPARE(log.take(), (QStringList{QStringLiteral("shown t-4"), QStringLiteral("hidden:preempted t-4"),
+                                          QStringLiteral("shown t-5")}));
+        saver.setActive(true);
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(log.take(), (QStringList{QStringLiteral("dismissed:locked t-5"),
+                                          QStringLiteral("dismissed:locked t-4")}));
+    }
+
+    void keyTargets() {
+        Harness h;
+        EventLog log(h.service.get());
+        h.run(keyed(QStringLiteral("a"), QStringLiteral("doorbell")));
+        h.run(keyed(QStringLiteral("b"), QStringLiteral("parcel"), {{QStringLiteral("priority"), 10}}));
+        const QJsonObject unknown = h.run(command(QStringLiteral("c"), QStringLiteral("expand"),
+                                                  {{QStringLiteral("key"), QStringLiteral("garden")}}));
+        QCOMPARE(codeOf(unknown), QStringLiteral("not_found"));
+        QCOMPARE(
+            unknown.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString(),
+            QStringLiteral("no overlay has this key"));
+        const QJsonObject waiting = h.run(command(QStringLiteral("d"), QStringLiteral("minimize"),
+                                                  {{QStringLiteral("key"), QStringLiteral("parcel")}}));
+        QCOMPARE(codeOf(waiting), QStringLiteral("not_found"));
+        QCOMPARE(
+            waiting.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString(),
+            QStringLiteral("the overlay is waiting, not shown"));
+        log.take();
+        // A waiting overlay is dismissed by its key, and nothing on screen changes.
+        QVERIFY(h.run(command(QStringLiteral("e"), QStringLiteral("dismiss"),
+                              {{QStringLiteral("key"), QStringLiteral("parcel")}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QCOMPARE(log.take(), QStringList{QStringLiteral("dismissed:user t-2")});
+        QCOMPARE(h.service->engine().active()->id, QStringLiteral("t-1"));
+        // `all` dismisses everything, whatever the key.
+        QVERIFY(
+            h.run(command(QStringLiteral("f"), QStringLiteral("dismiss"),
+                          {{QStringLiteral("key"), QStringLiteral("garden")}, {QStringLiteral("all"), true}}))
+                .value(QStringLiteral("ok"))
+                .toBool());
+        QCOMPARE(h.service->state(), QStringLiteral("idle"));
+    }
+
+    // A camera that is gone does not keep a card up for ever, also one shown until dismissed.
+    void cameraThatGivesUpIsDismissed() {
+        Harness h(1500, kTrustHa);
+        EventLog log(h.service.get());
+        QJsonObject request = resolvedCamera(QStringLiteral("a"));
+        request.insert(QStringLiteral("duration"), 0);
+        h.run(request);
+        QTRY_VERIFY(h.window.provider);
+        // Only the overlay on screen goes.
+        Q_EMIT h.presenter->contentGaveUp(QStringLiteral("t-9"));
+        QCOMPARE(h.service->state(), QStringLiteral("passive"));
+        Q_EMIT h.window.provider->gaveUp();
+        QCOMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(log.take(),
+                 (QStringList{QStringLiteral("shown t-1"), QStringLiteral("dismissed:error t-1")}));
+        QCOMPARE(log.all.last().value(QStringLiteral("camera")).toString(), QStringLiteral("camera.door"));
+        Q_EMIT h.presenter->contentGaveUp(QStringLiteral("t-1"));
+        QVERIFY(log.take().isEmpty());
     }
 };
 

@@ -496,6 +496,20 @@ private Q_SLOTS:
         QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
         QCOMPARE(e.msUntilExpiry(), -1);
     }
+    void keysName() {
+        Engine e = engine();
+        const QString door =
+            idOf(e.show(spec(50, 0, Presentation::Passive, QStringLiteral("doorbell")), Origin::Automation));
+        const QString waiting =
+            idOf(e.show(spec(40, 30, Presentation::Passive, QStringLiteral("parcel")), Origin::Automation));
+        e.show(spec(30), Origin::Automation);
+        QCOMPARE(e.idOfKey(QStringLiteral("doorbell")), door);
+        QCOMPARE(e.idOfKey(QStringLiteral("parcel")), waiting);
+        QVERIFY(e.idOfKey(QStringLiteral("garden")).isEmpty());
+        // An overlay without a key is not found by the key it is refreshed under.
+        QVERIFY(e.idOfKey(QStringLiteral("glance.t-3")).isEmpty());
+        QVERIFY(e.idOfKey(QString()).isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(EngineTest)

@@ -29,9 +29,9 @@ const QHash<QString, QSet<QString>> kOptions{
     {QStringLiteral("open"),
      {QStringLiteral("experience"), QStringLiteral("camera"), QStringLiteral("params"),
       QStringLiteral("mode")}},
-    {QStringLiteral("expand"), {QStringLiteral("overlay")}},
-    {QStringLiteral("minimize"), {QStringLiteral("overlay")}},
-    {QStringLiteral("dismiss"), {QStringLiteral("overlay"), QStringLiteral("all")}},
+    {QStringLiteral("expand"), {QStringLiteral("overlay"), QStringLiteral("key")}},
+    {QStringLiteral("minimize"), {QStringLiteral("overlay"), QStringLiteral("key")}},
+    {QStringLiteral("dismiss"), {QStringLiteral("overlay"), QStringLiteral("key"), QStringLiteral("all")}},
     {QStringLiteral("toggle"), {}},
     {QStringLiteral("state"), {}},
 };
@@ -258,8 +258,8 @@ QString usage() {
         "  open ID | --experience ID [--camera ENTITY | --params JSON] [--mode interactive|fullscreen]\n"
         "       e.g. open tv-controls\n"
         "            open timer --params '{\"ends_at\": 1765280000, \"duration\": 300, \"label\": \"Tea\"}'\n"
-        "  expand [--overlay ID]       minimize [--overlay ID]\n"
-        "  dismiss [--overlay ID] [--all]\n"
+        "  expand [--overlay ID | --key KEY]       minimize [--overlay ID | --key KEY]\n"
+        "  dismiss [--overlay ID | --key KEY] [--all]\n"
         "  toggle                      state\n"
         "  settings [--close]          open (or close) the settings window on the television\n"
         "  update                      install a newer release, if there is one\n"
