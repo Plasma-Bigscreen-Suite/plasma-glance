@@ -1,4 +1,5 @@
 #include "geometry.h"
+#include "settings.h"
 
 #include <QTest>
 
@@ -20,6 +21,75 @@ private Q_SLOTS:
         QCOMPARE(p.anchors, Qt::TopEdge | Qt::BottomEdge | Qt::LeftEdge | Qt::RightEdge);
         QCOMPARE(p.margins, QMargins());
         QCOMPARE(p.size, QSize(3840, 2160));
+    }
+
+    // The quick menu: every first-level tile inside the overscan-safe area, without scrolling, at
+    // the resolutions televisions run and at every overscan the settings allow.
+    void menuFitsOnOnePage_data() {
+        QTest::addColumn<QSize>("screen");
+        QTest::addColumn<double>("overscan");
+        for (const QSize &screen : {QSize(1280, 720), QSize(1920, 1080), QSize(3840, 2160)}) {
+            for (const double overscan : {0.0, 0.05, kMaxOverscan}) {
+                const QByteArray name =
+                    QByteArray::number(screen.height()) + "p overscan " + QByteArray::number(overscan);
+                QTest::newRow(name.constData()) << screen << overscan;
+            }
+        }
+    }
+
+    void menuFitsOnOnePage() {
+        QFETCH(QSize, screen);
+        QFETCH(double, overscan);
+        const MenuLayout layout = menuLayout(screen, overscan);
+        const int marginX = qRound(overscan * screen.width());
+        const int marginY = qRound(overscan * screen.height());
+        const QRect safe(marginX, marginY, screen.width() - 2 * marginX, screen.height() - 2 * marginY);
+        QVERIFY(safe.contains(layout.panel));
+        // On the left edge, as tall as the safe area.
+        QCOMPARE(layout.panel.topLeft(), safe.topLeft());
+        QCOMPARE(layout.panel.height(), safe.height());
+        QCOMPARE(layout.columns, kMenuColumns);
+        const int rows = (kMenuTiles + kMenuColumns - 1) / kMenuColumns;
+        QVERIFY2(layout.rowsFit >= rows, qPrintable(QString::number(layout.rowsFit)));
+        // Every tile of the first level, laid out as the view lays it out, is inside the panel.
+        for (int index = 0; index < kMenuTiles; ++index) {
+            const int row = index / kMenuColumns;
+            const int column = index % kMenuColumns;
+            const QRect tile(layout.panel.x() + layout.padding + column * (layout.tileWidth + layout.gap),
+                             layout.panel.y() + layout.padding + layout.headerHeight + layout.spacing +
+                                 row * (layout.tileHeight + layout.gap),
+                             layout.tileWidth, layout.tileHeight);
+            QVERIFY2(layout.panel.contains(tile), qPrintable(QStringLiteral("tile %1").arg(index)));
+        }
+        // The footer below the last row that fits is inside too.
+        const int footerTop = layout.panel.y() + layout.padding + layout.headerHeight + layout.spacing +
+                              layout.rowsFit * (layout.tileHeight + layout.gap) - layout.gap + layout.spacing;
+        QVERIFY(footerTop + layout.footerHeight + layout.padding <= layout.panel.bottom() + 1);
+        // The programme stays visible: the panel takes less than half the width.
+        QVERIFY(layout.panel.width() < screen.width() / 2);
+
+        // The window is placed where the layout says, whatever the presentation.
+        ShowSpec spec;
+        spec.content.type = QStringLiteral("tv-controls");
+        for (const Presentation presentation : {Presentation::Interactive, Presentation::Fullscreen}) {
+            const Placement placement = place(screen, spec, presentation, overscan, 0);
+            QCOMPARE(rectOf(screen, placement), layout.panel);
+        }
+    }
+
+    void menuReferenceSizes() {
+        const MenuLayout layout = menuLayout(QSize(1920, 1080), 0.05);
+        QCOMPARE(layout.panel, QRect(96, 54, 712, 972));
+        QCOMPARE(layout.tileWidth, MenuMetrics::tileWidth);
+        QCOMPARE(layout.tileHeight, MenuMetrics::tileHeight);
+        QCOMPARE(layout.rowsFit, 6);
+        QCOMPARE(menuLayout(QSize(1280, 720), 0.05).panel, QRect(64, 36, 475, 648));
+        // A screen narrower than the panel: the panel shrinks to the safe width.
+        QCOMPARE(menuLayout(QSize(400, 1080), 0.0).panel.width(), 400);
+        QCOMPARE(menuLayout(QSize(), 0.0).rowsFit, 0);
+        Content content;
+        content.type = QStringLiteral("notification");
+        QVERIFY(!sidePanel(content));
     }
 
     void defaultsAt4k() {

@@ -41,7 +41,8 @@ bool isBackKey(int key) {
 void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale,
                             double textScale) {
     m_title = spec.content.title;
-    m_radius = presentation == Presentation::Fullscreen ? 0 : spec.radius;
+    // The quick menu is a rounded side panel in every presentation.
+    m_radius = presentation == Presentation::Fullscreen && !sidePanel(spec.content) ? 0 : spec.radius;
     m_opacity = presentation == Presentation::Fullscreen ? 1.0 : spec.opacity;
     m_animation = spec.animation;
     m_motionMs = spec.animation == QLatin1String("none") ? 0 : motionMs;

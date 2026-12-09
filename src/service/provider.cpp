@@ -5,7 +5,9 @@
 #include "providers/controlsprovider.h"
 #include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
+#include "providers/timerprovider.h"
 #include "providers/videoprovider.h"
+#include "providers/weatherprovider.h"
 #ifdef GLANCE_HAS_WEBENGINE
 #include "providers/dashboardprovider.h"
 #include "settingsstore.h"
@@ -58,7 +60,8 @@ QStringList builtinViews(bool webEngine) {
     QStringList views{QStringLiteral("Overlay.qml"),    QStringLiteral("NotificationView.qml"),
                       QStringLiteral("SensorView.qml"), QStringLiteral("PictureView.qml"),
                       QStringLiteral("CameraView.qml"), QStringLiteral("CamerasView.qml"),
-                      QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml")};
+                      QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml"),
+                      QStringLiteral("TimerView.qml"),  QStringLiteral("WeatherView.qml")};
     if (webEngine)
         views.append(QStringLiteral("DashboardView.qml"));
     return views;
@@ -93,6 +96,14 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new ControlsProvider(context, parent);
     };
     registry.add(QStringLiteral("tv-controls"), controls);
+    const ProviderFactory timer = [](const ShowSpec &spec, const ProviderContext &context, QObject *parent) {
+        return new TimerProvider(spec.content, context, parent);
+    };
+    registry.add(QStringLiteral("timer"), timer);
+    const ProviderFactory weather = [](const ShowSpec &spec, const ProviderContext &, QObject *parent) {
+        return new WeatherProvider(spec.content, parent);
+    };
+    registry.add(QStringLiteral("weather"), weather);
 #ifdef GLANCE_HAS_WEBENGINE
     if (webEngine) {
         const ProviderFactory dashboard = [](const ShowSpec &spec, const ProviderContext &context,

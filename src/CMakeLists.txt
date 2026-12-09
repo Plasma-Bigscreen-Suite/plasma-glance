@@ -2,6 +2,7 @@
 add_library(glance_core STATIC
     core/engine.cpp
     core/experiences.cpp
+    core/cards.cpp
     core/controls.cpp
     core/geometry.cpp
     core/mjpeg.cpp
@@ -45,7 +46,9 @@ add_library(glance_service_lib STATIC
     service/providers/controlsprovider.cpp
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp
+    service/providers/timerprovider.cpp
     service/providers/videoprovider.cpp
+    service/providers/weatherprovider.cpp
     service/settingscontroller.cpp
     service/settingsstore.cpp
     service/settingswindow.cpp

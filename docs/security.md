@@ -60,7 +60,8 @@ Glance asks again for the camera on screen, at most 5 times and at most once a m
 
 Glance reads the lock from `org.freedesktop.ScreenSaver`. When the session locks, everything shown
 or queued is dismissed. While it is locked, cameras, cameras grids, pictures, videos, dashboards,
-the TV controls and notifications with text are refused with `locked`.
+the TV controls, timer and weather cards, sensor cards and notifications with text are refused
+with `locked`.
 
 ## Logs
 

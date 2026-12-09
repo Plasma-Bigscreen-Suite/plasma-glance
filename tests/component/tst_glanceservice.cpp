@@ -1,5 +1,6 @@
 #include "fakebridge.h"
 #include "fakescreensaver.h"
+#include "geometry.h"
 #include "harness.h"
 
 #include <QJsonArray>
@@ -56,7 +57,7 @@ private Q_SLOTS:
         QVERIFY(state.value(QStringLiteral("active")).isNull());
         QCOMPARE(state.value(QStringLiteral("queued")).toInt(), 0);
         QVERIFY(state.value(QStringLiteral("experience")).isNull());
-        QCOMPARE(state.value(QStringLiteral("experiences")).toArray().size(), 5);
+        QCOMPARE(state.value(QStringLiteral("experiences")).toArray().size(), 7);
         QCOMPARE(state.value(QStringLiteral("interruption")).toBool(), false);
         QCOMPARE(h.service->stateJson(), state);
     }
@@ -452,6 +453,86 @@ private Q_SLOTS:
         h.window.pressBack();
         QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
         QVERIFY(!h.controls->active());
+    }
+
+    // A remote button pressed twice, each press with a new request id: one menu, placed as a side
+    // panel on the left inside the overscan-safe margin.
+    void tvControlsTwiceIsOneMenu() {
+        Harness h;
+        const QJsonObject first =
+            h.run(command(QStringLiteral("a"), QStringLiteral("open"),
+                          {{QStringLiteral("experience"), QStringLiteral("tv-controls")}}));
+        const QJsonObject second =
+            h.run(command(QStringLiteral("b"), QStringLiteral("open"),
+                          {{QStringLiteral("experience"), QStringLiteral("tv-controls")}}));
+        QVERIFY(second.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(resultOf(second).value(QStringLiteral("overlay_id")),
+                 resultOf(first).value(QStringLiteral("overlay_id")));
+        QCOMPARE(h.service->stateJson().value(QStringLiteral("queued")).toInt(), 0);
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.surface.last.anchors, Qt::TopEdge | Qt::LeftEdge);
+        QCOMPARE(h.surface.last.margins, QMargins(96, 54, 0, 0));
+        QCOMPARE(h.surface.last.size, QSize(glance::menuLayout(QSize(1920, 1080), 0.05).panel.size()));
+        QCOMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+    }
+
+    // Plasma Assist's cards: shown above the application, closed by Back, refused while locked.
+    void timerAndWeatherCards() {
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        Harness h;
+        const QJsonObject timer{{QStringLiteral("ends_at"), 1'700'000'300},
+                                {QStringLiteral("duration"), 300},
+                                {QStringLiteral("label"), QStringLiteral("Tea")}};
+        QVERIFY(h.run(command(QStringLiteral("t"), QStringLiteral("open"),
+                              {{QStringLiteral("experience"), QStringLiteral("timer")},
+                               {QStringLiteral("params"), timer},
+                               {QStringLiteral("presentation"), QStringLiteral("interactive")}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.service->state(), QStringLiteral("interactive"));
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("TimerView.qml"));
+        QCOMPARE(h.window.provider->property("text").toString(), QStringLiteral("05:00"));
+        QCOMPARE(h.window.provider->property("title").toString(), QStringLiteral("Tea"));
+        // A card, not the whole screen.
+        QVERIFY(h.surface.last.size.width() < 1920);
+        QCOMPARE(resultOf(h.run(command(QStringLiteral("s"), QStringLiteral("get_state"))))
+                     .value(QStringLiteral("active"))
+                     .toObject()
+                     .value(QStringLiteral("content_type"))
+                     .toString(),
+                 QStringLiteral("timer"));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+
+        const QJsonObject weather{
+            {QStringLiteral("current"), QJsonObject{{QStringLiteral("condition"), QStringLiteral("sunny")},
+                                                    {QStringLiteral("temperature"), 21},
+                                                    {QStringLiteral("unit"), QStringLiteral("°C")}}}};
+        QVERIFY(h.run(command(QStringLiteral("w"), QStringLiteral("open"),
+                              {{QStringLiteral("experience"), QStringLiteral("weather")},
+                               {QStringLiteral("params"), weather}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.service->stateJson().value(QStringLiteral("experience")).toString(),
+                 QStringLiteral("weather"));
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("WeatherView.qml"));
+        QCOMPARE(h.window.provider->property("temperature").toString(), QStringLiteral("21°C"));
+
+        saver.setActive(true);
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(codeOf(h.run(command(QStringLiteral("w2"), QStringLiteral("open"),
+                                      {{QStringLiteral("experience"), QStringLiteral("weather")},
+                                       {QStringLiteral("params"), weather}}))),
+                 QStringLiteral("locked"));
+        QCOMPARE(codeOf(h.run(command(QStringLiteral("t2"), QStringLiteral("open"),
+                                      {{QStringLiteral("experience"), QStringLiteral("timer")},
+                                       {QStringLiteral("params"), timer}}))),
+                 QStringLiteral("locked"));
     }
 
     void refreshAsksAgainUnderTheOverlaysKey() {

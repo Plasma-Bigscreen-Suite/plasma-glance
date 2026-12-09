@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSize>
 #include <QUrl>
 
 #include <functional>
@@ -38,6 +39,11 @@ public:
     // Releases network requests, players and timers.
     virtual void stop() = 0;
     virtual void setPresentation(Presentation) {}
+    // The screen the overlay is on and the overscan-safe margin, before it is shown.
+    virtual void setScreen(const QSize &screen, double overscan) {
+        Q_UNUSED(screen);
+        Q_UNUSED(overscan);
+    }
     // A key press on a focused overlay; true when consumed.
     virtual bool handleKey(int key) {
         Q_UNUSED(key);

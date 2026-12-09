@@ -112,7 +112,7 @@ not at the start of the session, not on wake and not when Glance becomes idle.
 ```sh
 plasma-glance show --notify "Doorbell" --message "Someone is at the door"
 plasma-glance show --camera camera.front_door --mode interactive
-plasma-glance open --experience tv-controls
+plasma-glance open tv-controls
 plasma-glance dismiss --all
 plasma-glance state
 plasma-glance settings
@@ -128,6 +128,32 @@ remote: the status, every setting, the nightly update, a test notification and t
 - [docs/security.md](docs/security.md): trusted origins, the lock, logs, links, downloads.
 - [docs/home-assistant.md](docs/home-assistant.md): Home Assistant and remote-button examples.
 
+## The quick menu
+
+`plasma-glance open tv-controls` (or a remote button that sends it) opens the quick menu: a
+translucent panel on the left with every TV control on one page, operated with the arrow keys, OK
+and Back. Pressing the button again while it is open does not open a second one. See
+[docs/commands.md](docs/commands.md#the-quick-menu-tv-controls) for every tile.
+
+| 1920x1080 | 1280x720 |
+| --- | --- |
+| ![The quick menu at 1080p, Pause focused](docs/screenshots/quick-menu-1080p.png) | ![The quick menu at 720p](docs/screenshots/quick-menu-720p.png) |
+| ![The Volume level at 1080p, Louder focused](docs/screenshots/quick-menu-volume-1080p.png) | ![The Volume level at 720p](docs/screenshots/quick-menu-volume-720p.png) |
+
+## Timer and weather cards
+
+Plasma Assist shows its longer answers as cards above the programme: a `timer` with a large
+countdown and a `weather` card with the current conditions and the next hours. Glance only shows
+them; Back closes them.
+
+| 1920x1080 | 1280x720 |
+| --- | --- |
+| ![A timer card at 1080p](docs/screenshots/timer-1080p.png) | ![A timer card at 720p](docs/screenshots/timer-720p.png) |
+| ![A weather card at 1080p](docs/screenshots/weather-1080p.png) | ![A weather card at 720p](docs/screenshots/weather-720p.png) |
+
+The pictures are drawn offscreen by `tests/component/tst_screenshots.cpp` (set `GLANCE_SHOTS_DIR`
+to keep them) over a painted stand-in for the programme.
+
 ## Limits
 
 - One overlay is visible at a time; up to 8 more wait in a queue.
@@ -136,8 +162,9 @@ remote: the status, every setting, the nightly update, a test notification and t
 - A camera named only by its entity (`--camera camera.front_door`) needs Bigscreen Bridge and its
   Home Assistant integration to turn the entity into signed addresses. Neither is released with
   this support yet; until then such a request answers `unavailable`.
-- The TV controls need Bigscreen Bridge for playback control and Plasma Ambient for its button;
-  what is missing is shown as disabled.
+- The quick menu needs Bigscreen Bridge for playback, volume and applications, Home Assistant
+  through the bridge for cameras, and Plasma Ambient for the screensaver; what is missing is shown
+  as disabled, with the reason.
 - The `dashboard` experience (a Home Assistant dashboard in a web view) exists only in a build
   with `-DGLANCE_WEBENGINE=ON`. That build has never been compiled or run: no machine used for
   testing has the Qt WebEngine development files. Release builds leave it out, and

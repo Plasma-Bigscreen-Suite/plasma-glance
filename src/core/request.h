@@ -19,6 +19,8 @@ QString presentationName(Presentation presentation);
 struct CameraSource {
     QString kind; // "hls", "mjpeg", "snapshot"
     QUrl url;
+
+    bool operator==(const CameraSource &) const = default;
 };
 
 struct Camera {
@@ -26,16 +28,45 @@ struct Camera {
     QString title;
     QList<CameraSource> sources;
     int snapshotInterval = 5;
+
+    bool operator==(const Camera &) const = default;
 };
 
 struct SensorItem {
     QString label;
     QString value;
     QString unit;
+
+    bool operator==(const SensorItem &) const = default;
 };
 
+// One hour of a weather forecast: "HH:MM", a Home Assistant condition id and a temperature.
+struct WeatherHour {
+    QString time;
+    QString condition;
+    double temperature = 0;
+
+    bool operator==(const WeatherHour &) const = default;
+};
+
+// The `weather` experience: the current conditions and the next hours, in one unit.
+struct Weather {
+    QString condition;
+    double temperature = 0;
+    QString unit;
+    QList<WeatherHour> hours;
+
+    bool operator==(const Weather &) const = default;
+};
+
+// The latest `ends_at` a timer accepts: 9999-12-31T23:59:59Z.
+inline constexpr double kMaxUtcSeconds = 253402300799.0;
+inline constexpr int kMaxTimerSeconds = 86400;
+inline constexpr int kMaxWeatherHours = 8;
+
 struct Content {
-    // "camera", "cameras", "image", "video", "notification", "sensor", "tv-controls", "dashboard".
+    // "camera", "cameras", "image", "video", "notification", "sensor", "tv-controls", "dashboard",
+    // "timer", "weather".
     QString type;
     QString title;
     QString message;
@@ -45,6 +76,12 @@ struct Content {
     QList<SensorItem> items;
     // The experience this content was opened as; empty for plain content.
     QString experience;
+    // timer: when it ends (UTC seconds) and how long it runs in all (seconds). Its label is `title`.
+    double endsAt = 0;
+    int timerDuration = 0;
+    Weather weather;
+
+    bool operator==(const Content &) const = default;
 };
 
 struct ShowSpec {

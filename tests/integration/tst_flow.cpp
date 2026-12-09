@@ -8,12 +8,15 @@
 #include "stubhome.h"
 
 #include <QBuffer>
+#include <QDBusConnectionInterface>
 #include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 
 #include <memory>
+
+#include <signal.h>
 
 using namespace testing;
 
@@ -575,6 +578,47 @@ private Q_SLOTS:
         QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
         QFile::remove(qEnvironmentVariable("XDG_CONFIG_HOME") +
                       QStringLiteral("/plasma-glance/settings.json"));
+    }
+
+    // Glance is idle and not even running: the bus starts it for the quick menu, and a second press
+    // of the remote button (a new request id) does not stack a second menu.
+    void quickMenuActivatesTheServiceOnce() {
+        const QString services = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/dbus-1/services");
+        QVERIFY(QDir().mkpath(services));
+        QFile file(services + QStringLiteral("/org.bigscreen.Glance.service"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("[D-BUS Service]\nName=org.bigscreen.Glance\nExec=" +
+                   binary(QStringLiteral("plasma-glance-service")).toUtf8() + "\n");
+        file.close();
+        QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
+        QVERIFY(!bus->isServiceRegistered(QStringLiteral("org.bigscreen.Glance")).value());
+
+        const CliResult opened = runCli({QStringLiteral("open"), QStringLiteral("tv-controls")});
+        file.remove();
+        QCOMPARE(opened.exitCode, 0);
+        const QString overlay = resultOf(opened.reply()).value(QStringLiteral("overlay_id")).toString();
+        QVERIFY(!overlay.isEmpty());
+        QJsonObject now = state();
+        QCOMPARE(now.value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QCOMPARE(now.value(QStringLiteral("experience")).toString(), QStringLiteral("tv-controls"));
+        QCOMPARE(now.value(QStringLiteral("queued")).toInt(), 0);
+
+        const QJsonObject again = execute({{QStringLiteral("id"), QStringLiteral("press-2")},
+                                           {QStringLiteral("command"), QStringLiteral("open")},
+                                           {QStringLiteral("experience"), QStringLiteral("tv-controls")}});
+        QCOMPARE(resultOf(again).value(QStringLiteral("overlay_id")).toString(), overlay);
+        now = state();
+        QCOMPARE(
+            now.value(QStringLiteral("active")).toObject().value(QStringLiteral("overlay_id")).toString(),
+            overlay);
+        QCOMPARE(now.value(QStringLiteral("queued")).toInt(), 0);
+
+        // The activated service quits on SIGTERM, as from systemd.
+        const uint pid = bus->servicePid(QStringLiteral("org.bigscreen.Glance")).value();
+        QVERIFY(pid > 0);
+        QCOMPARE(::kill(static_cast<pid_t>(pid), SIGTERM), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!bus->isServiceRegistered(QStringLiteral("org.bigscreen.Glance")).value(),
+                                 20000);
     }
 
     void sigtermQuitsCleanly() {

@@ -210,6 +210,38 @@ private Q_SLOTS:
         QCOMPARE(other.active()->id, higher);
     }
 
+    // A remote button pressed twice: one menu, whatever the request ids.
+    void sameExperienceIsNotOpenedTwice() {
+        Engine e = engine();
+        const QString controls = idOf(e.show(experience(), Origin::Automation));
+        QVERIFY(!e.active()->person);
+        QCOMPARE(idOf(e.show(experience(), Origin::Person)), controls);
+        QVERIFY(e.queue().isEmpty());
+        // Opened again by a person, it is theirs now and not preempted.
+        QVERIFY(e.active()->person);
+        QCOMPARE(idOf(e.show(experience(), Origin::Automation)), controls);
+        QVERIFY(e.active()->person);
+        // Waiting behind another person's experience: the waiting one is answered.
+        const QString timer = idOf(e.show(experience(QStringLiteral("timer")), Origin::Person));
+        QCOMPARE(e.queue().size(), 1);
+        QCOMPARE(idOf(e.show(experience(QStringLiteral("timer")), Origin::Person)), timer);
+        QCOMPARE(e.queue().size(), 1);
+        // Other content of the same experience is another overlay.
+        ShowSpec later = experience(QStringLiteral("timer"));
+        later.content.timerDuration = 60;
+        QVERIFY(idOf(e.show(later, Origin::Person)) != timer);
+        QCOMPARE(e.queue().size(), 2);
+        // A keyed show of the same content replaces it in place (new signed addresses, for example).
+        ShowSpec keyed = experience();
+        keyed.key = QStringLiteral("glance.") + controls;
+        QCOMPARE(idOf(e.show(keyed, Origin::Person)), controls);
+        QCOMPARE(e.active()->revision, 1);
+        // Plain content is never merged.
+        e.show(spec(), Origin::Person);
+        e.show(spec(), Origin::Person);
+        QCOMPARE(e.queue().size(), 4);
+    }
+
     void expandedByAPersonIsProtected() {
         Engine e = engine();
         const QString first = idOf(e.show(spec(10), Origin::Automation));
@@ -438,7 +470,7 @@ private Q_SLOTS:
         for (const QString &type :
              {QStringLiteral("camera"), QStringLiteral("cameras"), QStringLiteral("image"),
               QStringLiteral("video"), QStringLiteral("dashboard"), QStringLiteral("tv-controls"),
-              QStringLiteral("sensor")}) {
+              QStringLiteral("sensor"), QStringLiteral("timer"), QStringLiteral("weather")}) {
             content.type = type;
             QVERIFY(refusedWhileLocked(content));
         }
