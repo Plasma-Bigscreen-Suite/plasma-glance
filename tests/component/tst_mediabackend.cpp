@@ -56,6 +56,29 @@ private Q_SLOTS:
         QCOMPARE(failed.size(), 0);
     }
 
+    // Pausing, playing on and seeking the real player; nothing happens before it plays.
+    void pauseAndSeek() {
+        QtMediaBackend backend;
+        QVideoSink sink;
+        backend.setPaused(true);
+        backend.seekBy(1000);
+        QSignalSpy first(&backend, &glance::MediaBackend::firstFrame);
+        QSignalSpy progress(&backend, &glance::MediaBackend::progress);
+        QSignalSpy ended(&backend, &glance::MediaBackend::ended);
+        backend.play(server.url(QStringLiteral("/index.m3u8")), &sink, true);
+        QVERIFY(first.wait(20000));
+        // Playing reports where it is.
+        QTRY_VERIFY_WITH_TIMEOUT(!progress.isEmpty(), 10000);
+        backend.setPaused(true);
+        backend.seekBy(-60000);
+        QVERIFY(progress.last().at(0).toLongLong() >= 0);
+        QTest::qWait(2500);
+        // Paused: the two-second clip has not ended.
+        QCOMPARE(ended.size(), 0);
+        backend.setPaused(false);
+        QVERIFY(ended.wait(20000));
+    }
+
     void missingPlaylistFails() {
         QtMediaBackend backend;
         QVideoSink sink;

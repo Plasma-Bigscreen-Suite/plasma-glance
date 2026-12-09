@@ -2,6 +2,7 @@
 #include "harness.h"
 #include "providers/videoprovider.h"
 
+#include <QSignalSpy>
 #include <QVideoFrame>
 
 using namespace testing;
@@ -64,6 +65,49 @@ private Q_SLOTS:
         loud->setPresentation(Presentation::Passive);
         QVERIFY(backend->muted);
         QVERIFY(loud->muted());
+    }
+
+    // The remote on a focused video: OK pauses and plays on, Left and Right seek by ten seconds, Back
+    // is left to the window (it closes the video).
+    void remoteControlsPlayback() {
+        auto clip = video(true);
+        // Nothing to control before it plays.
+        QVERIFY(!clip->handleKey(Qt::Key_Return));
+        clip->setPresentation(Presentation::Fullscreen);
+        clip->start();
+        QVERIFY(!clip->controlsVisible());
+        QCOMPARE(clip->stateIcon(), QStringLiteral("media-playback-start"));
+        QCOMPARE(clip->timeText(), QStringLiteral("00:00"));
+        QCOMPARE(clip->progress(), 0.0);
+        QSignalSpy controls(clip.get(), &VideoProvider::controlsChanged);
+        Q_EMIT backend->progress(42'500, 120'000);
+        QCOMPARE(clip->timeText(), QStringLiteral("00:42 / 02:00"));
+        QCOMPARE(clip->progress(), 42'500.0 / 120'000.0);
+
+        QVERIFY(clip->handleKey(Qt::Key_Return));
+        QVERIFY(clip->paused());
+        QVERIFY(backend->paused);
+        QCOMPARE(clip->stateIcon(), QStringLiteral("media-playback-pause"));
+        QVERIFY(clip->controlsVisible());
+        QVERIFY(clip->handleKey(Qt::Key_Right));
+        QVERIFY(clip->handleKey(Qt::Key_Left));
+        QVERIFY(has(QStringLiteral("media.seek 10000")));
+        QVERIFY(has(QStringLiteral("media.seek -10000")));
+        // Paused, the bar stays.
+        QTest::qWait(3300);
+        QVERIFY(clip->controlsVisible());
+        QVERIFY(clip->handleKey(Qt::Key_Select));
+        QVERIFY(!clip->paused());
+        QVERIFY(has(QStringLiteral("media.resume")));
+        // Playing, it goes after a few seconds.
+        QTRY_VERIFY_WITH_TIMEOUT(!clip->controlsVisible(), 5000);
+        QVERIFY(controls.size() >= 6);
+        QVERIFY(!clip->handleKey(Qt::Key_Escape));
+        QVERIFY(!clip->handleKey(Qt::Key_Up));
+        // A length that is not known yet.
+        Q_EMIT backend->progress(5'000, 0);
+        QCOMPARE(clip->timeText(), QStringLiteral("00:05"));
+        QCOMPARE(clip->progress(), 0.0);
     }
 
     void errorState() {

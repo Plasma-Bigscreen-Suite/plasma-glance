@@ -105,16 +105,39 @@ public:
         return value.toDouble();
     }
 
-    int integer(const QString &key, int minimum, int maximum, int fallback) {
+    int integer(const QString &key, int minimum, int maximum, int fallback, bool required = false) {
         const QJsonValue value = take(key);
-        if (value.isUndefined())
+        if (value.isUndefined()) {
+            if (required)
+                invalid(key, QStringLiteral("is required"));
             return fallback;
+        }
         const double number = value.toDouble();
         if (!value.isDouble() || number < minimum || number > maximum || std::floor(number) != number) {
             invalid(key, QStringLiteral("must be a whole number from %1 to %2").arg(minimum).arg(maximum));
             return fallback;
         }
         return static_cast<int>(number);
+    }
+
+    // A required number of `minimum`..`maximum`; a boolean or a string is never one.
+    double requiredNumber(const QString &key, double minimum, double maximum) {
+        if (!has(key)) {
+            take(key);
+            invalid(key, QStringLiteral("is required"));
+            return 0;
+        }
+        return number(key, minimum, maximum, 0);
+    }
+
+    // A required finite number of any size.
+    double finite(const QString &key) {
+        const QJsonValue value = take(key);
+        if (!value.isDouble() || !std::isfinite(value.toDouble())) {
+            invalid(key, QStringLiteral("must be a finite number"));
+            return 0;
+        }
+        return value.toDouble();
     }
 
     bool boolean(const QString &key, bool fallback) {
@@ -241,6 +264,57 @@ std::optional<Error> parseMedia(Fields &fields, const ParseContext &context, Con
     return fields.error();
 }
 
+// Home Assistant's weather condition ids are lower case words joined by hyphens.
+const QRegularExpression &conditionPattern() {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z-]{1,32}$"));
+    return pattern;
+}
+
+std::optional<Error> parseTimer(Fields &fields, Content *content) {
+    content->endsAt = fields.requiredNumber(QStringLiteral("ends_at"), 0, kMaxUtcSeconds);
+    content->timerDuration = fields.integer(QStringLiteral("duration"), 1, kMaxTimerSeconds, 0, true);
+    if (fields.has(QStringLiteral("label")))
+        content->title = fields.string(QStringLiteral("label"), true, 1, 200);
+    fields.finish();
+    return fields.error();
+}
+
+std::optional<Error> parseWeather(Fields &fields, Content *content) {
+    Weather &weather = content->weather;
+    content->title = title(fields);
+    const QJsonObject current = fields.object(QStringLiteral("current"), true);
+    if (fields.failed())
+        return fields.error();
+    Fields now(current, QStringLiteral("params.current."));
+    weather.condition = now.pattern(QStringLiteral("condition"), true, conditionPattern());
+    weather.temperature = now.finite(QStringLiteral("temperature"));
+    weather.unit = now.string(QStringLiteral("unit"), true, 1, 16);
+    now.finish();
+    if (now.failed())
+        return now.error();
+    if (fields.has(QStringLiteral("hours"))) {
+        static const QRegularExpression time(QStringLiteral("^([01][0-9]|2[0-3]):[0-5][0-9]$"));
+        const QJsonArray hours = fields.array(QStringLiteral("hours"), 0, kMaxWeatherHours);
+        for (const QJsonValue &entry : hours) {
+            if (!entry.isObject()) {
+                fields.invalid(QStringLiteral("hours"), QStringLiteral("must hold objects"));
+                break;
+            }
+            Fields hour(entry.toObject(), QStringLiteral("params.hours."));
+            WeatherHour parsed;
+            parsed.time = hour.pattern(QStringLiteral("time"), true, time);
+            parsed.condition = hour.pattern(QStringLiteral("condition"), true, conditionPattern());
+            parsed.temperature = hour.finite(QStringLiteral("temperature"));
+            hour.finish();
+            if (hour.failed())
+                return hour.error();
+            weather.hours.append(parsed);
+        }
+    }
+    fields.finish();
+    return fields.error();
+}
+
 std::optional<Error> resolveExperience(const QString &id, const QJsonObject &params,
                                        const ParseContext &context, Content *content, bool *needsResolve) {
     const ExperienceInfo *info = context.registry->find(id);
@@ -277,6 +351,10 @@ std::optional<Error> resolveExperience(const QString &id, const QJsonObject &par
         fields.finish();
         return fields.error();
     }
+    if (id == QLatin1String("timer"))
+        return parseTimer(fields, content);
+    if (id == QLatin1String("weather"))
+        return parseWeather(fields, content);
     // image, video, dashboard
     return parseMedia(fields, context, content);
 }

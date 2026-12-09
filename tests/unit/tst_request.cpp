@@ -54,6 +54,38 @@ QJsonObject open(const QString &experience, const QJsonValue &params = QJsonValu
     return request;
 }
 
+QJsonObject timerParams(const QJsonObject &extra = {}) {
+    QJsonObject params{{QStringLiteral("ends_at"), 1765280000.5}, {QStringLiteral("duration"), 300}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        params.insert(it.key(), it.value());
+    return params;
+}
+
+QJsonObject current(const QJsonObject &extra = {}) {
+    QJsonObject object{{QStringLiteral("condition"), QStringLiteral("partlycloudy")},
+                       {QStringLiteral("temperature"), 21.5},
+                       {QStringLiteral("unit"), QStringLiteral("°C")}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        object.insert(it.key(), it.value());
+    return object;
+}
+
+QJsonObject hour(const QString &time, const QJsonObject &extra = {}) {
+    QJsonObject object{{QStringLiteral("time"), time},
+                       {QStringLiteral("condition"), QStringLiteral("rainy")},
+                       {QStringLiteral("temperature"), -3}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        object.insert(it.key(), it.value());
+    return object;
+}
+
+QJsonObject weatherParams(const QJsonObject &extra = {}) {
+    QJsonObject params{{QStringLiteral("current"), current()}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        params.insert(it.key(), it.value());
+    return params;
+}
+
 } // namespace
 
 class RequestTest : public QObject {
@@ -602,6 +634,203 @@ private Q_SLOTS:
 
         result = parse(open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), cameras},
                                                                    {QStringLiteral("layout"), 1}}));
+        QVERIFY(result.error);
+    }
+
+    // Content compares field by field, lists included (an experience is not opened twice).
+    void contentEquality() {
+        Content a;
+        a.cameras = {{QStringLiteral("camera.a"),
+                      QStringLiteral("A"),
+                      {{QStringLiteral("hls"), QUrl(QStringLiteral("https://ha.local/a.m3u8"))}},
+                      5}};
+        a.items = {{QStringLiteral("Temperature"), QStringLiteral("21"), QStringLiteral("°C")}};
+        a.weather.hours = {{QStringLiteral("10:00"), QStringLiteral("sunny"), 1}};
+        Content b = a;
+        QVERIFY(a == b);
+        b.cameras[0].sources[0].url = QUrl(QStringLiteral("https://ha.local/b.m3u8"));
+        QVERIFY(!(a == b));
+        b = a;
+        b.cameras[0].snapshotInterval = 6;
+        QVERIFY(!(a == b));
+        b = a;
+        b.items[0].unit = QStringLiteral("K");
+        QVERIFY(!(a == b));
+        b = a;
+        b.weather.hours[0].temperature = 2;
+        QVERIFY(!(a == b));
+        b = a;
+        b.endsAt = 1;
+        QVERIFY(!(a == b));
+    }
+
+    void openTimer() {
+        ParseResult result = parse(open(QStringLiteral("timer"), timerParams()));
+        QVERIFY2(!result.error, qPrintable(result.error ? result.error->message : QString()));
+        const Content &content = result.request.show.content;
+        QCOMPARE(content.type, QStringLiteral("timer"));
+        QCOMPARE(content.experience, QStringLiteral("timer"));
+        QCOMPARE(content.endsAt, 1765280000.5);
+        QCOMPARE(content.timerDuration, 300);
+        QCOMPARE(content.title, QString());
+        QCOMPARE(result.request.show.presentation, Presentation::Fullscreen);
+        QVERIFY(!result.request.show.pauseMedia);
+        QCOMPARE(result.request.show.duration, 0);
+
+        result = parse(open(QStringLiteral("timer"),
+                            timerParams({{QStringLiteral("label"), QStringLiteral("Pasta")},
+                                         {QStringLiteral("duration"), 86400},
+                                         {QStringLiteral("ends_at"), 0}}),
+                            {{QStringLiteral("presentation"), QStringLiteral("interactive")}}));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.content.title, QStringLiteral("Pasta"));
+        QCOMPARE(result.request.show.content.timerDuration, 86400);
+        QCOMPARE(result.request.show.presentation, Presentation::Interactive);
+
+        // The same card as content of a show.
+        result = parse(show({{QStringLiteral("type"), QStringLiteral("experience")},
+                             {QStringLiteral("experience"), QStringLiteral("timer")},
+                             {QStringLiteral("params"), timerParams()}},
+                            {{QStringLiteral("presentation"), QStringLiteral("interactive")}}));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.content.timerDuration, 300);
+    }
+
+    void openWeather() {
+        const QJsonArray hours{hour(QStringLiteral("00:00")), hour(QStringLiteral("23:59"))};
+        ParseResult result = parse(open(QStringLiteral("weather"),
+                                        weatherParams({{QStringLiteral("title"), QStringLiteral("Home")},
+                                                       {QStringLiteral("hours"), hours}}),
+                                        {{QStringLiteral("presentation"), QStringLiteral("interactive")}}));
+        QVERIFY2(!result.error, qPrintable(result.error ? result.error->message : QString()));
+        const Content &content = result.request.show.content;
+        QCOMPARE(content.type, QStringLiteral("weather"));
+        QCOMPARE(content.title, QStringLiteral("Home"));
+        QCOMPARE(content.weather.condition, QStringLiteral("partlycloudy"));
+        QCOMPARE(content.weather.temperature, 21.5);
+        QCOMPARE(content.weather.unit, QStringLiteral("°C"));
+        QCOMPARE(content.weather.hours.size(), 2);
+        QCOMPARE(content.weather.hours.at(1),
+                 (WeatherHour{QStringLiteral("23:59"), QStringLiteral("rainy"), -3}));
+        QCOMPARE(result.request.show.presentation, Presentation::Interactive);
+
+        // No title, no hours, an empty list of hours, eight hours.
+        QVERIFY(!parse(open(QStringLiteral("weather"), weatherParams())).error);
+        QVERIFY(
+            !parse(open(QStringLiteral("weather"), weatherParams({{QStringLiteral("hours"), QJsonArray()}})))
+                 .error);
+        QJsonArray eight;
+        for (int i = 0; i < 8; ++i)
+            eight.append(hour(QStringLiteral("1%1:00").arg(i)));
+        result = parse(open(QStringLiteral("weather"), weatherParams({{QStringLiteral("hours"), eight}})));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.content.weather.hours.size(), 8);
+    }
+
+    void timerAndWeatherRejections_data() {
+        QTest::addColumn<QJsonObject>("request");
+        const auto timer = [](const QJsonObject &params) { return open(QStringLiteral("timer"), params); };
+        const auto weather = [](const QJsonObject &params) {
+            return open(QStringLiteral("weather"), params);
+        };
+        QTest::newRow("timer no params") << open(QStringLiteral("timer"));
+        QTest::newRow("timer no ends_at") << timer({{QStringLiteral("duration"), 5}});
+        QTest::newRow("timer no duration") << timer({{QStringLiteral("ends_at"), 5}});
+        QTest::newRow("timer ends_at bool") << timer(timerParams({{QStringLiteral("ends_at"), true}}));
+        QTest::newRow("timer ends_at text")
+            << timer(timerParams({{QStringLiteral("ends_at"), QStringLiteral("5")}}));
+        QTest::newRow("timer ends_at negative") << timer(timerParams({{QStringLiteral("ends_at"), -1}}));
+        QTest::newRow("timer ends_at past 9999") << timer(timerParams({{QStringLiteral("ends_at"), 3e11}}));
+        QTest::newRow("timer duration 0") << timer(timerParams({{QStringLiteral("duration"), 0}}));
+        QTest::newRow("timer duration a day and a second")
+            << timer(timerParams({{QStringLiteral("duration"), 86401}}));
+        QTest::newRow("timer duration fraction") << timer(timerParams({{QStringLiteral("duration"), 1.5}}));
+        QTest::newRow("timer duration bool") << timer(timerParams({{QStringLiteral("duration"), true}}));
+        QTest::newRow("timer label empty") << timer(timerParams({{QStringLiteral("label"), QString()}}));
+        QTest::newRow("timer label long")
+            << timer(timerParams({{QStringLiteral("label"), QString(201, QLatin1Char('a'))}}));
+        QTest::newRow("timer label number") << timer(timerParams({{QStringLiteral("label"), 4}}));
+        QTest::newRow("timer label control")
+            << timer(timerParams({{QStringLiteral("label"), QStringLiteral("a\nb")}}));
+        QTest::newRow("timer unknown key")
+            << timer(timerParams({{QStringLiteral("title"), QStringLiteral("x")}}));
+        QTest::newRow("timer passive") << open(QStringLiteral("timer"), timerParams(),
+                                               {{QStringLiteral("presentation"), QStringLiteral("passive")}});
+        QTest::newRow("timer pause media")
+            << open(QStringLiteral("timer"), timerParams(), {{QStringLiteral("pause_media"), true}});
+
+        QTest::newRow("weather no params") << open(QStringLiteral("weather"));
+        QTest::newRow("weather no current") << weather({{QStringLiteral("title"), QStringLiteral("x")}});
+        QTest::newRow("weather current not object") << weather({{QStringLiteral("current"), 4}});
+        QTest::newRow("weather title empty")
+            << weather(weatherParams({{QStringLiteral("title"), QString()}}));
+        QTest::newRow("weather title long")
+            << weather(weatherParams({{QStringLiteral("title"), QString(201, QLatin1Char('a'))}}));
+        QTest::newRow("weather unknown key")
+            << weather(weatherParams({{QStringLiteral("unit"), QStringLiteral("C")}}));
+        QTest::newRow("current condition upper") << weather(
+            {{QStringLiteral("current"), current({{QStringLiteral("condition"), QStringLiteral("Sunny")}})}});
+        QTest::newRow("current condition long")
+            << weather({{QStringLiteral("current"),
+                         current({{QStringLiteral("condition"), QString(33, QLatin1Char('a'))}})}});
+        QTest::newRow("current condition digits") << weather(
+            {{QStringLiteral("current"), current({{QStringLiteral("condition"), QStringLiteral("rain2")}})}});
+        QTest::newRow("current temperature bool")
+            << weather({{QStringLiteral("current"), current({{QStringLiteral("temperature"), true}})}});
+        QTest::newRow("current temperature text") << weather(
+            {{QStringLiteral("current"), current({{QStringLiteral("temperature"), QStringLiteral("21")}})}});
+        QTest::newRow("current temperature missing") << weather(
+            {{QStringLiteral("current"), QJsonObject{{QStringLiteral("condition"), QStringLiteral("sunny")},
+                                                     {QStringLiteral("unit"), QStringLiteral("C")}}}});
+        QTest::newRow("current unit missing") << weather(
+            {{QStringLiteral("current"), QJsonObject{{QStringLiteral("condition"), QStringLiteral("sunny")},
+                                                     {QStringLiteral("temperature"), 1}}}});
+        QTest::newRow("current unit long")
+            << weather({{QStringLiteral("current"),
+                         current({{QStringLiteral("unit"), QString(17, QLatin1Char('u'))}})}});
+        QTest::newRow("current unknown key")
+            << weather({{QStringLiteral("current"), current({{QStringLiteral("humidity"), 50}})}});
+        QJsonArray nine;
+        for (int i = 0; i < 9; ++i)
+            nine.append(hour(QStringLiteral("10:00")));
+        QTest::newRow("nine hours") << weather(weatherParams({{QStringLiteral("hours"), nine}}));
+        QTest::newRow("hours not list")
+            << weather(weatherParams({{QStringLiteral("hours"), hour(QStringLiteral("10:00"))}}));
+        QTest::newRow("hour not object")
+            << weather(weatherParams({{QStringLiteral("hours"), QJsonArray{4}}}));
+        QTest::newRow("hour 24:00") << weather(
+            weatherParams({{QStringLiteral("hours"), QJsonArray{hour(QStringLiteral("24:00"))}}}));
+        QTest::newRow("hour 9:00") << weather(
+            weatherParams({{QStringLiteral("hours"), QJsonArray{hour(QStringLiteral("9:00"))}}}));
+        QTest::newRow("hour 10:60") << weather(
+            weatherParams({{QStringLiteral("hours"), QJsonArray{hour(QStringLiteral("10:60"))}}}));
+        QTest::newRow("hour condition") << weather(
+            weatherParams({{QStringLiteral("hours"),
+                            QJsonArray{hour(QStringLiteral("10:00"),
+                                            {{QStringLiteral("condition"), QStringLiteral("a b")}})}}}));
+        QTest::newRow("hour temperature bool") << weather(weatherParams(
+            {{QStringLiteral("hours"),
+              QJsonArray{hour(QStringLiteral("10:00"), {{QStringLiteral("temperature"), false}})}}}));
+        QTest::newRow("hour unit") << weather(weatherParams(
+            {{QStringLiteral("hours"),
+              QJsonArray{hour(QStringLiteral("10:00"), {{QStringLiteral("unit"), QStringLiteral("C")}})}}}));
+        QTest::newRow("weather passive")
+            << open(QStringLiteral("weather"), weatherParams(),
+                    {{QStringLiteral("presentation"), QStringLiteral("passive")}});
+    }
+
+    void timerAndWeatherRejections() {
+        QFETCH(QJsonObject, request);
+        const ParseResult result = parse(request);
+        QVERIFY(result.error);
+        QCOMPARE(result.error->code, ErrorCode::InvalidRequest);
+    }
+
+    // A number too large for a double is not a finite temperature.
+    void infiniteTemperatureRejected() {
+        const QByteArray text = R"({"id": "r1", "command": "open", "experience": "weather", "params":
+            {"current": {"condition": "sunny", "temperature": 1e999, "unit": "C"}}})";
+        const ParseResult result = parseRequest(text, ParseContext{{kHa}, &m_registry});
         QVERIFY(result.error);
     }
 

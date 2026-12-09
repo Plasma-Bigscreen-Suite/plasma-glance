@@ -49,6 +49,22 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
     entry.audio = QStringLiteral("on");
     m_entries.append(entry);
 
+    // Expanded answers of Plasma Assist: text on a card above the application, closed with Back.
+    // Glance only shows them; a timer belongs to whoever opened it.
+    entry.id = entry.contentType = QStringLiteral("timer");
+    entry.params = {QStringLiteral("ends_at"), QStringLiteral("duration"), QStringLiteral("label")};
+    entry.requiredParams = {QStringLiteral("ends_at"), QStringLiteral("duration")};
+    entry.presentations = focused;
+    entry.needsKeyboard = true;
+    entry.interruption = QStringLiteral("never");
+    entry.audio = QStringLiteral("none");
+    m_entries.append(entry);
+
+    entry.id = entry.contentType = QStringLiteral("weather");
+    entry.params = {QStringLiteral("title"), QStringLiteral("current"), QStringLiteral("hours")};
+    entry.requiredParams = {QStringLiteral("current")};
+    m_entries.append(entry);
+
     if (webEngine) {
         entry.id = entry.contentType = QStringLiteral("dashboard");
         entry.params = {QStringLiteral("url")};
