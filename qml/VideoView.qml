@@ -36,7 +36,7 @@ Item {
             spacing: 24 * view.unit
 
             Image {
-                id: state
+                id: playState
                 anchors.verticalCenter: parent.verticalCenter
                 width: 64 * view.unit
                 height: width
@@ -57,7 +57,7 @@ Item {
             Rectangle {
                 id: track
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - state.width - times.width - 2 * parent.spacing
+                width: parent.width - playState.width - times.width - 2 * parent.spacing
                 height: 14 * view.unit
                 radius: height / 2
                 color: "#40ffffff"
