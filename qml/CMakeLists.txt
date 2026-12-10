@@ -31,3 +31,6 @@ qt_add_qml_module(glance_views
 if(GLANCE_WEBENGINE)
     target_link_libraries(glance_views PRIVATE Qt6::WebEngineQuick)
 endif()
+
+# Standard Qt editor behavior/accessibility; no KDE Frameworks dependency.
+target_link_libraries(glance_views PRIVATE Qt6::QuickControls2)

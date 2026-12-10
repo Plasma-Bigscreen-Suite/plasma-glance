@@ -18,6 +18,10 @@ HttpFetch::~HttpFetch() {
     abort();
 }
 
+bool HttpFetch::running() const {
+    return m_reply != nullptr;
+}
+
 void HttpFetch::get(const QUrl &url, const QStringList &trustedOrigins, const FetchLimits &limits) {
     start(url, trustedOrigins, limits, false);
 }

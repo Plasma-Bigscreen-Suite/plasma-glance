@@ -21,7 +21,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml DBus Network Multimedia)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml QuickControls2 DBus Network Multimedia)
 find_package(LayerShellQt 6.0 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 if(GLANCE_WEBENGINE)
