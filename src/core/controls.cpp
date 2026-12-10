@@ -191,6 +191,61 @@ QList<ControlRow> buildControls(const ControlsInput &input) {
     return rows;
 }
 
+namespace {
+
+QList<ControlItem> rowItems(const QList<ControlRow> &rows, const QString &id) {
+    for (const ControlRow &row : rows) {
+        if (row.id == id)
+            return row.items;
+    }
+    return {};
+}
+
+MenuTile groupTile(const QString &id, const QString &label, const QString &icon,
+                   const QList<ControlItem> &children, const QString &emptyReason) {
+    MenuTile tile{item(id, label, icon, QString()), children};
+    const bool any = std::any_of(children.cbegin(), children.cend(),
+                                 [](const ControlItem &child) { return child.enabled; });
+    if (!any) {
+        tile.item.enabled = false;
+        tile.item.reason = children.isEmpty() ? emptyReason : children.first().reason;
+    }
+    return tile;
+}
+
+} // namespace
+
+QList<MenuTile> buildMenu(const ControlsInput &input) {
+    const QList<ControlRow> rows = buildControls(input);
+    // playpause, stop, back, forward
+    const QList<ControlItem> playback = rowItems(rows, QStringLiteral("playback"));
+    // volume_down, mute, volume_up
+    const QList<ControlItem> volume = rowItems(rows, QStringLiteral("volume"));
+    ControlItem ambient = rowItems(rows, QStringLiteral("ambient")).first();
+    ambient.label = QStringLiteral("Screensaver");
+    const QString noApps = !input.bridgePresent   ? kNoBridge
+                           : !input.bridgeControl ? kOldBridge
+                                                  : QStringLiteral("No applications are known");
+    // Seek back and forward first, as on the remote's left and right.
+    const QList<ControlItem> seekAndStop{playback.at(2), playback.at(3), playback.at(0), playback.at(1)};
+    const QList<ControlItem> levels{volume.at(0), volume.at(2), volume.at(1)};
+    QList<MenuTile> menu;
+    menu.append({playback.at(0), {}});
+    menu.append({volume.at(1), {}});
+    menu.append(groupTile(QStringLiteral("group:playback"), QStringLiteral("Playback"),
+                          QStringLiteral("media-seek-forward"), seekAndStop, QString()));
+    menu.append(groupTile(QStringLiteral("group:volume"), QStringLiteral("Volume"),
+                          QStringLiteral("audio-volume-high"), levels, QString()));
+    menu.append(groupTile(QStringLiteral("group:apps"), QStringLiteral("Apps"),
+                          QStringLiteral("applications-other"), rowItems(rows, QStringLiteral("apps")),
+                          noApps));
+    menu.append(groupTile(QStringLiteral("group:cameras"), QStringLiteral("Cameras"),
+                          QStringLiteral("camera-web"), rowItems(rows, QStringLiteral("cameras")),
+                          QString()));
+    menu.append({ambient, {}});
+    return menu;
+}
+
 QString nowPlayingText(const ControlsInput &input) {
     const QJsonObject now = input.snapshot.value(QStringLiteral("now_playing")).toObject();
     const QString title = now.value(QStringLiteral("title")).toString().left(200);
@@ -284,28 +339,64 @@ ControlAction actionFor(const ControlsInput &input, const QString &itemId) {
     return action;
 }
 
-Focus moveFocus(const QList<ControlRow> &rows, Focus focus, int key) {
-    if (rows.isEmpty())
+int gridIndex(int count, int columns, GridFocus focus) {
+    if (count <= 0)
+        return 0;
+    const int rows = (count + columns - 1) / columns;
+    const int row = std::clamp(focus.row, 0, rows - 1);
+    const int column = std::clamp(focus.column, 0, columns - 1);
+    return std::min(row * columns + column, count - 1);
+}
+
+GridFocus gridFocusAt(int columns, int index) {
+    return {index / columns, index % columns};
+}
+
+GridFocus moveGridFocus(int count, int columns, GridFocus focus, int key) {
+    if (count <= 0)
         return {};
+    const int rows = (count + columns - 1) / columns;
+    focus.row = std::clamp(focus.row, 0, rows - 1);
+    focus.column = std::clamp(focus.column, 0, columns - 1);
+    const int index = gridIndex(count, columns, focus);
+    // Where the focus really is: on a short last row, left of the remembered column.
+    const int column = index % columns;
     switch (key) {
     case Qt::Key_Up:
         focus.row = std::max(0, focus.row - 1);
         break;
     case Qt::Key_Down:
-        focus.row = std::min(static_cast<int>(rows.size()) - 1, focus.row + 1);
+        focus.row = std::min(rows - 1, focus.row + 1);
         break;
     case Qt::Key_Left:
-        focus.column = std::max(0, focus.column - 1);
+        focus.column = std::max(0, column - 1);
         break;
     case Qt::Key_Right:
-        ++focus.column;
+        focus.column = index + 1 < count && column + 1 < columns ? column + 1 : column;
         break;
     default:
         break;
     }
-    focus.row = std::clamp(focus.row, 0, static_cast<int>(rows.size()) - 1);
-    focus.column = std::clamp(focus.column, 0, static_cast<int>(rows.at(focus.row).items.size()) - 1);
     return focus;
+}
+
+int firstEnabled(const QList<ControlItem> &items) {
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        if (items.at(i).enabled)
+            return static_cast<int>(i);
+    }
+    return 0;
+}
+
+int firstVisibleRow(int rows, int visibleRows, int focusRow, int first) {
+    if (visibleRows <= 0 || rows <= visibleRows)
+        return 0;
+    first = std::clamp(first, 0, rows - visibleRows);
+    if (focusRow < first)
+        return focusRow;
+    if (focusRow >= first + visibleRows)
+        return focusRow - visibleRows + 1;
+    return first;
 }
 
 } // namespace glance

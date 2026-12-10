@@ -29,6 +29,11 @@ public:
         playing = false;
         record(QStringLiteral("media.stop"));
     }
+    void setPaused(bool paused) override {
+        this->paused = paused;
+        record(paused ? QStringLiteral("media.pause") : QStringLiteral("media.resume"));
+    }
+    void seekBy(qint64 deltaMs) override { record(QStringLiteral("media.seek %1").arg(deltaMs)); }
 
     // Delivers a picture as a real player would.
     void deliver(const QSize &size = QSize(64, 36)) {
@@ -42,6 +47,7 @@ public:
     QPointer<QVideoSink> sink;
     bool muted = true;
     bool playing = false;
+    bool paused = false;
 };
 
 } // namespace testing

@@ -14,9 +14,10 @@ private Q_SLOTS:
         QStringList ids;
         for (const ExperienceInfo &info : registry.all())
             ids.append(info.id);
-        QCOMPARE(ids, (QStringList{QStringLiteral("camera"), QStringLiteral("cameras"),
-                                   QStringLiteral("tv-controls"), QStringLiteral("image"),
-                                   QStringLiteral("video")}));
+        QCOMPARE(ids,
+                 (QStringList{QStringLiteral("camera"), QStringLiteral("cameras"),
+                              QStringLiteral("tv-controls"), QStringLiteral("image"), QStringLiteral("video"),
+                              QStringLiteral("timer"), QStringLiteral("weather")}));
         QVERIFY(!registry.find(QStringLiteral("dashboard")));
         QVERIFY(registry.leftOut(QStringLiteral("dashboard")));
         QVERIFY(!registry.leftOut(QStringLiteral("nope")));
@@ -42,10 +43,33 @@ private Q_SLOTS:
         QCOMPARE(camera->requiredParams, QStringList{QStringLiteral("entity")});
     }
 
+    // Cards for Plasma Assist's expanded answers: focused, never pause media, refused when locked.
+    void timerAndWeather() {
+        const ExperienceRegistry registry;
+        const ExperienceInfo *timer = registry.find(QStringLiteral("timer"));
+        QCOMPARE(timer->contentType, QStringLiteral("timer"));
+        QCOMPARE(timer->params, (QStringList{QStringLiteral("ends_at"), QStringLiteral("duration"),
+                                             QStringLiteral("label")}));
+        QCOMPARE(timer->requiredParams, (QStringList{QStringLiteral("ends_at"), QStringLiteral("duration")}));
+        const ExperienceInfo *weather = registry.find(QStringLiteral("weather"));
+        QCOMPARE(weather->params,
+                 (QStringList{QStringLiteral("title"), QStringLiteral("current"), QStringLiteral("hours")}));
+        QCOMPARE(weather->requiredParams, QStringList{QStringLiteral("current")});
+        for (const ExperienceInfo *info : {timer, weather}) {
+            QCOMPARE(info->presentations,
+                     (QStringList{QStringLiteral("interactive"), QStringLiteral("fullscreen")}));
+            QVERIFY(info->needsKeyboard);
+            QCOMPARE(info->interruption, QStringLiteral("never"));
+            QCOMPARE(info->audio, QStringLiteral("none"));
+            QCOMPARE(info->dismissal, QStringLiteral("back"));
+            QVERIFY(info->refusedWhileLocked);
+        }
+    }
+
     void json() {
         const ExperienceRegistry registry(true);
         const QJsonArray list = registry.toJson();
-        QCOMPARE(list.size(), 6);
+        QCOMPARE(list.size(), 8);
         const QJsonObject dashboard = list.last().toObject();
         QCOMPARE(dashboard.value(QStringLiteral("id")).toString(), QStringLiteral("dashboard"));
         QCOMPARE(dashboard.value(QStringLiteral("params")).toArray(), QJsonArray{QStringLiteral("url")});

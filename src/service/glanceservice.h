@@ -3,6 +3,7 @@
 #pragma once
 
 #include "engine.h"
+#include "events.h"
 #include "experiences.h"
 #include "protocol.h"
 #include "request.h"
@@ -75,6 +76,8 @@ Q_SIGNALS:
     void stateChanged();
     void stateNameChanged(const QString &state);
     void pendingOriginChanged();
+    // An overlay was shown, updated, expanded, minimized, hidden or dismissed (events.h).
+    void overlayEvent(const QJsonObject &event);
 
 private:
     struct Forward {
@@ -90,7 +93,8 @@ private:
     void forward(const ParseResult &parsed, Reply reply);
     Origin originOf(const QString &sender, const Request &request);
     void finish(const QString &id, const QJsonObject &reply, const Reply &callback);
-    void changed();
+    // `reason`: why overlays that are gone now were dismissed (events.h).
+    void changed(const QString &reason);
     void announce();
     void giveUp(quint64 serial);
     void refreshSources(const QString &overlayId);
@@ -109,6 +113,9 @@ private:
     QString m_announced;
     QString m_announcedState = QStringLiteral("idle");
     QString m_pendingOrigin;
+    // What was shown and waiting after the last change, and the last overlay dismissed.
+    Snapshot m_snapshot;
+    QJsonValue m_lastDismissed = QJsonValue(QJsonValue::Null);
     // When the "Camera blocked" card was last shown, by origin.
     QHash<QString, qint64> m_blockedCards;
 };

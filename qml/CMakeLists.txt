@@ -23,6 +23,8 @@ qt_add_qml_module(glance_views
         CamerasView.qml
         VideoView.qml
         ControlsView.qml
+        TimerView.qml
+        WeatherView.qml
         Settings.qml
         ${_glance_optional_views}
 )

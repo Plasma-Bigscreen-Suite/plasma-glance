@@ -17,6 +17,17 @@ using namespace glance;
 
 namespace {
 
+// A generated square test picture (no camera image), encoded as JPEG.
+QByteArray squareJpeg(int side) {
+    QImage image(side, side, QImage::Format_RGB32);
+    image.fill(QColor(0x30, 0x60, 0x90));
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "JPEG");
+    return bytes;
+}
+
 QByteArray jpeg() {
     QFile file(qEnvironmentVariable("GLANCE_SOURCE_DIR") + QStringLiteral("/tests/fixtures/frame.jpg"));
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -38,7 +49,8 @@ private:
         return camera;
     }
 
-    std::unique_ptr<CameraProvider> provider(const Camera &camera, bool wantsSound = false) {
+    std::unique_ptr<CameraProvider> provider(const Camera &camera, bool wantsSound = false,
+                                             bool fitted = false) {
         ProviderContext context;
         context.network = &network;
         context.settings = settings.get();
@@ -48,7 +60,7 @@ private:
             backend = new FakeMediaBackend(parent);
             return backend;
         };
-        auto made = std::make_unique<CameraProvider>(camera, wantsSound, context);
+        auto made = std::make_unique<CameraProvider>(camera, wantsSound, context, nullptr, fitted);
         // Waits of a fiftieth: 1 s backoff -> 20 ms, 8 s first frame -> 160 ms.
         made->scaleDelay = [](int ms) { return ms / 50; };
         return made;
@@ -70,6 +82,7 @@ private Q_SLOTS:
         file.close();
         settings = std::make_unique<SettingsStore>(dir.path());
         server.route(QStringLiteral("/good-snapshot"), body(jpeg(), "image/jpeg"));
+        server.route(QStringLiteral("/square-snapshot"), body(squareJpeg(600), "image/jpeg"));
     }
 
     void init() {
@@ -234,6 +247,97 @@ private Q_SLOTS:
         QPointer<FakeMediaBackend> player = backend;
         cam.reset();
         QVERIFY(!player || !player->playing);
+    }
+
+    // The size the picture is seen at, from the stream and from snapshots, told once per change.
+    void pictureSizeFromTheStream() {
+        auto cam = provider(camera({QStringLiteral("hls")}));
+        QSignalSpy changed(cam.get(), &ContentProvider::pictureSizeChanged);
+        cam->start();
+        QVERIFY(cam->pictureSize().isEmpty());
+        backend->deliver(QSize(1024, 1024));
+        QCOMPARE(cam->pictureSize(), QSize(1024, 1024));
+        QCOMPARE(changed.size(), 1);
+        backend->deliver(QSize(1024, 1024));
+        QCOMPARE(changed.size(), 1);
+        backend->deliver(QSize(640, 480));
+        QCOMPARE(cam->pictureSize(), QSize(640, 480));
+        QCOMPARE(changed.size(), 2);
+        // An empty frame (a player that stops) is passed on but changes no size.
+        backend->sink->setVideoFrame(QVideoFrame());
+        QCOMPARE(cam->pictureSize(), QSize(640, 480));
+        cam->stop();
+    }
+
+    void pictureSizeFromSnapshots() {
+        auto cam = provider(camera({QStringLiteral("snapshot")}, QStringLiteral("/square")));
+        QSignalSpy changed(cam.get(), &ContentProvider::pictureSizeChanged);
+        cam->start();
+        QTRY_COMPARE(cam->pictureSize(), QSize(600, 600));
+        QCOMPARE(changed.size(), 1);
+        cam->stop();
+    }
+
+    // The name goes in a strip below the picture of a card in the picture's shape.
+    void titleStrip() {
+        auto cam = provider(camera({QStringLiteral("hls")}), false, true);
+        QSignalSpy changed(cam.get(), &CameraProvider::layoutChanged);
+        QVERIFY(!cam->titleBelow());
+        cam->setPresentation(Presentation::Passive);
+        QCOMPARE(changed.size(), 0);
+        cam->setScreen(QSize(1920, 1080), 0.05);
+        QVERIFY(cam->titleBelow());
+        QCOMPARE(cam->titleHeight(), 48);
+        cam->setScreen(QSize(1280, 720), 0.05);
+        QCOMPARE(cam->titleHeight(), 32);
+        // Fullscreen: the name lies over the bars.
+        cam->setPresentation(Presentation::Fullscreen);
+        QVERIFY(!cam->titleBelow());
+        QCOMPARE(changed.size(), 3);
+        // A cell of a grid, and a camera without a name, have no strip.
+        auto cell = provider(camera({QStringLiteral("hls")}));
+        cell->setScreen(QSize(1920, 1080), 0.05);
+        QVERIFY(!cell->titleBelow());
+        Camera nameless = camera({QStringLiteral("hls")});
+        nameless.title.clear();
+        auto plain = provider(nameless, false, true);
+        plain->setScreen(QSize(1920, 1080), 0.05);
+        QCOMPARE(plain->titleHeight(), 0);
+    }
+
+    // A camera that shows nothing for two minutes gives up instead of retrying for ever.
+    void givesUpWhenNothingComes() {
+        withClock = true;
+        auto cam = provider(camera({QStringLiteral("snapshot")}));
+        QSignalSpy gaveUp(cam.get(), &ContentProvider::gaveUp);
+        cam->start();
+        QTRY_COMPARE(cam->status(), QStringLiteral("error"));
+        QCOMPARE(gaveUp.size(), 0);
+        server.requested.clear();
+        now += kCameraGiveUpMs;
+        QTRY_COMPARE(gaveUp.size(), 1);
+        QCOMPARE(cam->status(), QStringLiteral("error"));
+        QCOMPARE(cam->currentKind(), QString());
+        // No more tries.
+        const qsizetype tries = server.requested.size();
+        QTest::qWait(200);
+        QCOMPARE(server.requested.size(), tries);
+    }
+
+    // Each picture starts the two minutes again: a stream that drops after an hour retries.
+    void picturesKeepItAlive() {
+        withClock = true;
+        auto cam = provider(camera({QStringLiteral("hls")}));
+        QSignalSpy gaveUp(cam.get(), &ContentProvider::gaveUp);
+        cam->start();
+        now += 3600 * 1000;
+        backend->deliver();
+        now += kCameraGiveUpMs - 1;
+        QPointer<FakeMediaBackend> first = backend;
+        Q_EMIT backend->failed(QStringLiteral("network"));
+        QTRY_VERIFY(backend && backend != first);
+        QCOMPARE(gaveUp.size(), 0);
+        cam->stop();
     }
 };
 

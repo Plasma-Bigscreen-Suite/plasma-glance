@@ -36,6 +36,8 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void StateChanged();
+    // One overlay event as compact JSON (events.h), sent before the StateChanged of the same change.
+    void OverlayEvent(const QString &event);
 
 private:
     void announceState(const QString &state);

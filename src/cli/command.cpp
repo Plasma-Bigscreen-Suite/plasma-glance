@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUrl>
@@ -26,10 +27,11 @@ const QHash<QString, QSet<QString>> kOptions{
       QStringLiteral("position"), QStringLiteral("duration"), QStringLiteral("priority"),
       QStringLiteral("key")}},
     {QStringLiteral("open"),
-     {QStringLiteral("experience"), QStringLiteral("camera"), QStringLiteral("mode")}},
-    {QStringLiteral("expand"), {QStringLiteral("overlay")}},
-    {QStringLiteral("minimize"), {QStringLiteral("overlay")}},
-    {QStringLiteral("dismiss"), {QStringLiteral("overlay"), QStringLiteral("all")}},
+     {QStringLiteral("experience"), QStringLiteral("camera"), QStringLiteral("params"),
+      QStringLiteral("mode")}},
+    {QStringLiteral("expand"), {QStringLiteral("overlay"), QStringLiteral("key")}},
+    {QStringLiteral("minimize"), {QStringLiteral("overlay"), QStringLiteral("key")}},
+    {QStringLiteral("dismiss"), {QStringLiteral("overlay"), QStringLiteral("key"), QStringLiteral("all")}},
     {QStringLiteral("toggle"), {}},
     {QStringLiteral("state"), {}},
 };
@@ -78,9 +80,19 @@ Parsed build(const QString &command, const QHash<QString, QString> &options) {
         if (!options.contains(QStringLiteral("experience")))
             return failure(QStringLiteral("open needs --experience"));
         request.insert(QStringLiteral("experience"), options.value(QStringLiteral("experience")));
+        if (options.contains(QStringLiteral("camera")) && options.contains(QStringLiteral("params")))
+            return failure(QStringLiteral("--camera and --params do not go together"));
         if (options.contains(QStringLiteral("camera")))
             request.insert(QStringLiteral("params"),
                            QJsonObject{{QStringLiteral("entity"), options.value(QStringLiteral("camera"))}});
+        if (options.contains(QStringLiteral("params"))) {
+            // Passed on as it is: the service checks it like any other request.
+            const QJsonDocument params =
+                QJsonDocument::fromJson(options.value(QStringLiteral("params")).toUtf8());
+            if (!params.isObject())
+                return failure(QStringLiteral("--params needs a JSON object"));
+            request.insert(QStringLiteral("params"), params.object());
+        }
         return parsed;
     }
     if (command != QLatin1String("show"))
@@ -154,6 +166,11 @@ Parsed parseArguments(const QStringList &arguments) {
     QHash<QString, QString> options;
     for (qsizetype i = 1; i < arguments.size(); ++i) {
         QString name = arguments.at(i);
+        // open ID is open --experience ID.
+        if (command == QLatin1String("open") && i == 1 && !name.startsWith(QLatin1String("--"))) {
+            options.insert(QStringLiteral("experience"), name);
+            continue;
+        }
         if (!name.startsWith(QLatin1String("--")))
             return failure(QStringLiteral("unexpected argument: %1").arg(name));
         name = name.mid(2);
@@ -238,16 +255,19 @@ QString usage() {
         "  show --notify TITLE [--message TEXT] [--icon NAME]\n"
         "       show options: --mode passive|interactive|fullscreen  --position top_right|top_left|\n"
         "       bottom_right|bottom_left|center  --duration SECONDS  --priority 0..100  --key KEY\n"
-        "  open --experience ID [--camera ENTITY] [--mode interactive|fullscreen]\n"
-        "  expand [--overlay ID]       minimize [--overlay ID]\n"
-        "  dismiss [--overlay ID] [--all]\n"
+        "  open ID | --experience ID [--camera ENTITY | --params JSON] [--mode interactive|fullscreen]\n"
+        "       e.g. open tv-controls\n"
+        "            open timer --params '{\"ends_at\": 1765280000, \"duration\": 300, \"label\": \"Tea\"}'\n"
+        "  expand [--overlay ID | --key KEY]       minimize [--overlay ID | --key KEY]\n"
+        "  dismiss [--overlay ID | --key KEY] [--all]\n"
         "  toggle                      state\n"
         "  settings [--close]          open (or close) the settings window on the television\n"
         "  update                      install a newer release, if there is one\n"
         "  version\n"
         "\n"
         "A plasma-glance:// link takes the same command and options, e.g.\n"
-        "  plasma-glance://show?notify=Doorbell&message=Someone%20is%20at%20the%20door\n");
+        "  plasma-glance://show?notify=Doorbell&message=Someone%20is%20at%20the%20door\n"
+        "  plasma-glance://open?experience=tv-controls\n");
 }
 
 } // namespace glance::cli

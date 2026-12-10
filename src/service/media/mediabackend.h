@@ -19,9 +19,15 @@ public:
     virtual void play(const QUrl &url, QVideoSink *sink, bool muted) = 0;
     virtual void setMuted(bool muted) = 0;
     virtual void stop() = 0;
+    // Pauses or plays on; nothing before play().
+    virtual void setPaused(bool paused) = 0;
+    // Moves by `deltaMs`, within the video; nothing when it cannot seek (a live stream).
+    virtual void seekBy(qint64 deltaMs) = 0;
 
 Q_SIGNALS:
     void firstFrame();
+    // Where the playback is, and the video's length (0 when unknown).
+    void progress(qint64 positionMs, qint64 durationMs);
     void failed(const QString &reason);
     void ended();
 };
@@ -37,6 +43,8 @@ public:
     void play(const QUrl &url, QVideoSink *sink, bool muted) override;
     void setMuted(bool muted) override;
     void stop() override;
+    void setPaused(bool paused) override;
+    void seekBy(qint64 deltaMs) override;
 
 private:
     QMediaPlayer *m_player;

@@ -1,5 +1,6 @@
 #include "mediabackend.h"
 
+#include "cards.h"
 #include "logging.h"
 
 #include <QAudioOutput>
@@ -24,6 +25,8 @@ QtMediaBackend::QtMediaBackend(QObject *parent)
             Q_EMIT ended();
         }
     });
+    connect(m_player, &QMediaPlayer::positionChanged, this,
+            [this](qint64 position) { Q_EMIT progress(position, m_player->duration()); });
 }
 
 void QtMediaBackend::play(const QUrl &url, QVideoSink *sink, bool muted) {
@@ -44,6 +47,21 @@ void QtMediaBackend::play(const QUrl &url, QVideoSink *sink, bool muted) {
 
 void QtMediaBackend::setMuted(bool muted) {
     m_audio->setMuted(muted);
+}
+
+void QtMediaBackend::setPaused(bool paused) {
+    if (!m_playing)
+        return;
+    if (paused)
+        m_player->pause();
+    else
+        m_player->play();
+}
+
+void QtMediaBackend::seekBy(qint64 deltaMs) {
+    if (!m_playing || !m_player->isSeekable())
+        return;
+    m_player->setPosition(seekTarget(m_player->position(), m_player->duration(), deltaMs));
 }
 
 void QtMediaBackend::stop() {

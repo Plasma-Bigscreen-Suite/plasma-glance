@@ -1,5 +1,6 @@
-// The TV controls: what plays, then rows of large buttons. The focus ring follows the provider's
-// focusRow and focusColumn; a focused disabled button shows why it is disabled.
+// The quick menu: a side panel with a title, what plays, a grid of wide tiles and a footer. Sizes
+// come from the provider (core/geometry); the focused tile is filled white with a thick outline, so
+// it reads from across the room without relying on colour. Shows only what the provider exposes.
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -9,118 +10,147 @@ Item {
     property var provider
     // The text_scale setting.
     property real textScale: 1
-    readonly property real unit: Math.min(width / 1920, height / 1080) * 1.5
-    readonly property var focused: {
-        if (!view.provider || view.provider.rows.length === 0)
-            return null;
-        return view.provider.rows[view.provider.focusRow].items[view.provider.focusColumn];
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        color: "#e6101418"
-    }
+    readonly property var metrics: view.provider ? view.provider.metrics : ({})
+    readonly property real unit: view.provider ? view.metrics.scale : 1
 
     Column {
-        anchors.fill: parent
-        anchors.margins: 48 * view.unit
-        spacing: 24 * view.unit
+        id: header
+        x: view.metrics.padding
+        y: view.metrics.padding
+        width: view.width - 2 * view.metrics.padding
+        height: view.metrics.headerHeight
+        spacing: 6 * view.unit
 
         Text {
             width: parent.width
-            visible: text.length > 0
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: "#ffffff"
-            font.pixelSize: 34 * view.unit * view.textScale
-            text: view.provider ? view.provider.nowPlaying : ""
+            font.pixelSize: 36 * view.unit * view.textScale
+            font.bold: true
+            text: view.provider ? view.provider.title : ""
         }
 
-        Repeater {
-            model: view.provider ? view.provider.rows : []
+        Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: "#c8ffffff"
+            font.pixelSize: 24 * view.unit * view.textScale
+            text: view.provider ? view.provider.nowPlaying : ""
+        }
+    }
 
-            delegate: Column {
-                id: row
+    Grid {
+        id: grid
+        objectName: "tiles"
+        x: view.metrics.padding
+        y: header.y + header.height + view.metrics.spacing
+        columns: view.metrics.columns
+        spacing: view.metrics.gap
+
+        Repeater {
+            model: view.provider ? view.provider.tiles : []
+
+            delegate: Rectangle {
+                id: tile
 
                 required property var modelData
                 required property int index
+                readonly property bool hasFocus: view.provider.focusIndex === tile.index
+                readonly property color ink: tile.hasFocus ? "#101418" : "#ffffff"
 
-                spacing: 10 * view.unit
-
-                Text {
-                    textFormat: Text.PlainText
-                    color: "#b3ffffff"
-                    font.pixelSize: 24 * view.unit * view.textScale
-                    text: row.modelData.title
-                }
+                width: view.metrics.tileWidth
+                height: view.metrics.tileHeight
+                radius: 14 * view.unit
+                color: tile.hasFocus ? "#ffffff" : "#24ffffff"
+                border.width: tile.hasFocus ? 6 * view.unit : 2 * view.unit
+                border.color: tile.hasFocus ? "#3daee9" : "#38ffffff"
 
                 Row {
-                    spacing: 16 * view.unit
+                    anchors.fill: parent
+                    anchors.leftMargin: 22 * view.unit
+                    anchors.rightMargin: 18 * view.unit
+                    spacing: 18 * view.unit
+                    opacity: tile.modelData.enabled ? 1 : 0.45
 
-                    Repeater {
-                        model: row.modelData.items
+                    Image {
+                        id: icon
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 48 * view.unit
+                        height: width
+                        sourceSize: Qt.size(width, height)
+                        source: "image://icon/" + tile.modelData.icon + (tile.hasFocus ? "@101418" : "@ffffff")
+                    }
 
-                        delegate: Rectangle {
-                            id: button
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - icon.width - 2 * parent.spacing - marker.width
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: tile.ink
+                        // Fonts differ between systems: shrink a long label before eliding it.
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 20 * view.unit * view.textScale
+                        font.pixelSize: 28 * view.unit * view.textScale
+                        font.bold: tile.hasFocus
+                        text: tile.modelData.label
+                    }
 
-                            required property var modelData
-                            required property int index
-                            readonly property bool hasFocus: view.provider.focusRow === row.index
-                                                             && view.provider.focusColumn === button.index
-
-                            width: 220 * view.unit
-                            height: 120 * view.unit
-                            radius: 16 * view.unit
-                            color: button.modelData.active ? "#33ffffff" : "#1affffff"
-                            opacity: button.modelData.enabled ? 1 : 0.45
-                            border.width: button.hasFocus ? 4 * view.unit : 0
-                            border.color: "#ffffff"
-
-                            Column {
-                                anchors.centerIn: parent
-                                width: parent.width - 24 * view.unit
-                                spacing: 8 * view.unit
-
-                                Image {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 48 * view.unit
-                                    height: width
-                                    sourceSize: Qt.size(width, height)
-                                    source: "image://icon/" + button.modelData.icon
-                                }
-
-                                Text {
-                                    width: parent.width
-                                    horizontalAlignment: Text.AlignHCenter
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
-                                    color: "#ffffff"
-                                    font.pixelSize: 22 * view.unit * view.textScale
-                                    text: button.modelData.label
-                                }
-                            }
-                        }
+                    // A group opens a second level; the application in front has a dot.
+                    Text {
+                        id: marker
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24 * view.unit
+                        horizontalAlignment: Text.AlignRight
+                        textFormat: Text.PlainText
+                        color: tile.ink
+                        font.pixelSize: 32 * view.unit * view.textScale
+                        font.bold: true
+                        text: tile.modelData.group ? "›" : (tile.modelData.active ? "•" : "")
                     }
                 }
             }
         }
     }
 
+    // More tiles above or below the rows on the page (a long second level).
     Text {
-        anchors.left: parent.left
         anchors.right: parent.right
+        anchors.rightMargin: view.metrics.padding / 3
+        y: grid.y - height / 2
+        visible: view.provider ? view.provider.moreAbove : false
+        textFormat: Text.PlainText
+        color: "#ffffff"
+        font.pixelSize: 22 * view.unit
+        text: "▲"
+    }
+
+    Text {
+        anchors.right: parent.right
+        anchors.rightMargin: view.metrics.padding / 3
+        y: grid.y + grid.height - height / 2
+        visible: view.provider ? view.provider.moreBelow : false
+        textFormat: Text.PlainText
+        color: "#ffffff"
+        font.pixelSize: 22 * view.unit
+        text: "▼"
+    }
+
+    Text {
+        objectName: "hint"
+        x: view.metrics.padding
+        width: view.width - 2 * view.metrics.padding
+        height: view.metrics.footerHeight
         anchors.bottom: parent.bottom
-        anchors.margins: 48 * view.unit
+        anchors.bottomMargin: view.metrics.padding
+        verticalAlignment: Text.AlignBottom
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
         color: "#ffffff"
-        font.pixelSize: 26 * view.unit * view.textScale
-        text: {
-            if (!view.provider)
-                return "";
-            if (view.provider.message.length > 0)
-                return view.provider.message;
-            return view.focused && !view.focused.enabled ? view.focused.reason : "";
-        }
+        font.pixelSize: 24 * view.unit * view.textScale
+        text: view.provider ? view.provider.hint : ""
     }
 }

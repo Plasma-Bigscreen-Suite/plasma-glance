@@ -287,9 +287,10 @@ if [ "$start" = 0 ]; then
     exit 0
 fi
 
-# 6. Start.
+# 6. Start. A service that does not start fails the health check below, which puts the previous
+# release back: its failure must not end the script here.
 systemctl --user enable plasma-glance.service
-systemctl --user restart plasma-glance.service
+systemctl --user restart plasma-glance.service || true
 if [ "$auto_update" = 1 ]; then
     systemctl --user enable --now plasma-glance-update.timer
 else

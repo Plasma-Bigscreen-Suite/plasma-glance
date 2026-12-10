@@ -8,12 +8,15 @@
 #include "stubhome.h"
 
 #include <QBuffer>
+#include <QDBusConnectionInterface>
 #include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 
 #include <memory>
+
+#include <signal.h>
 
 using namespace testing;
 
@@ -71,6 +74,35 @@ QJsonObject open(const QString &id, const QString &experience, const QJsonObject
             {QStringLiteral("experience"), experience},
             {QStringLiteral("params"), params}};
 }
+
+// A generated square picture (no camera image), as JPEG.
+QByteArray squareJpeg() {
+    QImage image(720, 720, QImage::Format_RGB32);
+    image.fill(QColor(0x30, 0x60, 0x90));
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "JPEG");
+    return bytes;
+}
+
+// The OverlayEvent signals a client on the bus sees.
+class EventListener : public QObject {
+    Q_OBJECT
+
+public:
+    QStringList events;
+
+public Q_SLOTS:
+    void onEvent(const QString &event) {
+        const QJsonObject object = QJsonDocument::fromJson(event.toUtf8()).object();
+        const QString reason = object.value(QStringLiteral("reason")).toString();
+        events.append(object.value(QStringLiteral("event")).toString() +
+                      (reason.isEmpty() ? QString() : QLatin1Char(':') + reason) + QLatin1Char(' ') +
+                      object.value(QStringLiteral("key")).toString() + QLatin1Char(' ') +
+                      object.value(QStringLiteral("camera")).toString());
+    }
+};
 
 } // namespace
 
@@ -577,11 +609,107 @@ private Q_SLOTS:
                       QStringLiteral("/plasma-glance/settings.json"));
     }
 
+    // Glance is idle and not even running: the bus starts it for the quick menu, and a second press
+    // of the remote button (a new request id) does not stack a second menu.
+    void quickMenuActivatesTheServiceOnce() {
+        const QString services = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/dbus-1/services");
+        QVERIFY(QDir().mkpath(services));
+        QFile file(services + QStringLiteral("/org.bigscreen.Glance.service"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("[D-BUS Service]\nName=org.bigscreen.Glance\nExec=" +
+                   binary(QStringLiteral("plasma-glance-service")).toUtf8() + "\n");
+        file.close();
+        QDBusConnectionInterface *bus = QDBusConnection::sessionBus().interface();
+        QVERIFY(!bus->isServiceRegistered(QStringLiteral("org.bigscreen.Glance")).value());
+
+        const CliResult opened = runCli({QStringLiteral("open"), QStringLiteral("tv-controls")});
+        file.remove();
+        QCOMPARE(opened.exitCode, 0);
+        const QString overlay = resultOf(opened.reply()).value(QStringLiteral("overlay_id")).toString();
+        QVERIFY(!overlay.isEmpty());
+        QJsonObject now = state();
+        QCOMPARE(now.value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QCOMPARE(now.value(QStringLiteral("experience")).toString(), QStringLiteral("tv-controls"));
+        QCOMPARE(now.value(QStringLiteral("queued")).toInt(), 0);
+
+        const QJsonObject again = execute({{QStringLiteral("id"), QStringLiteral("press-2")},
+                                           {QStringLiteral("command"), QStringLiteral("open")},
+                                           {QStringLiteral("experience"), QStringLiteral("tv-controls")}});
+        QCOMPARE(resultOf(again).value(QStringLiteral("overlay_id")).toString(), overlay);
+        now = state();
+        QCOMPARE(
+            now.value(QStringLiteral("active")).toObject().value(QStringLiteral("overlay_id")).toString(),
+            overlay);
+        QCOMPARE(now.value(QStringLiteral("queued")).toInt(), 0);
+
+        // The activated service quits on SIGTERM, as from systemd.
+        const uint pid = bus->servicePid(QStringLiteral("org.bigscreen.Glance")).value();
+        QVERIFY(pid > 0);
+        QCOMPARE(::kill(static_cast<pid_t>(pid), SIGTERM), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!bus->isServiceRegistered(QStringLiteral("org.bigscreen.Glance")).value(),
+                                 20000);
+    }
+
     void sigtermQuitsCleanly() {
         ServiceProcess service;
         QVERIFY(service.startReady());
         QCOMPARE(service.stop(), 0);
         QCOMPARE(service.process.exitStatus(), QProcess::NormalExit);
+    }
+
+    // A square doorbell camera from Home Assistant: the card takes the picture's shape, stays
+    // until it is dismissed by its key, and a client on the bus is told each step.
+    void squareDoorbellUntilDismissed() {
+        FakeHttpServer server;
+        server.route(QStringLiteral("/square.jpg"), body(squareJpeg(), "image/jpeg"));
+        trust(server.origin());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        EventListener listener;
+        QVERIFY(QDBusConnection::sessionBus().connect(
+            QStringLiteral("org.bigscreen.Glance"), QStringLiteral("/org/bigscreen/Glance"),
+            QStringLiteral("org.bigscreen.Glance"), QStringLiteral("OverlayEvent"), &listener,
+            SLOT(onEvent(QString))));
+        const QJsonObject camera{
+            {QStringLiteral("type"), QStringLiteral("camera")},
+            {QStringLiteral("entity"), QStringLiteral("camera.front_door")},
+            {QStringLiteral("title"), QStringLiteral("Front door")},
+            {QStringLiteral("sources"),
+             QJsonArray{QJsonObject{
+                 {QStringLiteral("kind"), QStringLiteral("snapshot")},
+                 {QStringLiteral("url"), server.url(QStringLiteral("/square.jpg")).toString()}}}}};
+        QVERIFY(execute({{QStringLiteral("id"), QStringLiteral("a")},
+                         {QStringLiteral("command"), QStringLiteral("show")},
+                         {QStringLiteral("content"), camera},
+                         {QStringLiteral("key"), QStringLiteral("doorbell")},
+                         {QStringLiteral("duration"), 0}})
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QVERIFY(service.waitForLine(QStringLiteral("surface takes the shape of the picture")));
+        const QJsonObject active = state().value(QStringLiteral("active")).toObject();
+        QCOMPARE(active.value(QStringLiteral("key")).toString(), QStringLiteral("doorbell"));
+        QVERIFY(active.value(QStringLiteral("expires_at")).isNull());
+        QCOMPARE(
+            runCli({QStringLiteral("expand"), QStringLiteral("--key"), QStringLiteral("doorbell")}).exitCode,
+            0);
+        QCOMPARE(
+            runCli({QStringLiteral("dismiss"), QStringLiteral("--key"), QStringLiteral("doorbell")}).exitCode,
+            0);
+        QTRY_COMPARE(listener.events,
+                     (QStringList{QStringLiteral("shown doorbell camera.front_door"),
+                                  QStringLiteral("expanded doorbell camera.front_door"),
+                                  QStringLiteral("dismissed:user doorbell camera.front_door")}));
+        QCOMPARE(state()
+                     .value(QStringLiteral("last_dismissed"))
+                     .toObject()
+                     .value(QStringLiteral("reason"))
+                     .toString(),
+                 QStringLiteral("user"));
+        CliResult missing =
+            runCli({QStringLiteral("dismiss"), QStringLiteral("--key"), QStringLiteral("doorbell")});
+        QCOMPARE(missing.exitCode, 1);
+        QVERIFY(missing.err.contains(QStringLiteral("not_found")));
+        QCOMPARE(service.stop(), 0);
     }
 
 private:

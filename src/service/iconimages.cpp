@@ -9,7 +9,11 @@ QPixmap IconImages::requestPixmap(const QString &id, QSize *size, const QSize &r
     // Before its layout an Image may ask for nothing at all.
     const int asked = qMax(requestedSize.width(), requestedSize.height());
     const int side = asked > 0 ? asked : 64;
-    QIcon icon = QIcon::fromTheme(id);
+    // name@rrggbb: the icon in one colour (monochrome symbols on a dark or a light tile).
+    const qsizetype at = id.lastIndexOf(QLatin1Char('@'));
+    const QString name = at >= 0 ? id.left(at) : id;
+    const QColor tint = at >= 0 ? QColor(QLatin1Char('#') + id.mid(at + 1)) : QColor();
+    QIcon icon = QIcon::fromTheme(name);
     if (icon.isNull())
         icon = QIcon::fromTheme(QLatin1String(kFallbackIcon));
     QPixmap pixmap = icon.pixmap(side, side);
@@ -22,6 +26,11 @@ QPixmap IconImages::requestPixmap(const QString &id, QSize *size, const QSize &r
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(255, 255, 255, 200));
         painter.drawEllipse(QRectF(side * 0.15, side * 0.15, side * 0.7, side * 0.7));
+    }
+    if (tint.isValid()) {
+        QPainter painter(&pixmap);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(pixmap.rect(), tint);
     }
     *size = pixmap.size();
     return pixmap;

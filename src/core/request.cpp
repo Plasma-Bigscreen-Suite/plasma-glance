@@ -14,6 +14,12 @@ namespace glance {
 
 namespace {
 
+// The key of an overlay (contracts, section 2).
+const QRegularExpression &keyPattern() {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
+    return pattern;
+}
+
 // Overlay and experience ids (contracts, section 1).
 const QRegularExpression &idPattern() {
     static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9_.:-]{1,128}$"));
@@ -105,16 +111,39 @@ public:
         return value.toDouble();
     }
 
-    int integer(const QString &key, int minimum, int maximum, int fallback) {
+    int integer(const QString &key, int minimum, int maximum, int fallback, bool required = false) {
         const QJsonValue value = take(key);
-        if (value.isUndefined())
+        if (value.isUndefined()) {
+            if (required)
+                invalid(key, QStringLiteral("is required"));
             return fallback;
+        }
         const double number = value.toDouble();
         if (!value.isDouble() || number < minimum || number > maximum || std::floor(number) != number) {
             invalid(key, QStringLiteral("must be a whole number from %1 to %2").arg(minimum).arg(maximum));
             return fallback;
         }
         return static_cast<int>(number);
+    }
+
+    // A required number of `minimum`..`maximum`; a boolean or a string is never one.
+    double requiredNumber(const QString &key, double minimum, double maximum) {
+        if (!has(key)) {
+            take(key);
+            invalid(key, QStringLiteral("is required"));
+            return 0;
+        }
+        return number(key, minimum, maximum, 0);
+    }
+
+    // A required finite number of any size.
+    double finite(const QString &key) {
+        const QJsonValue value = take(key);
+        if (!value.isDouble() || !std::isfinite(value.toDouble())) {
+            invalid(key, QStringLiteral("must be a finite number"));
+            return 0;
+        }
+        return value.toDouble();
     }
 
     bool boolean(const QString &key, bool fallback) {
@@ -241,6 +270,57 @@ std::optional<Error> parseMedia(Fields &fields, const ParseContext &context, Con
     return fields.error();
 }
 
+// Home Assistant's weather condition ids are lower case words joined by hyphens.
+const QRegularExpression &conditionPattern() {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z-]{1,32}$"));
+    return pattern;
+}
+
+std::optional<Error> parseTimer(Fields &fields, Content *content) {
+    content->endsAt = fields.requiredNumber(QStringLiteral("ends_at"), 0, kMaxUtcSeconds);
+    content->timerDuration = fields.integer(QStringLiteral("duration"), 1, kMaxTimerSeconds, 0, true);
+    if (fields.has(QStringLiteral("label")))
+        content->title = fields.string(QStringLiteral("label"), true, 1, 200);
+    fields.finish();
+    return fields.error();
+}
+
+std::optional<Error> parseWeather(Fields &fields, Content *content) {
+    Weather &weather = content->weather;
+    content->title = title(fields);
+    const QJsonObject current = fields.object(QStringLiteral("current"), true);
+    if (fields.failed())
+        return fields.error();
+    Fields now(current, QStringLiteral("params.current."));
+    weather.condition = now.pattern(QStringLiteral("condition"), true, conditionPattern());
+    weather.temperature = now.finite(QStringLiteral("temperature"));
+    weather.unit = now.string(QStringLiteral("unit"), true, 1, 16);
+    now.finish();
+    if (now.failed())
+        return now.error();
+    if (fields.has(QStringLiteral("hours"))) {
+        static const QRegularExpression time(QStringLiteral("^([01][0-9]|2[0-3]):[0-5][0-9]$"));
+        const QJsonArray hours = fields.array(QStringLiteral("hours"), 0, kMaxWeatherHours);
+        for (const QJsonValue &entry : hours) {
+            if (!entry.isObject()) {
+                fields.invalid(QStringLiteral("hours"), QStringLiteral("must hold objects"));
+                break;
+            }
+            Fields hour(entry.toObject(), QStringLiteral("params.hours."));
+            WeatherHour parsed;
+            parsed.time = hour.pattern(QStringLiteral("time"), true, time);
+            parsed.condition = hour.pattern(QStringLiteral("condition"), true, conditionPattern());
+            parsed.temperature = hour.finite(QStringLiteral("temperature"));
+            hour.finish();
+            if (hour.failed())
+                return hour.error();
+            weather.hours.append(parsed);
+        }
+    }
+    fields.finish();
+    return fields.error();
+}
+
 std::optional<Error> resolveExperience(const QString &id, const QJsonObject &params,
                                        const ParseContext &context, Content *content, bool *needsResolve) {
     const ExperienceInfo *info = context.registry->find(id);
@@ -277,6 +357,10 @@ std::optional<Error> resolveExperience(const QString &id, const QJsonObject &par
         fields.finish();
         return fields.error();
     }
+    if (id == QLatin1String("timer"))
+        return parseTimer(fields, content);
+    if (id == QLatin1String("weather"))
+        return parseWeather(fields, content);
     // image, video, dashboard
     return parseMedia(fields, context, content);
 }
@@ -356,7 +440,8 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
         return error;
     const bool text =
         spec.content.type == QLatin1String("notification") || spec.content.type == QLatin1String("sensor");
-    static const QRegularExpression key(QStringLiteral("^[a-z0-9_.-]{1,64}$"));
+    // Text is as tall as it needs; a camera takes the shape of its picture.
+    const bool ownShape = text || spec.content.type == QLatin1String("camera");
     spec.position = context.defaultPosition;
     spec.duration = context.defaultDuration;
     spec.pauseMedia = context.defaultPauseMedia;
@@ -371,7 +456,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.aspect = fields.choice(
         QStringLiteral("aspect"),
         {QStringLiteral("16:9"), QStringLiteral("4:3"), QStringLiteral("1:1"), QStringLiteral("auto")},
-        text ? QStringLiteral("auto") : spec.aspect);
+        ownShape ? QStringLiteral("auto") : spec.aspect);
     spec.margin = fields.integer(QStringLiteral("margin"), 0, 400, spec.margin);
     spec.radius = fields.integer(QStringLiteral("radius"), 0, 64, spec.radius);
     spec.opacity = fields.number(QStringLiteral("opacity"), 0.2, 1.0, spec.opacity);
@@ -383,7 +468,7 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.animation = fields.choice(QStringLiteral("animation"),
                                    {QStringLiteral("fade"), QStringLiteral("slide"), QStringLiteral("none")},
                                    spec.animation);
-    spec.key = fields.pattern(QStringLiteral("key"), false, key);
+    spec.key = fields.pattern(QStringLiteral("key"), false, keyPattern());
     checkPresentation(fields, spec, context);
     fields.finish();
     return fields.error();
@@ -402,6 +487,8 @@ std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Requ
         presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.last()));
     spec.position = QStringLiteral("center");
     spec.width = 0.5;
+    if (spec.content.type == QLatin1String("camera"))
+        spec.aspect = QStringLiteral("auto");
     spec.duration = 0;
     spec.muted = info->audio != QLatin1String("on");
     spec.pauseMedia =
@@ -468,8 +555,12 @@ ParseResult parseRequest(const QByteArray &text, const ParseContext &context) {
         [[fallthrough]];
     case Command::Expand:
     case Command::Minimize:
+        if (fields.has(QStringLiteral("overlay_id")) && fields.has(QStringLiteral("key")))
+            fields.invalid(QStringLiteral("key"), QStringLiteral("cannot go with overlay_id"));
         if (fields.has(QStringLiteral("overlay_id")))
             result.request.overlayId = fields.pattern(QStringLiteral("overlay_id"), true, idPattern());
+        if (fields.has(QStringLiteral("key")))
+            result.request.key = fields.pattern(QStringLiteral("key"), true, keyPattern());
         [[fallthrough]];
     case Command::Toggle:
     case Command::GetState:
