@@ -318,6 +318,31 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(s->data() + QStringLiteral("/failed-version")));
     }
 
+    // The new release's service does not start at all: systemctl restart fails, as it does for a
+    // Type=dbus service that exits before it owns its name. The previous release is put back.
+    void restartFailureRollsBack() {
+        QCOMPARE(install(release(QStringLiteral("0.1.0"))).exitCode, 0);
+        s->clearLog();
+        const QString stub = s->pathDir() + QStringLiteral("/systemctl");
+        QVERIFY(QFile::remove(stub));
+        QVERIFY(writeFile(stub,
+                          "#!/bin/sh\necho \"systemctl $*\" >>\"$STUB_LOG\"\n"
+                          "if [ \"$*\" = \"--user restart plasma-glance.service\" ]; then\n"
+                          "    case $(readlink \"$HOME/.local/share/plasma-glance/current\") in\n"
+                          "        */0.2.0) exit 1 ;;\n"
+                          "    esac\n"
+                          "fi\nexit 0\n",
+                          true));
+        QProcessEnvironment env;
+        env.insert(QStringLiteral("STUB_STATE"), QStringLiteral("down"));
+        const ScriptResult result = install(release(), {}, env);
+        QCOMPARE(result.exitCode, 1);
+        QVERIFY(result.err.contains(QStringLiteral("going back to 0.1.0")));
+        QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));
+        QCOMPARE(readFile(s->data() + QStringLiteral("/failed-version")), QByteArray("0.2.0\n"));
+        QCOMPARE(s->count(QStringLiteral("systemctl --user restart plasma-glance.service")), 2);
+    }
+
     void rollbackToAReleaseWithoutTheSettingsEntry() {
         QCOMPARE(install(release(QStringLiteral("0.1.0"))).exitCode, 0);
         // A release from before the settings window has no launcher entry.
