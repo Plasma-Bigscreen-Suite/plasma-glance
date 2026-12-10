@@ -8,6 +8,7 @@
 #include "surface.h"
 #include "transition.h"
 
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -16,6 +17,10 @@ namespace glance {
 
 class BridgeClient;
 class SettingsStore;
+
+// Picture sizes of this many cameras are remembered (in memory only), so a camera's next overlay
+// opens in its shape at once.
+inline constexpr int kRememberedPictures = 32;
 
 // Flip to false once applying keyboard interactivity to a mapped surface has been measured on the
 // television; until then a change between passive and focused unmaps and maps again.
@@ -52,12 +57,18 @@ Q_SIGNALS:
     void backRequested();
     // The content of overlay `overlayId` needs new signed URLs.
     void sourcesExpired(const QString &overlayId);
+    // The content of overlay `overlayId` gave up (a camera that is gone).
+    void contentGaveUp(const QString &overlayId);
 
 private:
     // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.
     void run(QList<Step> steps, const Visible &target, QStringList heldBefore);
     void finish(const Visible &applied);
     void configure(const Overlay &overlay, Presentation presentation);
+    // The placement of `spec` on the screen now, with the picture size its content reports.
+    Placement placementOf(const ShowSpec &spec, Presentation presentation);
+    // The camera's picture size became known or changed: the card takes its shape.
+    void refit();
     void logSurface(bool exclusive) const;
     // Ends the interruptions at once: the surface has already given the keyboard back.
     void endNow(const QStringList &ids);
@@ -74,6 +85,13 @@ private:
     bool m_suspended = false;
     QStringList m_held;
     QPointer<ContentProvider> m_provider;
+    // What the surface was last configured for.
+    QPointer<ContentProvider> m_placedFor;
+    ShowSpec m_placedSpec;
+    Presentation m_placedPresentation = Presentation::Passive;
+    Placement m_placement;
+    // Picture sizes by camera entity.
+    QHash<QString, QSize> m_pictures;
 };
 
 } // namespace glance

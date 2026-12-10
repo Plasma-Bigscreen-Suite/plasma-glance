@@ -76,6 +76,9 @@ public:
     bool setLocked(bool locked);
     bool locked() const { return m_locked; }
 
+    // The id of the overlay shown or waiting whose request had `key`; empty when there is none.
+    QString idOfKey(const QString &key) const;
+
     const Overlay *active() const { return m_active ? &*m_active : nullptr; }
     const QList<Overlay> &queue() const { return m_queue; }
     // idle, passive, interactive or fullscreen.

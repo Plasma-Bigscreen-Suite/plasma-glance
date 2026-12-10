@@ -140,6 +140,19 @@ and Back. Pressing the button again while it is open does not open a second one.
 | ![The quick menu at 1080p, Pause focused](docs/screenshots/quick-menu-1080p.png) | ![The quick menu at 720p](docs/screenshots/quick-menu-720p.png) |
 | ![The Volume level at 1080p, Louder focused](docs/screenshots/quick-menu-volume-1080p.png) | ![The Volume level at 720p](docs/screenshots/quick-menu-volume-720p.png) |
 
+## Camera cards
+
+A camera card takes the shape of the camera's picture, so a square doorbell camera is shown whole
+in a square card, with its name below the picture. Home Assistant can keep it up until it is
+dismissed (`duration` 0) and dismiss or expand it by its `key`; Glance tells every client on the
+bus when an overlay is shown, expanded, minimized or dismissed, and why
+([docs/commands.md](docs/commands.md#overlay-events)).
+
+| 1920x1080 | 1280x720 |
+| --- | --- |
+| ![A square camera card at 1080p (a generated test picture)](docs/screenshots/camera-square-1080p.png) | ![A square camera card at 720p](docs/screenshots/camera-square-720p.png) |
+| ![A 16:9 camera card at 1080p (a generated test picture)](docs/screenshots/camera-wide-1080p.png) | ![A 16:9 camera card at 720p](docs/screenshots/camera-wide-720p.png) |
+
 ## Timer and weather cards
 
 Plasma Assist shows its longer answers as cards above the programme: a `timer` with a large
@@ -152,7 +165,9 @@ them; Back closes them.
 | ![A weather card at 1080p](docs/screenshots/weather-1080p.png) | ![A weather card at 720p](docs/screenshots/weather-720p.png) |
 
 The pictures are drawn offscreen by `tests/component/tst_screenshots.cpp` (set `GLANCE_SHOTS_DIR`
-to keep them) over a painted stand-in for the programme.
+to keep them) over a painted stand-in for the programme. The camera pictures are generated test
+pictures; the offscreen renderer draws no video, so the test paints the picture into the rectangle
+the card's own video item reports.
 
 ## Limits
 

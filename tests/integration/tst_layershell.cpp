@@ -99,6 +99,22 @@ private Q_SLOTS:
         QTRY_COMPARE(window.size(), QSize(1920, 1080));
     }
 
+    // A mapped surface takes a new size (a camera's picture arrived) without being mapped again.
+    void resizeWhileMapped() {
+        Window window;
+        glance::LayerShellSurface surface;
+        surface.attach(&window);
+        surface.configure(&window, corner(), false);
+        window.show();
+        QTRY_VERIFY(window.isExposed());
+        QCOMPARE(window.size(), QSize(540, 304));
+        glance::Placement square = corner();
+        square.size = QSize(404, 452);
+        surface.configure(&window, square, false);
+        QTRY_COMPARE(window.size(), QSize(404, 452));
+        QVERIFY(window.isExposed());
+    }
+
     void serviceMapsOnWayland() {
         ServiceProcess service;
         QVERIFY(service.startReady());

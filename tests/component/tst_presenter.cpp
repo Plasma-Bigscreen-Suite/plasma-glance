@@ -2,6 +2,7 @@
 #include "harness.h"
 
 #include <QGuiApplication>
+#include <QJsonArray>
 
 using namespace testing;
 
@@ -16,6 +17,41 @@ void recordStates(Harness &h) {
 QJsonObject fullscreen(const QString &id, bool pauseMedia) {
     return notify(id, {{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
                        {QStringLiteral("pause_media"), pauseMedia}});
+}
+
+// A camera whose picture size the test sets.
+class FakeCamera : public glance::ContentProvider {
+public:
+    using ContentProvider::ContentProvider;
+    QUrl view() const override { return {}; }
+    void start() override {}
+    void stop() override {}
+    QSize pictureSize() const override { return picture; }
+    void setPicture(const QSize &size) {
+        picture = size;
+        Q_EMIT pictureSizeChanged();
+    }
+
+    QSize picture;
+};
+
+QJsonObject camera(const QString &id, const QString &entity, const QJsonObject &extra = {}) {
+    const QJsonObject source{{QStringLiteral("kind"), QStringLiteral("snapshot")},
+                             {QStringLiteral("url"), QStringLiteral("http://127.0.0.1:1/snapshot")}};
+    QJsonObject request{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("command"), QStringLiteral("show")},
+        {QStringLiteral("content"), QJsonObject{{QStringLiteral("type"), QStringLiteral("camera")},
+                                                {QStringLiteral("entity"), entity},
+                                                {QStringLiteral("sources"), QJsonArray{source}}}}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        request.insert(it.key(), it.value());
+    return request;
+}
+
+void fakeCameras(Harness &h) {
+    h.providers.add(QStringLiteral("camera"), [](const glance::ShowSpec &, const glance::ProviderContext &,
+                                                 QObject *parent) { return new FakeCamera(parent); });
 }
 
 bool before(const QString &first, const QString &second) {
@@ -335,6 +371,72 @@ private Q_SLOTS:
                  (QStringList{QStringLiteral("window.hide"), QStringLiteral("window.clear"),
                               QStringLiteral("surface.configure passive"),
                               QStringLiteral("window.content notification"), QStringLiteral("window.show")}));
+    }
+
+    // The card is the usual 16:9 one until the first picture, then takes the picture's shape; the
+    // next overlay of that camera opens in its shape at once.
+    void cardTakesThePictureShape() {
+        Harness h(1500, "{\"trusted_origins\": [\"http://127.0.0.1:1\"], \"overscan\": 0.05}");
+        fakeCameras(h);
+        h.run(camera(QStringLiteral("a"), QStringLiteral("camera.door")));
+        QCOMPARE(h.surface.last.size, QSize(538, 303));
+        auto *door = dynamic_cast<FakeCamera *>(h.window.provider);
+        QVERIFY(door);
+        clearCalls();
+        door->setPicture(QSize(1024, 1024));
+        QCOMPARE(calls(), QStringList{QStringLiteral("surface.configure passive")});
+        QCOMPARE(h.surface.last.size, QSize(404, 404));
+        QCOMPARE(h.surface.last.anchors, Qt::TopEdge | Qt::RightEdge);
+        // The same size again changes nothing.
+        clearCalls();
+        door->setPicture(QSize(512, 512));
+        QVERIFY(calls().isEmpty());
+        // Fullscreen is the whole screen whatever the picture.
+        h.run(command(QStringLiteral("b"), QStringLiteral("expand")));
+        QTRY_COMPARE(h.surface.last.size, QSize(1920, 1080));
+        clearCalls();
+        door->setPicture(QSize(640, 480));
+        QVERIFY(calls().isEmpty());
+        h.run(command(QStringLiteral("c"), QStringLiteral("dismiss")));
+        // Remembered: the door opens square at once, another camera with the usual card.
+        h.run(camera(QStringLiteral("d"), QStringLiteral("camera.door")));
+        QCOMPARE(h.surface.last.size, QSize(466, 349));
+        h.run(command(QStringLiteral("e"), QStringLiteral("dismiss")));
+        h.run(camera(QStringLiteral("f"), QStringLiteral("camera.garden")));
+        QCOMPARE(h.surface.last.size, QSize(538, 303));
+    }
+
+    // A picture size from content that is no longer on screen does not move the card.
+    void stalePictureIsIgnored() {
+        Harness h(1500, "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}");
+        fakeCameras(h);
+        h.run(camera(QStringLiteral("a"), QStringLiteral("camera.door"),
+                     {{QStringLiteral("key"), QStringLiteral("door")}}));
+        QPointer<FakeCamera> first = dynamic_cast<FakeCamera *>(h.window.provider);
+        h.run(camera(QStringLiteral("b"), QStringLiteral("camera.door"),
+                     {{QStringLiteral("key"), QStringLiteral("door")}}));
+        QVERIFY(first);
+        QVERIFY(h.window.provider != first);
+        clearCalls();
+        first->setPicture(QSize(1024, 1024));
+        QVERIFY(calls().isEmpty());
+    }
+
+    // Sizes of at most kRememberedPictures cameras are kept.
+    void rememberedPicturesAreBounded() {
+        Harness h(1500, "{\"trusted_origins\": [\"http://127.0.0.1:1\"]}");
+        fakeCameras(h);
+        for (int i = 0; i <= glance::kRememberedPictures; ++i) {
+            h.run(camera(QStringLiteral("s%1").arg(i), QStringLiteral("camera.c%1").arg(i)));
+            dynamic_cast<FakeCamera *>(h.window.provider)->setPicture(QSize(1000, 1000));
+            h.run(command(QStringLiteral("d%1").arg(i), QStringLiteral("dismiss")));
+        }
+        // The first camera was forgotten when the 33rd came; the last one is known.
+        h.run(camera(QStringLiteral("x"), QStringLiteral("camera.c0")));
+        QCOMPARE(h.surface.last.size, QSize(538, 303));
+        h.run(command(QStringLiteral("y"), QStringLiteral("dismiss")));
+        h.run(camera(QStringLiteral("z"), QStringLiteral("camera.c%1").arg(glance::kRememberedPictures)));
+        QCOMPARE(h.surface.last.size.width(), h.surface.last.size.height());
     }
 };
 

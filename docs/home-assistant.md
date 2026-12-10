@@ -19,6 +19,12 @@ that server once. Nothing is trusted unless someone allows it on the television.
 4. Pick the camera again in Home Assistant. It shows in the corner for the default time (Overlays,
    **Shown for**); **Expand overlay** makes it fullscreen and choosing **None** closes it.
 
+A camera card has the camera's own shape (a square camera shows whole in a square card). For a
+doorbell, show the camera with a `key` and `duration` 0: it stays until an automation dismisses it
+by that key (or someone presses Back while it is expanded), and Glance's `OverlayEvent` signal tells
+when it is shown, expanded, minimized and dismissed, and why
+([commands.md](commands.md#overlay-events)).
+
 Glance remembers only the last refused address, only in memory (a restart forgets it), and only
 from camera requests; it never trusts it by itself. The status card's **Trusted origins** reads
 "None, 1 to allow" (or "2, 1 to allow") while one waits. Typing the address under **Trusted

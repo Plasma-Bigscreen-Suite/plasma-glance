@@ -23,6 +23,39 @@ double ratioOf(const QString &aspect) {
 
 } // namespace
 
+bool followsPicture(const ShowSpec &spec) {
+    return spec.content.type == QLatin1String("camera") && spec.aspect == QLatin1String("auto");
+}
+
+QSize displaySize(const QSize &frame, const QRect &viewport, int rotation) {
+    const QSize seen = viewport.isEmpty() ? frame : viewport.size();
+    const int quarterTurns = ((rotation % 360 + 360) % 360) / 90;
+    return quarterTurns % 2 ? seen.transposed() : seen;
+}
+
+int cameraTitleHeight(const QSize &screen, bool titled, Presentation presentation) {
+    if (!titled || presentation == Presentation::Fullscreen)
+        return 0;
+    return round(kCameraTitleHeight * referenceScale(screen));
+}
+
+QSize pictureBox(int width, const QSize &picture, const QSize &room) {
+    const bool known = !picture.isEmpty();
+    const double ratio = known ? static_cast<double>(picture.height()) / picture.width() : 9.0 / 16.0;
+    // The same area as the 16:9 card the request asked for, so a square or tall camera is not
+    // smaller than a wide one.
+    double w = std::sqrt(width * (width * 9.0 / 16.0) / ratio);
+    if (known)
+        w = qMin(w, picture.width() * kMaxPictureUpscale);
+    w = qMin<double>(w, room.width());
+    double h = w * ratio;
+    if (h > room.height()) {
+        h = room.height();
+        w = h / ratio;
+    }
+    return QSize(qMax(1, round(w)), qMax(1, round(h)));
+}
+
 double referenceScale(const QSize &screen) {
     return screen.height() > 0 ? static_cast<double>(screen.height()) / kReferenceHeight : 1.0;
 }
@@ -55,7 +88,7 @@ MenuLayout menuLayout(const QSize &screen, double overscan) {
 }
 
 Placement place(const QSize &screen, const ShowSpec &spec, Presentation presentation, double overscan,
-                int autoHeight) {
+                int autoHeight, const QSize &picture) {
     if (sidePanel(spec.content)) {
         const QRect panel = menuLayout(screen, overscan).panel;
         return {Qt::TopEdge | Qt::LeftEdge, QMargins(panel.x(), panel.y(), 0, 0), panel.size()};
@@ -71,13 +104,22 @@ Placement place(const QSize &screen, const ShowSpec &spec, Presentation presenta
 
     const double ratio = ratioOf(spec.aspect);
     int width = qBound(1, round(spec.width * screen.width()), roomX);
-    int height = ratio > 0 ? round(width * ratio) : round(autoHeight * scale);
-    if (height > roomY) {
-        height = roomY;
-        if (ratio > 0)
-            width = qMax(1, round(height / ratio));
+    int height = 1;
+    if (followsPicture(spec)) {
+        const int title =
+            cameraTitleHeight(screen, !spec.content.cameras.value(0).title.isEmpty(), presentation);
+        const QSize box = pictureBox(width, picture, QSize(roomX, qMax(1, roomY - title)));
+        width = box.width();
+        height = box.height() + title;
+    } else {
+        height = ratio > 0 ? round(width * ratio) : round(autoHeight * scale);
+        if (height > roomY) {
+            height = roomY;
+            if (ratio > 0)
+                width = qMax(1, round(height / ratio));
+        }
+        height = qMax(1, height);
     }
-    height = qMax(1, height);
 
     Placement placement;
     placement.size = QSize(width, height);
