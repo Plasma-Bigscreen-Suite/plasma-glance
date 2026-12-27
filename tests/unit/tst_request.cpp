@@ -1,3 +1,5 @@
+#include "engine.h"
+#include "events.h"
 #include "request.h"
 
 #include <QJsonArray>
@@ -52,6 +54,20 @@ QJsonObject open(const QString &experience, const QJsonValue &params = QJsonValu
     for (auto it = extra.begin(); it != extra.end(); ++it)
         request.insert(it.key(), it.value());
     return request;
+}
+
+QJsonObject card(const QJsonObject &extra = {}) {
+    QJsonObject object{
+        {QStringLiteral("type"), QStringLiteral("card")},
+        {QStringLiteral("schema"), 1},
+        {QStringLiteral("layout"), QStringLiteral("list")},
+        {QStringLiteral("title"), QStringLiteral("Films")},
+        {QStringLiteral("expires"), 60},
+        {QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Alien")},
+                                                         {QStringLiteral("ref"), QString(22, u'r')}}}}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        object.insert(it.key(), it.value());
+    return object;
 }
 
 QJsonObject timerParams(const QJsonObject &extra = {}) {
@@ -345,6 +361,105 @@ private Q_SLOTS:
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.message.size(), 500);
         QCOMPARE(result.request.show.content.icon, QStringLiteral("dialog-information"));
+    }
+
+    void showCardParses() {
+        const ParseResult result = parse(show(card()));
+        QVERIFY(!result.error);
+        const Content &content = result.request.show.content;
+        QCOMPARE(content.type, QStringLiteral("card"));
+        QCOMPARE(content.title, QStringLiteral("Films"));
+        QVERIFY(content.card.layout == CardLayout::List);
+        QCOMPARE(content.card.title, QStringLiteral("Films"));
+        QCOMPARE(content.card.items.size(), 1);
+        QCOMPARE(content.card.items.first().label, QStringLiteral("Alien"));
+        QCOMPARE(content.card.items.first().ref, QString(22, u'r'));
+        QCOMPARE(content.card.expires, 60);
+        QVERIFY(!result.request.needsResolve);
+        // A card is as tall as its content, like other text.
+        QCOMPARE(result.request.show.aspect, QStringLiteral("auto"));
+
+        const auto code = [this](const QJsonObject &changes) {
+            return errorCodeName(parse(show(card(changes))).error->code);
+        };
+        QCOMPARE(code({{QStringLiteral("mood"), 1}}), QStringLiteral("invalid_request"));
+        QCOMPARE(code({{QStringLiteral("schema"), 2}}), QStringLiteral("unsupported"));
+        QCOMPARE(code({{QStringLiteral("layout"), QStringLiteral("table")}}), QStringLiteral("unsupported"));
+    }
+
+    // Numbers no double holds, and nesting without end: refused, never an error of another kind.
+    void cardsThatCannotBeMeasured_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::newRow("huge page_size") << "\"page_size\":1" + QByteArray(400, '0');
+        QTest::newRow("huge negative page_size") << "\"page_size\":-1" + QByteArray(5000, '0');
+        QTest::newRow("huge exponent") << QByteArray("\"expires\":1e999");
+        QTest::newRow("nested too deeply") << "\"summary\":" + QByteArray(3000, '[') + QByteArray(3000, ']');
+        QTest::newRow("nested") << "\"summary\":" + QByteArray(500, '[') + QByteArray(500, ']');
+        QTest::newRow("half a character") << QByteArray(R"("summary":"a\ud800b")");
+        QTest::newRow("half a character in a key") << QByteArray(R"("a\ud800b":1)");
+    }
+
+    void cardsThatCannotBeMeasured() {
+        QFETCH(QByteArray, field);
+        const QByteArray text = R"({"id":"r1","command":"show","content":{"type":"card","schema":1,)"
+                                R"("layout":"text","title":"t","items":[{"text":"x"}],)" +
+                                field + "}}";
+        const ParseResult result = parseRequest(text, ParseContext{{kHa}, &m_registry});
+        QVERIFY(result.error);
+        QCOMPARE(errorCodeName(result.error->code), QStringLiteral("invalid_request"));
+    }
+
+    void expiresShortensDuration() {
+        const auto duration = [this](int asked) {
+            return parse(show(card(), {{QStringLiteral("duration"), asked}})).request.show.duration;
+        };
+        QCOMPARE(duration(300), 60);
+        QCOMPARE(duration(60), 60);
+        QCOMPARE(duration(20), 20);
+        // The default duration counts like one that was asked for.
+        QCOMPARE(parse(show(card())).request.show.duration, 30);
+        QCOMPARE(parse(show(card({{QStringLiteral("expires"), 5}}))).request.show.duration, 5);
+    }
+
+    void durationZeroWithExpiresUsesExpires() {
+        const QJsonObject forever{{QStringLiteral("duration"), 0}};
+        QCOMPARE(parse(show(card(), forever)).request.show.duration, 60);
+        QJsonObject plain =
+            card({{QStringLiteral("items"),
+                   QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Alien")}}}}});
+        plain.remove(QStringLiteral("expires"));
+        const ParseResult result = parse(show(plain, forever));
+        QVERIFY(!result.error);
+        QCOMPARE(result.request.show.duration, 0);
+    }
+
+    void cardIsNotAnExperience() {
+        const QString id = QStringLiteral("card");
+        QCOMPARE(errorCodeName(parse(open(id, card())).error->code), QStringLiteral("not_found"));
+        const ParseResult shown = parse(show({{QStringLiteral("type"), QStringLiteral("experience")},
+                                              {QStringLiteral("experience"), id},
+                                              {QStringLiteral("params"), card()}}));
+        QCOMPARE(errorCodeName(shown.error->code), QStringLiteral("not_found"));
+    }
+
+    // A reference is for the bridge only: the state and the events name the card, not its refs.
+    void refsStayOutOfStateAndEvents() {
+        const QString ref(22, u'r');
+        const QJsonObject action{{QStringLiteral("label"), QStringLiteral("Play")},
+                                 {QStringLiteral("ref"), ref}};
+        const ShowSpec spec =
+            parse(show(card({{QStringLiteral("actions"), QJsonArray{action}}}))).request.show;
+        Engine engine([] { return qint64(0); }, QStringLiteral("g"));
+        QVERIFY(!engine.show(spec, Origin::Automation).error);
+        const QJsonObject active = engine.stateJson().value(QStringLiteral("active")).toObject();
+        QCOMPARE(active.value(QStringLiteral("content_type")).toString(), QStringLiteral("card"));
+        QCOMPARE(active.value(QStringLiteral("title")).toString(), QStringLiteral("Films"));
+        QVERIFY(!json(engine.stateJson()).contains(ref.toUtf8()));
+        const QJsonObject event = overlayEvent(QStringLiteral("shown"), *engine.active(), QString());
+        QVERIFY(!json(event).contains(ref.toUtf8()));
+        // Private like any other text: nothing of it while the session is locked.
+        QVERIFY(engine.setLocked(true));
+        QVERIFY(engine.show(spec, Origin::Automation).error->code == ErrorCode::Locked);
     }
 
     void controlCharactersRejected_data() {
@@ -723,6 +838,9 @@ private Q_SLOTS:
         QVERIFY(!(a == b));
         b = a;
         b.endsAt = 1;
+        QVERIFY(!(a == b));
+        b = a;
+        b.card.items = {CardItem()};
         QVERIFY(!(a == b));
     }
 

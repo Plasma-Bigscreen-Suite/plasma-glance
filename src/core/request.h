@@ -1,6 +1,7 @@
 // Strict parsing of Execute requests (contracts, sections 1 and 2). Nothing is guessed or coerced.
 #pragma once
 
+#include "card.h"
 #include "experiences.h"
 #include "protocol.h"
 
@@ -66,7 +67,7 @@ inline constexpr int kMaxWeatherHours = 8;
 
 struct Content {
     // "camera", "cameras", "image", "video", "notification", "sensor", "tv-controls", "dashboard",
-    // "timer", "weather".
+    // "timer", "weather", "card".
     QString type;
     QString title;
     QString message;
@@ -80,6 +81,8 @@ struct Content {
     double endsAt = 0;
     int timerDuration = 0;
     Weather weather;
+    // card: its title is also `title`.
+    Card card;
 
     bool operator==(const Content &) const = default;
 };
