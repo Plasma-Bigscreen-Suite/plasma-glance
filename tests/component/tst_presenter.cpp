@@ -1388,7 +1388,7 @@ private Q_SLOTS:
         QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
     }
 
-    // A take that failed is not a hold: the next expand asks again.
+    // A take that was refused is not a hold: the next expand is a new request and asks again.
     void failedTakeIsAskedAgainByTheNextExpand_data() {
         QTest::addColumn<QString>("card");
         QTest::newRow("passive") << QStringLiteral("passive");
@@ -1404,7 +1404,7 @@ private Q_SLOTS:
         h.run(shownAs(QStringLiteral("a"), card));
         QTRY_VERIFY(h.window.shown);
         bridge.begins.clear();
-        bridge.beginError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
         h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
         QTRY_COMPARE(h.window.presentation, glance::Presentation::Fullscreen);
         QVERIFY(sound(h).isNull());
@@ -1418,6 +1418,127 @@ private Q_SLOTS:
         h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
         QTRY_VERIFY(bridge.active.isEmpty());
         QCOMPARE(bridge.ended.size(), bridge.interruptions);
+    }
+
+    // A take without an answer is another matter: it may still be answered, so shrinking and expanding
+    // again sends no second one, looks nothing up, and the late answer is the hold.
+    void unansweredTakeIsNotAskedAgainByTheNextExpand() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        bridge.holdBegin = true;
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        h.run(command(QStringLiteral("m"), QStringLiteral("minimize")));
+        QCOMPARE(h.window.presentation, glance::Presentation::Passive);
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        bridge.holdBegin = false;
+        h.run(command(QStringLiteral("x"), QStringLiteral("expand")));
+        QCOMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QTest::qWait(100);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        QVERIFY(sound(h).isNull());
+        bridge.release();
+        QTRY_COMPARE(sound(h).toString(), QStringLiteral("free"));
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // A guard that comes late while its overlay still has the keyboard, because the next one's call is
+    // on its way, is kept. When that call gives nothing, it is all there is for the next one.
+    void lateGuardWhileTheNextCallIsOnItsWay_data() {
+        QTest::addColumn<bool>("expanded");
+        QTest::newRow("interrupted") << false;
+        QTest::newRow("expanded") << true;
+    }
+
+    void lateGuardWhileTheNextCallIsOnItsWay() {
+        QFETCH(bool, expanded);
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(300);
+        QVERIFY(h.meetBridge());
+        h.run(interactive(QStringLiteral("a")), bridge.uniqueName());
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(!h.presenter->holdsInterruption());
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        bridge.holdErrors = true;
+        if (expanded)
+            h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        else
+            h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 90}}), bridge.uniqueName());
+        QTRY_COMPARE(bridge.pending(), 2);
+        QCOMPARE(h.window.presentation, glance::Presentation::Interactive);
+        // The guard first, then the refusal.
+        bridge.release();
+        QTRY_COMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QTest::qWait(100);
+        QVERIFY(h.window.shown && h.presenter->holdsInterruption());
+        QVERIFY(bridge.ended.isEmpty() && sound(h).isNull());
+        QVERIFY(!has(QStringLiteral("bridge.List")));
+        QCOMPARE(bridge.begins.size(), 2);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss"), {{QStringLiteral("all"), true}}));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // A guard that comes late while an overlay that holds nothing covers the one that asked: that one
+    // has the keyboard, so the guard is kept, and nothing is asked when the one below comes back.
+    void lateGuardBelowAnOverlayWithoutAHold() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a"), false));
+        QTRY_VERIFY(h.window.shown);
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 90}}));
+        QTRY_COMPARE(h.window.spec.priority, 90);
+        QVERIFY(!h.presenter->holdsInterruption());
+        bridge.beginError.clear();
+        bridge.release();
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        h.window.pressBack();
+        QCOMPARE(h.window.spec.priority, 50);
+        QTest::qWait(100);
+        QVERIFY(h.window.shown && h.presenter->holdsInterruption());
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        QCOMPARE(bridge.begins.size(), 2);
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // An older bridge refuses the options after the overlay opted out: the plain Begin is not sent, and
+    // the overlay gets the guard it now needs.
+    void noFallbackForAnOverlayThatOptedOut() {
+        FakeBridge bridge;
+        bridge.noOptions = true;
+        bridge.holdErrors = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        QJsonObject shown = fullscreen(QStringLiteral("a"), {{QStringLiteral("key"), QStringLiteral("k")}});
+        h.run(shown);
+        QTRY_COMPARE(bridge.pending(), 1);
+        shown.insert(QStringLiteral("id"), QStringLiteral("b"));
+        shown.insert(QStringLiteral("pause_media"), false);
+        h.run(shown);
+        bridge.release();
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QTRY_VERIFY(h.window.shown);
+        QTest::qWait(100);
+        QCOMPARE(calls().count(QStringLiteral("bridge.Begin")), 1);
+        QCOMPARE(calls().count(QStringLiteral("bridge.Guard")), 1);
+        QVERIFY(sound(h).isNull() && bridge.ended.isEmpty());
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
     }
 
     // Nor does it cover the overlay that comes next.

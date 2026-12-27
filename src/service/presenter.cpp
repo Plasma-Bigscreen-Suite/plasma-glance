@@ -50,11 +50,12 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
 void Presenter::reconcile() {
     advance();
     // After the surface went. A call without an answer stands for as long as its overlay is shown or
-    // waits in that presentation; a refusal only until something else is asked of that overlay.
+    // waits, in whatever presentation; a refusal only until something else is asked of that overlay.
     for (qsizetype i = m_unmet.size() - 1; i >= 0; --i) {
         const Unmet entry = m_unmet.at(i);
-        const Overlay *asker = overlayOf(entry.asker);
-        if (asker && (entry.call != 0 || interruptionOf(*asker) == entry.asker.interruption))
+        const Overlay *asker = overlayOf(entry.asker.overlayId);
+        if (asker && (entry.call != 0 || (asker->presentation == entry.asker.presentation &&
+                                          interruptionOf(*asker) == entry.asker.interruption)))
             continue;
         m_unmet.removeAt(i);
         m_deps.bridge->forget(entry.call);
@@ -104,12 +105,10 @@ bool Presenter::neededBelow() const {
     });
 }
 
-const Overlay *Presenter::overlayOf(const Visible &surface) const {
+const Overlay *Presenter::overlayOf(const QString &id) const {
     if (!m_engine)
         return nullptr;
-    const auto same = [&surface](const Overlay &overlay) {
-        return overlay.id == surface.overlayId && overlay.presentation == surface.presentation;
-    };
+    const auto same = [&id](const Overlay &overlay) { return overlay.id == id; };
     const Overlay *active = m_engine->active();
     if (active && same(*active))
         return active;
@@ -120,7 +119,10 @@ const Overlay *Presenter::overlayOf(const Visible &surface) const {
 
 bool Presenter::unmet(const Visible &target) const {
     return std::any_of(m_unmet.cbegin(), m_unmet.cend(), [&target](const Unmet &entry) {
-        return sameSurface(entry.asker, target) && entry.asker.interruption == target.interruption;
+        // A refusal is for one presentation; a call without an answer may still give the overlay what
+        // it asked for, however it is shown by then.
+        return entry.asker.overlayId == target.overlayId && entry.asker.interruption == target.interruption &&
+               (entry.call != 0 || entry.asker.presentation == target.presentation);
     });
 }
 
@@ -187,9 +189,11 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             };
             if (target.interruption == Interruption::Takeover)
                 m_call = m_deps.bridge->take(reason, done, [this, target] {
-                    // Also where it waits below another overlay: the takeover is for that stack.
-                    const Overlay *asker = overlayOf(target);
-                    return asker && (asker == m_engine->active() || asker->suspended);
+                    // Also where it waits below another overlay: the takeover is for that stack. Not
+                    // once it opted out or shrank.
+                    const Overlay *asker = overlayOf(target.overlayId);
+                    return asker && interruptionOf(*asker) == Interruption::Takeover &&
+                           (asker == m_engine->active() || asker->suspended);
                 });
             else
                 m_call = m_deps.bridge->guard(reason, done);
@@ -305,9 +309,14 @@ void Presenter::onAnsweredLate(quint64 call, const Hold &hold) {
         adopt =
             !m_taken && (need == Interruption::Takeover || (need == Interruption::Guard && m_held.isEmpty()));
     } else {
-        // A guard is for the overlay that has the keyboard, and does not replace a takeover that is
-        // needed.
-        adopt = sameSurface(asker, target) && (need == Interruption::Guard || !m_taken);
+        // A guard is for a surface that has the keyboard: all there is for whichever overlay that is,
+        // also one that is about to leave the screen or one above the asker; else only for the asker
+        // itself, and in place of a takeover only where it was to follow it. Below a passive overlay
+        // it ends, as a guard that was held does.
+        const bool wanted = asker.overlayId == target.overlayId;
+        const bool own = wanted || asker.overlayId == m_applied.overlayId;
+        adopt = (m_applied.focused() || target.focused()) &&
+                (m_held.isEmpty() || (own && (!m_taken || (wanted && need == Interruption::Guard))));
     }
     if (!adopt) {
         m_deps.bridge->end(hold.id, {});

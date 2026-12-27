@@ -80,9 +80,8 @@ private:
     QList<Step> plan(const Visible &target) const;
     // Whether an overlay suspended below the visible one needs a takeover.
     bool neededBelow() const;
-    // The overlay with the id and presentation of `surface`, shown or waiting; nothing when it closed
-    // or changed its presentation.
-    const Overlay *overlayOf(const Visible &surface) const;
+    // The overlay with this id, shown or waiting; nothing when it closed.
+    const Overlay *overlayOf(const QString &id) const;
     // Whether `target` asked for what it needs and was not given it (see m_unmet).
     bool unmet(const Visible &target) const;
     // What has to be held for `target`: a takeover is kept for as long as the stack needs it.
@@ -159,7 +158,7 @@ private:
         quint64 call = 0;
     };
     // None of these is sent again. One without a clear answer stands while its overlay is shown or
-    // waits in that presentation, whatever covers it and whatever it needs meanwhile: its late answer
+    // waits, whatever covers it, however it is shown and whatever it needs meanwhile: its late answer
     // is still used, and nothing is looked up before the overlay is gone. A refusal stands until a
     // request changes what the overlay needs (expanded again, or replaced with another `pause_media`).
     // A bridge that leaves the bus takes them all with it.

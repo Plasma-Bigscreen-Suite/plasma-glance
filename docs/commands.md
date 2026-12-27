@@ -202,7 +202,10 @@ does not either. Without the bridge Glance carries on without asking.
 When the bridge refuses because it is busy, the overlay is shown all the same and nothing is paused.
 Glance does not ask again on its own account, neither when another overlay covered that one and went
 nor when it comes back after an interruption; only a new request asks once more: expanding the card
-again, or a `show` with its `key` that changes `pause_media`.
+again, or a `show` with its `key` that changes `pause_media`. When the bridge does not answer in time,
+the overlay is shown without waiting longer and is not asked for again while it is there; an answer
+that still comes is used, so playback may pause a moment after the overlay appeared, and what such a
+call paused may go on only when the answer has come or the overlay has closed.
 
 Closing or dismissing an overlay does not wait for that answer: it leaves the screen at once. An
 overlay that another one interrupts stays on screen until the other is ready to take its place, but
