@@ -193,10 +193,16 @@ overlay that waits in the queue answer `not_found` too, while `dismiss` removes 
 
 Before an overlay goes full screen, Glance asks Bigscreen Bridge to pause what is playing and to have
 it let go of the television's sound output (a film with Dolby Atmos can otherwise keep it), and waits
-for the answer, at most 4.5 seconds. When the overlay leaves the screen, or shrinks to its corner,
-what was playing goes on; what someone had paused stays paused. `pause_media: false` opts out:
+for the answer, at most 4.5 seconds. When the overlay closes, or shrinks to a passive card in its
+corner, what was playing goes on, unless another overlay still keeps it paused (see "One full-screen
+overlay over another"); what someone had paused stays paused. `pause_media: false` opts out:
 nothing is paused then. The TV controls never pause anything, and an interactive or passive overlay
 does not either. Without the bridge Glance carries on without asking.
+
+When the bridge refuses because it is busy, the overlay is shown all the same and nothing is paused.
+Glance does not ask again on its own account, neither when another overlay covered that one and went
+nor when it comes back after an interruption; only a new request asks once more: expanding the card
+again, or a `show` with its `key` that changes `pause_media`.
 
 Closing or dismissing an overlay does not wait for that answer: it leaves the screen at once. An
 overlay that another one interrupts stays on screen until the other is ready to take its place, but

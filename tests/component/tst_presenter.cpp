@@ -487,8 +487,9 @@ private Q_SLOTS:
         QCOMPARE(bridge.begins, QStringList{kTake});
     }
 
-    // Another overlay takes the sound for itself; what the first one's unanswered call began ends, and
-    // the hold of the one on screen does not.
+    // Another overlay takes the sound for itself. The first one waits below it, so nothing is looked up
+    // yet; what its unanswered call began ends when the answer comes, and the hold of the one on
+    // screen does not.
     void nextOverlayAfterATimeout() {
         FakeBridge bridge;
         bridge.holdBegin = true;
@@ -499,9 +500,12 @@ private Q_SLOTS:
         QTRY_VERIFY(h.window.shown);
         bridge.holdBegin = false;
         h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 80}}));
-        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
-        QVERIFY(h.presenter->holdsInterruption());
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
         bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
         QTest::qWait(100);
         QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
         h.run(command(QStringLiteral("d"), QStringLiteral("dismiss"), {{QStringLiteral("all"), true}}));
@@ -1690,12 +1694,16 @@ private Q_SLOTS:
     // would go on. It ends when that overlay closes, also when List had failed before.
     void olderOneStaysUnderAnOverlayWithoutAHold_data() {
         QTest::addColumn<bool>("failed");
-        QTest::newRow("left behind, List failed") << true;
-        QTest::newRow("of an unanswered call") << false;
+        QTest::addColumn<bool>("closedBelow");
+        QTest::newRow("left behind, List failed") << true << false;
+        QTest::newRow("of an unanswered call") << false << false;
+        // Its overlay is closed below the one on screen: looked up only when that one closes too.
+        QTest::newRow("of an unanswered call, given up below") << false << true;
     }
 
     void olderOneStaysUnderAnOverlayWithoutAHold() {
         QFETCH(bool, failed);
+        QFETCH(bool, closedBelow);
         FakeBridge bridge;
         if (failed) {
             bridge.active = {QJsonObject{{QStringLiteral("id"), QStringLiteral("i1")},
@@ -1710,12 +1718,16 @@ private Q_SLOTS:
             h.run(fullscreen(QStringLiteral("a")));
             QTRY_VERIFY(h.window.shown);
         }
+        const QString below = h.presenter->applied().overlayId;
         clearCalls();
         bridge.listError.clear();
         bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
         h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 90}}));
         QTRY_COMPARE(h.window.spec.priority, 90);
         QTRY_VERIFY(h.window.shown);
+        if (closedBelow)
+            h.run(command(QStringLiteral("c"), QStringLiteral("dismiss"),
+                          {{QStringLiteral("overlay_id"), below}}));
         QTest::qWait(100);
         QVERIFY(!h.presenter->holdsInterruption());
         QVERIFY(!has(QStringLiteral("bridge.List")) && bridge.ended.isEmpty());
@@ -1845,20 +1857,27 @@ private Q_SLOTS:
     void passiveOverAnUnansweredTake_data() {
         QTest::addColumn<bool>("covered");
         QTest::addColumn<bool>("pauseMedia");
-        QTest::newRow("answered while covered") << true << true;
-        QTest::newRow("answered after it came back") << false << true;
-        QTest::newRow("guard, answered after it came back") << false << false;
+        QTest::addColumn<QString>("presentation");
+        const QString whole = QStringLiteral("fullscreen");
+        QTest::newRow("answered while covered") << true << true << whole;
+        QTest::newRow("answered after it came back") << false << true << whole;
+        QTest::newRow("guard, answered after it came back") << false << false << whole;
+        // An interactive card is not suspended; it waits in the queue like any other.
+        QTest::newRow("guard of a card, answered after it came back")
+            << false << false << QStringLiteral("interactive");
     }
 
     void passiveOverAnUnansweredTake() {
         QFETCH(bool, covered);
         QFETCH(bool, pauseMedia);
+        QFETCH(QString, presentation);
         FakeBridge bridge;
         bridge.holdBegin = true;
         QVERIFY(bridge.start());
         Harness h(300, QByteArray(), glance::kForwardGiveUpMs, 300);
         QVERIFY(h.meetBridge());
-        h.run(fullscreen(QStringLiteral("a"), pauseMedia), bridge.uniqueName());
+        h.run(shownAs(QStringLiteral("a"), presentation, {{QStringLiteral("pause_media"), pauseMedia}}),
+              bridge.uniqueName());
         QTRY_VERIFY(h.window.shown);
         h.run(shownAs(QStringLiteral("p"), QStringLiteral("passive"), {{QStringLiteral("priority"), 90}}),
               bridge.uniqueName());
@@ -1885,14 +1904,18 @@ private Q_SLOTS:
     void passiveOverARefusedTake_data() {
         QTest::addColumn<bool>("pauseMedia");
         QTest::addColumn<bool>("covered"); // before the refusal came
-        QTest::newRow("take") << true << false;
-        QTest::newRow("take, covered meanwhile") << true << true;
-        QTest::newRow("guard") << false << false;
+        QTest::addColumn<QString>("presentation");
+        const QString whole = QStringLiteral("fullscreen");
+        QTest::newRow("take") << true << false << whole;
+        QTest::newRow("take, covered meanwhile") << true << true << whole;
+        QTest::newRow("guard") << false << false << whole;
+        QTest::newRow("guard of a card") << false << false << QStringLiteral("interactive");
     }
 
     void passiveOverARefusedTake() {
         QFETCH(bool, pauseMedia);
         QFETCH(bool, covered);
+        QFETCH(QString, presentation);
         FakeBridge bridge;
         bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
         bridge.holdErrors = covered;
@@ -1900,7 +1923,7 @@ private Q_SLOTS:
         Harness h;
         QVERIFY(h.meetBridge());
         const auto automation = [&](const QJsonObject &request) { h.run(request, bridge.uniqueName()); };
-        automation(fullscreen(QStringLiteral("a"), pauseMedia));
+        automation(shownAs(QStringLiteral("a"), presentation, {{QStringLiteral("pause_media"), pauseMedia}}));
         if (covered)
             QTRY_COMPARE(bridge.pending(), 1);
         else
@@ -2010,13 +2033,14 @@ private Q_SLOTS:
         QTest::newRow("answered after it opted in") << QStringLiteral("in");
         QTest::newRow("answered while opted out") << QStringLiteral("out");
         QTest::newRow("guard not answered either") << QStringLiteral("neither");
+        QTest::newRow("guard not answered either, stays opted out") << QStringLiteral("neither, out");
         QTest::newRow("unclear error") << QStringLiteral("error");
     }
 
     void optedOutAndBackAfterAnUnclearTake() {
         QFETCH(QString, take);
         const bool error = take == QLatin1String("error");
-        const bool neither = take == QLatin1String("neither");
+        const bool neither = take.startsWith(QLatin1String("neither"));
         FakeBridge bridge;
         bridge.holdBegin = true;
         if (error)
@@ -2034,7 +2058,9 @@ private Q_SLOTS:
         h.run(shown);
         QTRY_COMPARE(h.presenter->applied().revision, 1);
         QTRY_COMPARE(h.presenter->holdsInterruption(), !neither);
-        if (take == QLatin1String("out")) {
+        if (take.endsWith(QLatin1String("out"))) {
+            // The guard is what the overlay needs: held, or adopted when it comes late, it stays; the
+            // takeover does not.
             bridge.release();
             QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
             QVERIFY(h.presenter->holdsInterruption() && sound(h).isNull());
@@ -2053,13 +2079,191 @@ private Q_SLOTS:
         QTest::qWait(100);
         QCOMPARE(bridge.begins, (QStringList{kTake, QStringLiteral("glance_fullscreen")}));
         QVERIFY(h.window.shown && h.presenter->holdsInterruption());
-        // A guard that was given up is looked up only once the takeover is held.
-        QVERIFY(neither || !has(QStringLiteral("bridge.List")));
+        // Nothing is given up, so nothing is looked up, while the overlay is shown.
+        QVERIFY(!has(QStringLiteral("bridge.List")));
         h.window.pressBack();
         QTRY_VERIFY(bridge.active.isEmpty());
         QTest::qWait(100);
         QCOMPARE(bridge.ended.size(), bridge.interruptions);
         QCOMPARE(QSet<QString>(bridge.ended.cbegin(), bridge.ended.cend()).size(), bridge.interruptions);
+    }
+
+    // Opting out and in again below a passive overlay does not give up a take without an answer.
+    void optedOutAndInBelowAPassiveOne() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(300, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        const auto automation = [&](const QJsonObject &request) { h.run(request, bridge.uniqueName()); };
+        QJsonObject below = fullscreen(QStringLiteral("a"), {{QStringLiteral("key"), QStringLiteral("k")}});
+        automation(below);
+        QTRY_VERIFY(h.window.shown);
+        automation(
+            shownAs(QStringLiteral("p"), QStringLiteral("passive"), {{QStringLiteral("priority"), 90}}));
+        QCOMPARE(h.window.spec.priority, 90);
+        below.insert(QStringLiteral("id"), QStringLiteral("b"));
+        below.insert(QStringLiteral("pause_media"), false);
+        automation(below);
+        below.insert(QStringLiteral("id"), QStringLiteral("c"));
+        below.insert(QStringLiteral("pause_media"), true);
+        automation(below);
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QCOMPARE(h.window.spec.priority, 50);
+        QVERIFY(h.window.shown);
+        bridge.release();
+        QTRY_COMPARE(sound(h).toString(), QStringLiteral("free"));
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // Nor is a take asked again, or given up, because an overlay that has the keyboard covered the
+    // one that asked.
+    void focusedOverlayOverAnUnmetTake_data() {
+        QTest::addColumn<bool>("refused");
+        QTest::newRow("refused") << true;
+        QTest::newRow("not answered") << false;
+    }
+
+    void focusedOverlayOverAnUnmetTake() {
+        QFETCH(bool, refused);
+        FakeBridge bridge;
+        bridge.holdBegin = !refused;
+        if (refused)
+            bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        bridge.beginError.clear();
+        bridge.holdBegin = false;
+        QJsonObject over = fullscreen(QStringLiteral("m"), false);
+        over.insert(QStringLiteral("priority"), 90);
+        h.run(over);
+        QTRY_COMPARE(h.window.spec.priority, 90);
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        h.window.pressBack();
+        QCOMPARE(h.window.spec.priority, 50);
+        QTest::qWait(100);
+        QCOMPARE(bridge.begins, (QStringList{kTake, QStringLiteral("glance_fullscreen")}));
+        QVERIFY(h.window.shown && sound(h).isNull());
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        if (!refused) {
+            // The takeover that comes late replaces the guard that was left.
+            bridge.release();
+            QTRY_COMPARE(sound(h).toString(), QStringLiteral("free"));
+            QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i2")});
+        }
+        h.window.pressBack();
+        QTRY_VERIFY(bridge.active.isEmpty());
+        QCOMPARE(bridge.ended.size(), bridge.interruptions);
+    }
+
+    // What was refused is not asked for new content, but a request that changes what the overlay needs
+    // asks once.
+    void refusedIsAskedAgainOnlyByANewRequest() {
+        FakeBridge bridge;
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        QJsonObject shown = fullscreen(QStringLiteral("a"), {{QStringLiteral("key"), QStringLiteral("k")}});
+        const auto replace = [&](const QString &id, bool pauseMedia, int revision) {
+            shown.insert(QStringLiteral("id"), id);
+            shown.insert(QStringLiteral("pause_media"), pauseMedia);
+            h.run(shown);
+            QTRY_COMPARE(h.presenter->applied().revision, revision);
+            QTest::qWait(50);
+        };
+        h.run(shown);
+        QTRY_VERIFY(h.window.shown);
+        const QString guard = QStringLiteral("glance_fullscreen");
+        replace(QStringLiteral("b"), true, 1);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        replace(QStringLiteral("c"), false, 2);
+        replace(QStringLiteral("d"), false, 3);
+        QCOMPARE(bridge.begins, (QStringList{kTake, guard}));
+        replace(QStringLiteral("e"), true, 4);
+        replace(QStringLiteral("f"), true, 5);
+        QCOMPARE(bridge.begins, (QStringList{kTake, guard, kTake}));
+        QVERIFY(!h.presenter->holdsInterruption() && bridge.ended.isEmpty());
+        QVERIFY(!has(QStringLiteral("bridge.List")));
+    }
+
+    // An older bridge refuses the options while a passive overlay covers the one that asked. That one
+    // still needs the sound, so the plain Begin is sent, and nothing is asked when it comes back.
+    void fallbackForACoveredOverlay() {
+        FakeBridge bridge;
+        bridge.noOptions = true;
+        bridge.holdErrors = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        const auto automation = [&](const QJsonObject &request) { h.run(request, bridge.uniqueName()); };
+        automation(fullscreen(QStringLiteral("a")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        automation(
+            shownAs(QStringLiteral("p"), QStringLiteral("passive"), {{QStringLiteral("priority"), 90}}));
+        bridge.release();
+        QTRY_COMPARE(h.window.spec.priority, 90);
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(bridge.begins, (QStringList{kTake, QStringLiteral("glance_fullscreen")}));
+        QCOMPARE(sound(h).toString(), QStringLiteral("unknown"));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(h.window.spec.priority, 50);
+        QTest::qWait(100);
+        QCOMPARE(bridge.begins.size(), 2);
+        QVERIFY(h.window.shown && bridge.ended.isEmpty());
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // What one bridge refused, or what failed because none was there, says nothing about the next one.
+    void newBridgeIsAskedAgain_data() {
+        QTest::addColumn<bool>("gone");
+        QTest::newRow("refused by the bridge before") << false;
+        QTest::newRow("the bridge left before it answered") << true;
+    }
+
+    void newBridgeIsAskedAgain() {
+        QFETCH(bool, gone);
+        FakeBridge first;
+        first.holdBegin = gone;
+        if (!gone)
+            first.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(first.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")), first.uniqueName());
+        if (gone)
+            QTRY_COMPARE(first.pending(), 1);
+        else
+            QTRY_VERIFY(h.window.shown);
+        first.stop();
+        QTRY_VERIFY(!h.bridge->present());
+        QTRY_VERIFY(h.window.shown);
+        FakeBridge second({}, QStringLiteral("second-bridge"));
+        QVERIFY(second.start());
+        QTRY_VERIFY(h.bridge->isBridge(second.uniqueName()));
+        h.run(shownAs(QStringLiteral("p"), QStringLiteral("passive"), {{QStringLiteral("priority"), 90}}),
+              second.uniqueName());
+        QCOMPARE(h.window.spec.priority, 90);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(h.window.spec.priority, 50);
+        QCOMPARE(second.begins, QStringList{kTake});
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
+        h.window.pressBack();
+        QTRY_COMPARE(second.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(first.ended.isEmpty());
     }
 
     void expandingAFocusedOverlayOnlyConfigures() {

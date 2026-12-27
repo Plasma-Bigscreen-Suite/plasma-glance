@@ -80,9 +80,11 @@ private:
     QList<Step> plan(const Visible &target) const;
     // Whether an overlay suspended below the visible one needs a takeover.
     bool neededBelow() const;
-    // Whether the overlay that asked for an interruption neither is on screen, nor will be next, nor
-    // waits for that below a passive one.
-    bool isOver(const Visible &asker) const;
+    // The overlay with the id and presentation of `surface`, shown or waiting; nothing when it closed
+    // or changed its presentation.
+    const Overlay *overlayOf(const Visible &surface) const;
+    // Whether `target` asked for what it needs and was not given it (see m_unmet).
+    bool unmet(const Visible &target) const;
     // What has to be held for `target`: a takeover is kept for as long as the stack needs it.
     Interruption needed(const Visible &target) const;
     // Whether a guard replaces the takeover held: `target` needs one, and nothing below it more.
@@ -103,11 +105,11 @@ private:
     void keep(const Hold &hold, const Visible &asked);
     // The interruption that is held.
     Interruption held() const;
-    // The bridge answered a call after its time: the hold of the overlay that asked, if that is still
-    // what is wanted, else ended.
+    // The bridge answered a call after its time: a hold, if the overlay that asked is still there and
+    // the stack needs it, else ended.
     void onAnsweredLate(quint64 call, const Hold &hold);
-    // Stops waiting for a late answer, and has the bridge asked what it began.
-    void forgetLate();
+    // Nothing is shown any more: forgets what was not given, and has the bridge asked what it began.
+    void giveUp();
     // One step of reconcile(): from what is on screen towards what the engine wants.
     void advance();
     void unload();
@@ -138,24 +140,30 @@ private:
     // The ids held; `m_taken` is the one of them that took the sound output.
     QStringList m_held;
     std::optional<Hold> m_taken;
-    // The overlay that got no guard to replace the takeover: it is not asked for again.
-    QString m_unguarded;
     // What an interruption was last asked for. It is not asked for again, also when it failed, until
     // another overlay or presentation is wanted.
     Visible m_asked;
     // What the overlay on screen needed when it was mapped or changed last. The same goes for it.
     Interruption m_mappedWith = Interruption::None;
-    // What was refused an interruption: not asked for again until that is over.
-    Visible m_refused;
     // What was on screen at the end of the last reconcile() that did not wait for the bridge.
     Visible m_settledOn;
     // Back on what is on screen is being carried out.
     bool m_backed = false;
-    // The last Begin or Guard sent, and the one without a clear answer while what it was sent
-    // for is still wanted (0: none).
+    // The last Begin or Guard sent.
     quint64 m_call = 0;
-    quint64 m_lateCall = 0;
-    Visible m_lateFor;
+    // A Begin or Guard that gave its overlay nothing.
+    struct Unmet {
+        // The overlay, its presentation and what it asked for.
+        Visible asker;
+        // The call while it has no clear answer; 0 once the bridge refused it.
+        quint64 call = 0;
+    };
+    // None of these is sent again. One without a clear answer stands while its overlay is shown or
+    // waits in that presentation, whatever covers it and whatever it needs meanwhile: its late answer
+    // is still used, and nothing is looked up before the overlay is gone. A refusal stands until a
+    // request changes what the overlay needs (expanded again, or replaced with another `pause_media`).
+    // A bridge that leaves the bus takes them all with it.
+    QList<Unmet> m_unmet;
     // Ends the bridge has not answered, and who waits for them.
     int m_ending = 0;
     std::function<void()> m_quit;

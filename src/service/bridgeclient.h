@@ -71,6 +71,10 @@ public:
     // began; an answer may still come, with answeredLate(). Until then reconcileNeeded() is not
     // emitted: List would show its interruption as one that nobody holds.
     bool awaits(quint64 call) const { return m_late.contains(call); }
+    // Whether the bridge refused the call, so nothing began: it is at its limit (Busy), or does not
+    // know the method or its options. Not when the call was not sent, or no bridge was there. For the
+    // call whose `done` is running.
+    bool refused(quint64 call) const { return call == m_refused; }
     // What made the call is over: what the bridge began for it is looked up now. An answer that
     // arrives all the same is still announced with answeredLate().
     void forget(quint64 call);
@@ -148,6 +152,8 @@ private:
     // The last call number given out, and the calls awaits() is true for.
     quint64 m_calls = 0;
     QSet<quint64> m_late;
+    // The last call the bridge refused.
+    quint64 m_refused = 0;
     // The ids sent to End since this bridge took its name.
     QSet<QString> m_ended;
 };

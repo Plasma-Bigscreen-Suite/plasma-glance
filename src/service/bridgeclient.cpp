@@ -227,7 +227,9 @@ std::optional<Hold> BridgeClient::holdOf(quint64 call, const QDBusMessage &reply
     // Refused, so nothing began. After anything else (no answer in time, most of all) something may
     // have begun or still begin: that is known when the call is answered or forgotten.
     const QStringList refusals{kUnknownMethod, kInvalidArgs, kBusy};
-    if (present() && !refusals.contains(reply.errorName()))
+    if (refusals.contains(reply.errorName()))
+        m_refused = call;
+    else if (present())
         m_late.insert(call);
     return std::nullopt;
 }
