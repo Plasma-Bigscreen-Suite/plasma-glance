@@ -462,8 +462,9 @@ private Q_SLOTS:
         QCOMPARE(unsettled.size(), 1);
     }
 
-    // List failed: asked again after the next interruption that begins or ends.
-    void reconcileAgainAfterAFailure() {
+    // List failed: not asked again when something begins, which its answer could end; also not when an
+    // End completes while something is about to begin.
+    void failedListIsNotRepeatedByABegin() {
         FakeBridge bridge;
         bridge.listError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
         QVERIFY(bridge.start());
@@ -472,9 +473,25 @@ private Q_SLOTS:
         QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
         client.reconcile({});
         QTest::qWait(100);
-        QCOMPARE(unsettled.size(), 0);
         QVERIFY(guardOnce(client));
-        QCOMPARE(unsettled.size(), 1);
+        QVERIFY(takeOnce(client));
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(!takeOnce(client));
+        bridge.beginError.clear();
+        QCOMPARE(unsettled.size(), 0);
+        bridge.holdBegin = true;
+        bool begun = false;
+        bool ended = false;
+        client.guard(QStringLiteral("test"), [&](std::optional<Hold>) { begun = true; });
+        QTRY_COMPARE(bridge.pending(), 1);
+        client.end(QStringLiteral("x"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        bridge.release();
+        QTRY_VERIFY(begun);
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+        client.end(QStringLiteral("y"), {});
+        QTRY_COMPARE(unsettled.size(), 1);
     }
 
     void reconcileAgainWhenAnEndCompletes() {

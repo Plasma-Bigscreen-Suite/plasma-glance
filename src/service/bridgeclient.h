@@ -80,6 +80,12 @@ public:
     // Ends every interruption List shows with owner "glance" that is not in `held` and was not ended
     // before.
     void reconcile(const QSet<QString> &held);
+    // Not now: an overlay without an interruption of its own is shown, and ending an older one would
+    // let what it paused go on. Also after List failed (contracts, section 5): asked for again by
+    // retryReconcile() and when an End completes, never because something begins.
+    void postponeReconcile() { m_postponed = present(); }
+    // An overlay closed: asks for what was postponed, unless a Begin or Guard is on its way.
+    void retryReconcile();
     // Requests.Glance with {"request_id","command","arguments"}. `done` gets nothing when the bridge
     // delivered it, else the error to reply with.
     void forward(const QJsonObject &request, std::function<void(std::optional<Error>)> done);
@@ -99,7 +105,7 @@ Q_SIGNALS:
     // The bridge left the bus or another took its place: what it held for Glance is forgotten.
     void ownerLost();
     // The bridge may hold an interruption whose id is not known here (also when it is first seen):
-    // reconcile() with the ids held.
+    // reconcile() with the ids held, or postponeReconcile().
     void reconcileNeeded();
     // A call whose `done` got nothing for want of time was answered: what it began.
     void answeredLate(quint64 call, const Hold &hold);
@@ -137,6 +143,8 @@ private:
     int m_waiting = 0;
     // The bridge may hold something for Glance that nobody here knows.
     bool m_unsettled = false;
+    // The same, but it is looked up only after something ended or closed.
+    bool m_postponed = false;
     // The last call number given out, and the calls awaits() is true for.
     quint64 m_calls = 0;
     QSet<quint64> m_late;

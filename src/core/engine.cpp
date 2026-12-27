@@ -217,6 +217,20 @@ Outcome Engine::minimize(const QString &overlayId) {
     return ok();
 }
 
+Outcome Engine::back(const QString &shown) {
+    const auto it = std::find_if(m_queue.cbegin(), m_queue.cend(),
+                                 [&shown](const Overlay &overlay) { return overlay.id == shown; });
+    if (it == m_queue.cend())
+        return minimize(QString());
+    Overlay overlay = *it;
+    m_queue.erase(it);
+    if (overlay.expanded()) {
+        overlay.presentation = overlay.spec.presentation;
+        enqueue(overlay);
+    }
+    return ok();
+}
+
 Outcome Engine::dismiss(const QString &overlayId, bool all) {
     if (all) {
         m_queue.clear();

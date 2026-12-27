@@ -108,6 +108,7 @@ void BridgeClient::setOwner(const QString &owner) {
     m_owner = owner;
     m_ended.clear();
     m_late.clear();
+    m_postponed = false;
     if (was) {
         m_unsettled = false;
         Q_EMIT ownerLost();
@@ -275,23 +276,32 @@ void BridgeClient::end(const QString &id, std::function<void()> done) {
             qCWarning(lcBridge) << "the bridge did not confirm the end:" << reply.errorName();
         if (done)
             done();
+        retryReconcile();
         settle();
     });
+}
+
+void BridgeClient::retryReconcile() {
+    if (!m_postponed || m_waiting > 0 || !m_late.isEmpty())
+        return;
+    m_postponed = false;
+    m_unsettled = true;
+    settle();
 }
 
 void BridgeClient::settle() {
     if (!m_unsettled || m_waiting > 0 || !m_late.isEmpty())
         return;
     m_unsettled = false;
+    m_postponed = false;
     Q_EMIT reconcileNeeded();
 }
 
 void BridgeClient::reconcile(const QSet<QString> &held) {
     call(kInterruptions, "List", {}, [this, held, begun = m_begun](const QDBusMessage &reply) {
         if (isError(reply)) {
-            // Tried again after the next Begin, Guard or End.
             qCInfo(lcBridge) << "what the bridge holds is not known:" << reply.errorName();
-            m_unsettled = present();
+            postponeReconcile();
             return;
         }
         // The list may show an interruption that began since, whose id `held` cannot have.

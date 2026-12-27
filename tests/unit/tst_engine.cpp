@@ -338,6 +338,27 @@ private Q_SLOTS:
         QCOMPARE(card.active()->id, interactive);
     }
 
+    // Back on an overlay that is still on screen while the one that interrupted it gets ready.
+    void backOnTheInterruptedOne() {
+        Engine e = engine();
+        const QString card = idOf(e.show(spec(50, 30), Origin::Automation));
+        QVERIFY(!e.expand(card, Origin::Person).error);
+        const QString profile = idOf(e.show(fullscreen(60), Origin::Automation));
+        QVERIFY(!e.back(card).error);
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.queue().size(), 1);
+        QCOMPARE(e.queue().first().presentation, Presentation::Passive);
+        QVERIFY(!e.queue().first().suspended);
+        const QString door = idOf(e.show(fullscreen(80), Origin::Automation));
+        QVERIFY(!e.back(profile).error);
+        QCOMPARE(e.active()->id, door);
+        QCOMPARE(e.queue().size(), 1);
+        QVERIFY(!e.back(door).error);
+        QCOMPARE(e.active()->id, card);
+        QCOMPARE(e.stateName(), QStringLiteral("passive"));
+        QCOMPARE(e.msUntilExpiry(), 30000);
+    }
+
     void stackIsBoundedAtFour() {
         Engine e = engine();
         QStringList ids;

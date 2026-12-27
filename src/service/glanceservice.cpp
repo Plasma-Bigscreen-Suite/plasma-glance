@@ -45,7 +45,7 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
         announce();
     });
     connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
-        m_engine.back();
+        m_engine.back(m_deps.presenter->applied().overlayId);
         changed(reason::user);
     });
     connect(m_deps.presenter, &Presenter::contentGaveUp, this, [this](const QString &overlayId) {

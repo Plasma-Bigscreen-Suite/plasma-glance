@@ -66,8 +66,9 @@ public:
     Outcome minimize(const QString &overlayId);
     Outcome dismiss(const QString &overlayId, bool all);
     Outcome toggle(Origin origin);
-    // Back on the remote: one step back, the same as minimize of the visible overlay.
-    Outcome back() { return minimize(QString()); }
+    // Back on the remote, pressed on overlay `shown`: one step back, the same as minimize. When that
+    // one is interrupted but still on screen, it takes its step back in the queue.
+    Outcome back(const QString &shown = QString());
 
     // Dismisses the visible overlay when its time ran out. True when it did.
     bool expire();
