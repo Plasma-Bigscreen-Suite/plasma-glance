@@ -50,12 +50,10 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
 void Presenter::reconcile() {
     advance();
     // After the surface went.
-    if (m_lateCall != 0 && m_engine && !sameSurface(m_applied, m_lateFor)) {
-        const Visible target = visibleOf(*m_engine);
-        // Below a passive overlay it still counts: that one asks for nothing itself.
-        if (!sameSurface(target, m_lateFor) && (target.focused() || !neededBelow(m_lateFor.overlayId)))
-            forgetLate();
-    }
+    if (m_lateCall != 0 && isOver(m_lateFor))
+        forgetLate();
+    if (isOver(m_refused))
+        m_refused = Visible();
     if (m_waiting)
         return;
     const Visible before = std::exchange(m_settledOn, m_applied);
@@ -92,14 +90,27 @@ bool Presenter::interrupted() const {
     });
 }
 
-bool Presenter::neededBelow(const QString &overlayId) const {
+bool Presenter::neededBelow() const {
     if (!m_engine)
         return false;
     const QList<Overlay> &queue = m_engine->queue();
-    return std::any_of(queue.cbegin(), queue.cend(), [&overlayId](const Overlay &overlay) {
-        return overlay.suspended && interruptionOf(overlay) == Interruption::Takeover &&
-               (overlayId.isEmpty() || overlay.id == overlayId);
+    return std::any_of(queue.cbegin(), queue.cend(), [](const Overlay &overlay) {
+        return overlay.suspended && interruptionOf(overlay) == Interruption::Takeover;
     });
+}
+
+bool Presenter::isOver(const Visible &asker) const {
+    if (!m_engine || sameSurface(m_applied, asker))
+        return false;
+    const Visible target = visibleOf(*m_engine);
+    const QList<Overlay> &queue = m_engine->queue();
+    // Below a passive overlay it still counts: that one asks for nothing itself.
+    const bool waits =
+        !target.focused() && std::any_of(queue.cbegin(), queue.cend(), [&asker](const Overlay &overlay) {
+            return overlay.suspended && overlay.id == asker.overlayId &&
+                   interruptionOf(overlay) == asker.interruption;
+        });
+    return !waits && !sameSurface(target, asker);
 }
 
 Interruption Presenter::needed(const Visible &target) const {
@@ -114,6 +125,7 @@ QList<Step> Presenter::plan(const Visible &target) const {
     };
     if (!m_taken && target.shown() &&
         (askedFor(m_asked, m_asked.interruption) || askedFor(m_applied, m_mappedWith) ||
+         askedFor(m_refused, m_refused.interruption) ||
          (m_lateCall != 0 && askedFor(m_lateFor, m_lateFor.interruption))))
         from.interruption = std::max(from.interruption, target.interruption);
     Visible to = target;
@@ -231,6 +243,8 @@ void Presenter::begun(const std::optional<Hold> &hold, QList<Step> steps, const 
                 m_lateFor = target;
             }
             m_deps.bridge->forget(over);
+        } else {
+            m_refused = target;
         }
         // Nothing covers what was held before: it stays for as long as the surface has the keyboard.
         steps.removeAll(Step::EndInterruption);
@@ -407,6 +421,7 @@ void Presenter::clear() {
     unload();
     m_applied = Visible();
     m_asked = Visible();
+    m_refused = Visible();
     // A copy: endHeld() takes them out of the list.
     endHeld(QStringList(m_held));
     forgetLate();

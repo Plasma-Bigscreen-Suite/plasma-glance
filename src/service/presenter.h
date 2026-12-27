@@ -78,8 +78,11 @@ Q_SIGNALS:
 private:
     // The steps from what is on screen and held to `target`.
     QList<Step> plan(const Visible &target) const;
-    // Whether an overlay suspended below the visible one (the one named, if any) needs a takeover.
-    bool neededBelow(const QString &overlayId = QString()) const;
+    // Whether an overlay suspended below the visible one needs a takeover.
+    bool neededBelow() const;
+    // Whether the overlay that asked for an interruption neither is on screen, nor will be next, nor
+    // waits for that below a passive one.
+    bool isOver(const Visible &asker) const;
     // What has to be held for `target`: a takeover is kept for as long as the stack needs it.
     Interruption needed(const Visible &target) const;
     // Whether a guard replaces the takeover held: `target` needs one, and nothing below it more.
@@ -142,6 +145,8 @@ private:
     Visible m_asked;
     // What the overlay on screen needed when it was mapped or changed last. The same goes for it.
     Interruption m_mappedWith = Interruption::None;
+    // What was refused an interruption: not asked for again until that is over.
+    Visible m_refused;
     // What was on screen at the end of the last reconcile() that did not wait for the bridge.
     Visible m_settledOn;
     // Back on what is on screen is being carried out.
