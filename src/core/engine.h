@@ -14,12 +14,15 @@
 namespace glance {
 
 inline constexpr int kMaxQueued = 8;
+// Fullscreen overlays that wait, one below the other, for the one that interrupted them.
+inline constexpr int kMaxSuspended = 4;
 
 // Milliseconds since the Unix epoch.
 using Clock = std::function<qint64()>;
 
 // Who asked: a person (remote, voice, command line) or an automation (Home Assistant through the
-// bridge). A focused overlay a person opened or expanded is never preempted.
+// bridge). A focused overlay a person opened or expanded is preempted only while it is fullscreen,
+// and only by another fullscreen overlay.
 enum class Origin { Person, Automation };
 
 struct Overlay {
@@ -35,6 +38,9 @@ struct Overlay {
     qint64 remainingMs = -1;
     // Clock time at which `remainingMs` was last measured while running; -1 while paused.
     qint64 runningSince = -1;
+    // Fullscreen when another overlay took the screen: it comes back right after that one, before
+    // everything else that waits.
+    bool suspended = false;
 
     bool focused() const { return presentation != Presentation::Passive; }
     bool expanded() const { return presentation != spec.presentation; }
@@ -94,6 +100,10 @@ private:
     void activate(Overlay overlay);
     void promoteNext();
     void enqueue(const Overlay &overlay);
+    // Whether an overlay shown as `spec` takes the screen from the visible one.
+    bool preempts(const ShowSpec &spec) const;
+    // New content for an overlay shown or waiting.
+    static void replace(Overlay &overlay, const ShowSpec &spec, Origin origin);
     Overlay *findVisibleOrFail(const QString &overlayId, Outcome *failure);
 
     Clock m_clock;
@@ -101,6 +111,7 @@ private:
     int m_counter = 0;
     bool m_locked = false;
     std::optional<Overlay> m_active;
+    // The suspended ones first, the last one interrupted at the head.
     QList<Overlay> m_queue;
 };
 

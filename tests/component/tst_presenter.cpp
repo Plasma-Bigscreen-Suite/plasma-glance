@@ -594,6 +594,35 @@ private Q_SLOTS:
         QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
     }
 
+    // The hold spans the whole stack of fullscreen overlays, also one that arrives while the first
+    // takeover has not been answered.
+    void closingTheLastTakeoverEndsOnce() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a"), {{QStringLiteral("priority"), 50}}));
+        QTRY_COMPARE(bridge.pending(), 1);
+        h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 80}}));
+        bridge.release();
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(h.window.spec.priority, 80);
+        h.run(fullscreen(QStringLiteral("c"), {{QStringLiteral("priority"), 90}}));
+        QCOMPARE(h.window.spec.priority, 90);
+        h.window.pressBack();
+        QCOMPARE(h.window.spec.priority, 80);
+        h.window.pressBack();
+        QCOMPARE(h.window.spec.priority, 50);
+        QVERIFY(h.window.shown);
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty());
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.window.shown);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+    }
+
     void endComesAfterUnmapAndProviderStop() {
         FakeBridge bridge;
         QVERIFY(bridge.start());

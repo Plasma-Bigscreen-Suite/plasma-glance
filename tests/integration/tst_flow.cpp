@@ -307,6 +307,46 @@ private Q_SLOTS:
         QCOMPARE(bridge.begins.size(), 1);
     }
 
+    // The doorbell interrupts a fullscreen card a person opened; Back returns to it, Back again closes
+    // it. The sound is taken once and given back once, after the last of them.
+    void profileThenDoorbellThenBackBack() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        const QJsonObject fullscreen{{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
+                                     {QStringLiteral("duration"), 0}};
+        execute(show(QStringLiteral("a"), QStringLiteral("Profile"), 50, fullscreen));
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        EventListener listener;
+        QVERIFY(QDBusConnection::sessionBus().connect(
+            QStringLiteral("org.bigscreen.Glance"), QStringLiteral("/org/bigscreen/Glance"),
+            QStringLiteral("org.bigscreen.Glance"), QStringLiteral("OverlayEvent"), &listener,
+            SLOT(onEvent(QString))));
+        QJsonObject doorbell = fullscreen;
+        doorbell.insert(QStringLiteral("key"), QStringLiteral("doorbell"));
+        execute(show(QStringLiteral("b"), QStringLiteral("Doorbell"), 80, doorbell));
+        QCOMPARE(activeTitle(), QStringLiteral("Doorbell"));
+        QCOMPARE(state().value(QStringLiteral("queued")).toInt(), 1);
+        execute({{QStringLiteral("id"), QStringLiteral("m1")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QCOMPARE(activeTitle(), QStringLiteral("Profile"));
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QTRY_COMPARE(listener.events,
+                     (QStringList{QStringLiteral("hidden:preempted  "), QStringLiteral("shown doorbell "),
+                                  QStringLiteral("dismissed:user doorbell "), QStringLiteral("shown  ")}));
+        QTest::qWait(200);
+        QVERIFY(bridge.ended.isEmpty());
+        QVERIFY(state().value(QStringLiteral("interruption")).toBool());
+        execute({{QStringLiteral("id"), QStringLiteral("m2")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(service.stop(), 0);
+        QCOMPARE(bridge.begins.size(), 1);
+        QCOMPARE(bridge.ended.size(), 1);
+    }
+
     void sigtermEndsWhatIsHeld() {
         FakeBridge bridge;
         QVERIFY(bridge.start());

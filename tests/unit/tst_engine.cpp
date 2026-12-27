@@ -210,6 +210,125 @@ private Q_SLOTS:
         QCOMPARE(other.active()->id, higher);
     }
 
+    // ---- takeovers: a fullscreen overlay over another one
+
+    static ShowSpec fullscreen(int priority, int duration = 0, const QString &key = QString()) {
+        return spec(priority, duration, Presentation::Fullscreen, key);
+    }
+
+    void cameraInterruptsAProfileAndBackReturnsToIt() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50, 60), Origin::Person));
+        m_now += 10000;
+        const QString door = idOf(e.show(fullscreen(80, 30), Origin::Automation));
+        QCOMPARE(e.active()->id, door);
+        QCOMPARE(e.stateJson().value(QStringLiteral("queued")).toInt(), 1);
+        // What arrives meanwhile waits behind the profile, whatever its priority.
+        const QString note = idOf(e.show(spec(70), Origin::Automation));
+        QCOMPARE(e.active()->id, door);
+        m_now += 5000;
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QVERIFY(e.active()->person);
+        QCOMPARE(e.msUntilExpiry(), 50000);
+        // By expiry too.
+        e.show(fullscreen(80, 30), Origin::Automation);
+        m_now += 30000;
+        QVERIFY(e.expire());
+        QCOMPARE(e.active()->id, profile);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, note);
+    }
+
+    // A corner card a person expanded comes back expanded, also with new content (signed addresses
+    // that arrived meanwhile), and shrinks to its corner as before.
+    void interruptedCardKeepsItsExpansion() {
+        Engine e = engine();
+        const QString card =
+            idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation));
+        m_now += 10000;
+        QVERIFY(!e.expand(card, Origin::Person).error);
+        e.show(fullscreen(80), Origin::Automation);
+        QVERIFY(e.active()->id != card);
+        QCOMPARE(idOf(e.show(spec(50, 20, Presentation::Passive, QStringLiteral("k")), Origin::Automation)),
+                 card);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, card);
+        QCOMPARE(e.active()->revision, 1);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QVERIFY(e.active()->person);
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.stateName(), QStringLiteral("passive"));
+        QCOMPARE(e.msUntilExpiry(), 20000);
+    }
+
+    void equalPriorityDoesNotPreempt() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50), Origin::Automation));
+        const QString other = idOf(e.show(fullscreen(50), Origin::Person));
+        const QString lower = idOf(e.show(fullscreen(40), Origin::Person));
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.queue().at(0).id, other);
+        QCOMPARE(e.queue().at(1).id, lower);
+    }
+
+    // Only a fullscreen overlay interrupts what a person opened, and only a fullscreen one of theirs.
+    void onlyFullscreenInterruptsAPerson() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50), Origin::Person));
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive})
+            e.show(spec(90, 0, presentation), Origin::Automation);
+        QCOMPARE(e.active()->id, profile);
+        Engine card = engine();
+        const QString interactive = idOf(card.show(spec(50, 0, Presentation::Interactive), Origin::Person));
+        card.show(fullscreen(90), Origin::Automation);
+        QCOMPARE(card.active()->id, interactive);
+    }
+
+    void stackIsBoundedAtFour() {
+        Engine e = engine();
+        QStringList ids;
+        for (int i = 0; i <= kMaxSuspended; ++i)
+            ids.append(idOf(e.show(fullscreen(10 * (i + 1)), Origin::Person)));
+        QCOMPARE(e.active()->id, ids.last());
+        QCOMPARE(e.queue().size(), kMaxSuspended);
+        // One more waits for its turn like any other.
+        const QString waiting = idOf(e.show(fullscreen(100), Origin::Automation));
+        QCOMPARE(e.active()->id, ids.last());
+        QCOMPARE(e.queue().last().id, waiting);
+        while (ids.size() > 1) {
+            ids.removeLast();
+            QVERIFY(!e.back().error);
+            QCOMPARE(e.active()->id, ids.last());
+        }
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, waiting);
+        QVERIFY(!e.back().error);
+        QVERIFY(!e.active());
+    }
+
+    void lockClearsTheStack() {
+        Engine e = engine();
+        e.show(fullscreen(50), Origin::Person);
+        e.show(fullscreen(80), Origin::Automation);
+        QVERIFY(e.setLocked(true));
+        QVERIFY(!e.active() && e.queue().isEmpty());
+        QVERIFY(!e.setLocked(false));
+        QCOMPARE(e.stateName(), QStringLiteral("idle"));
+    }
+
+    void dismissReachesIntoTheStack() {
+        Engine e = engine();
+        const QString first = idOf(e.show(fullscreen(50), Origin::Person));
+        const QString second = idOf(e.show(fullscreen(60), Origin::Automation));
+        e.show(fullscreen(70), Origin::Automation);
+        QVERIFY(!e.dismiss(second, false).error);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, first);
+    }
+
     // A remote button pressed twice: one menu, whatever the request ids.
     void sameExperienceIsNotOpenedTwice() {
         Engine e = engine();

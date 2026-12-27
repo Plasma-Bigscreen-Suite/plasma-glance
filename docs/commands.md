@@ -202,6 +202,16 @@ does not either. Without the bridge Glance carries on without asking.
 `busy` (a player did not confirm that it let go) or `unknown` (a player or the bridge cannot tell)
 while the sound was taken, otherwise `null`.
 
+### One full-screen overlay over another
+
+A `show` with `presentation` `fullscreen` and a higher `priority` than the full-screen overlay on
+screen interrupts it, also one a person opened: a doorbell over a card someone reads. The
+interrupted overlay waits below it (`hidden`, `preempted`), and comes back as it was, with the time it
+had left, when the one above is closed with Back, runs out or is dismissed. At most four wait like
+this; a fifth interruption queues instead. An equal or lower `priority`, and anything that is not
+full screen, waits until a person closes what they opened. What was playing stays paused until the
+last of them is closed.
+
 ### Overlay events
 
 `OverlayEvent(s event)` tells what happened to an overlay, as a JSON object, just before the

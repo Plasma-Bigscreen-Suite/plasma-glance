@@ -2,6 +2,8 @@
 
 #include <QJsonValue>
 
+#include <algorithm>
+
 namespace glance {
 
 namespace {
@@ -49,6 +51,7 @@ void Engine::activate(Overlay overlay) {
         pause(overlay);
     else
         resume(overlay);
+    overlay.suspended = false;
     m_active = overlay;
 }
 
@@ -59,11 +62,39 @@ void Engine::promoteNext() {
 }
 
 void Engine::enqueue(const Overlay &overlay) {
-    // Highest priority first; first-in first-out within a priority.
-    qsizetype index = 0;
+    // Behind the suspended ones; highest priority first, first-in first-out within a priority.
+    qsizetype index = m_queue.size();
+    while (index > 0 && !m_queue.at(index - 1).suspended)
+        --index;
     while (index < m_queue.size() && m_queue.at(index).spec.priority >= overlay.spec.priority)
         ++index;
     m_queue.insert(index, overlay);
+}
+
+bool Engine::preempts(const ShowSpec &spec) const {
+    if (spec.priority <= m_active->spec.priority)
+        return false;
+    if (m_active->presentation != Presentation::Fullscreen)
+        return !(m_active->focused() && m_active->person);
+    if (m_active->person && spec.presentation != Presentation::Fullscreen)
+        return false;
+    const auto suspended = std::count_if(m_queue.cbegin(), m_queue.cend(),
+                                         [](const Overlay &overlay) { return overlay.suspended; });
+    return suspended < kMaxSuspended;
+}
+
+void Engine::replace(Overlay &overlay, const ShowSpec &spec, Origin origin) {
+    // New content for an overlay a person expanded (a camera whose signed URLs were refreshed) stays
+    // expanded, unless the new content may not be.
+    const bool keepExpanded = overlay.expanded() && spec.expandable;
+    overlay.spec = spec;
+    ++overlay.revision;
+    if (!keepExpanded) {
+        overlay.presentation = spec.presentation;
+        overlay.person = origin == Origin::Person;
+    }
+    overlay.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
+    overlay.runningSince = -1;
 }
 
 Outcome Engine::show(const ShowSpec &spec, Origin origin) {
@@ -87,27 +118,13 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
     if (!spec.key.isEmpty()) {
         if (m_active && m_active->key() == spec.key) {
             Overlay replaced = *m_active;
-            // New content for an overlay a person expanded (a camera whose signed URLs were
-            // refreshed) stays expanded, unless the new content may not be.
-            const bool keepExpanded = replaced.expanded() && spec.expandable;
-            replaced.spec = spec;
-            ++replaced.revision;
-            if (!keepExpanded) {
-                replaced.presentation = spec.presentation;
-                replaced.person = origin == Origin::Person;
-            }
-            replaced.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
-            replaced.runningSince = -1;
+            replace(replaced, spec, origin);
             activate(replaced);
             return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
         for (Overlay &queued : m_queue) {
             if (queued.key() == spec.key) {
-                queued.spec = spec;
-                ++queued.revision;
-                queued.presentation = spec.presentation;
-                queued.person = origin == Origin::Person;
-                queued.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
+                replace(queued, spec, origin);
                 return ok({{QStringLiteral("overlay_id"), queued.id}});
             }
         }
@@ -124,11 +141,11 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
         activate(overlay);
         return ok({{QStringLiteral("overlay_id"), overlay.id}});
     }
-    const bool protectedActive = m_active->focused() && m_active->person;
-    if (spec.priority > m_active->spec.priority && !protectedActive) {
+    if (preempts(spec)) {
         overlay.id = QStringLiteral("%1-%2").arg(m_idPrefix).arg(++m_counter);
         Overlay preempted = *m_active;
         pause(preempted);
+        preempted.suspended = preempted.presentation == Presentation::Fullscreen;
         // Back to the head of the queue with its remaining time. It was accepted before, so it
         // may take the queue past its limit.
         m_queue.prepend(preempted);
