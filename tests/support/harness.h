@@ -60,6 +60,18 @@ struct Harness {
         file.write(json);
     }
 
+    // Waits until the bridge was seen and what it held at start-up was looked up, then forgets the
+    // recorded calls. The bridge answers in order, so the answer to Status follows the one to List.
+    bool meetBridge() {
+        if (!QTest::qWaitFor([this] { return bridge->present(); }, 10000))
+            return false;
+        bool answered = false;
+        bridge->status([&](std::optional<QJsonObject>) { answered = true; });
+        const bool met = QTest::qWaitFor([&] { return answered; }, 10000);
+        clearCalls();
+        return met;
+    }
+
     // Executes and waits for the reply (forwarded requests answer later).
     QJsonObject run(const QByteArray &request, const QString &sender = QStringLiteral(":1.999")) {
         QJsonObject result;

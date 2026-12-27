@@ -87,7 +87,8 @@ Q_SIGNALS:
     void presentChanged(bool present);
     // The bridge left the bus or another took its place: what it held for Glance is forgotten.
     void ownerLost();
-    // The bridge may hold an interruption whose id never arrived: reconcile() with the ids held.
+    // The bridge may hold an interruption whose id is not known here (also when it is first seen):
+    // reconcile() with the ids held.
     void reconcileNeeded();
     void featuresChanged();
     // The bridge's Status interface announced a change.
@@ -115,6 +116,8 @@ private:
     int m_timeoutMs;
     int m_takeTimeoutMs;
     QString m_owner;
+    // A bridge was on the bus since Glance started.
+    bool m_seen = false;
     BridgeFeatures m_features;
     QDBusServiceWatcher *m_watcher = nullptr;
     // Begin and Guard calls: made so far, and those whose caller still waits.

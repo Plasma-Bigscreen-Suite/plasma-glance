@@ -12,6 +12,7 @@
 #include <QXmlStreamReader>
 
 #include <memory>
+#include <utility>
 
 namespace glance {
 
@@ -32,6 +33,7 @@ Error callError(const QDBusMessage &reply) {
 constexpr auto kInterruptions = "org.bigscreen.Bridge.Interruptions";
 const QString kOwner = QStringLiteral("glance");
 const QString kUnknownMethod = QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod");
+const QString kBusy = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
 const QString kInvalidArgs = QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs");
 
 bool isError(const QDBusMessage &reply) {
@@ -108,6 +110,11 @@ void BridgeClient::setOwner(const QString &owner) {
     // A new owner (also one that replaced the old without a gap) may be another version.
     if (present()) {
         introspect();
+        // At start-up it may still hold what an earlier run of Glance began.
+        if (!std::exchange(m_seen, true)) {
+            m_unsettled = true;
+            settle();
+        }
     } else if (m_features != BridgeFeatures()) {
         m_features = {};
         Q_EMIT featuresChanged();
@@ -194,9 +201,10 @@ void BridgeClient::begin(int timeoutMs, const char *method, const QVariantList &
 
 std::nullopt_t BridgeClient::failed(const QDBusMessage &reply) {
     qCInfo(lcBridge) << "no media interruption:" << reply.errorName();
-    // A call that ran out of time may still begin: that is looked up when its answer comes.
-    if (present() && reply.errorName() != QDBusError::errorString(QDBusError::NoReply) &&
-        reply.errorName() != kUnknownMethod)
+    // A call that ran out of time may still begin: that is looked up when its answer comes. A busy
+    // bridge, or one without the method, began nothing.
+    const QStringList settled{QDBusError::errorString(QDBusError::NoReply), kUnknownMethod, kBusy};
+    if (present() && !settled.contains(reply.errorName()))
         m_unsettled = true;
     return std::nullopt;
 }
@@ -241,6 +249,7 @@ void BridgeClient::end(const QString &id, std::function<void()> done) {
             qCWarning(lcBridge) << "the bridge did not confirm the end:" << reply.errorName();
         if (done)
             done();
+        settle();
     });
 }
 
@@ -254,7 +263,7 @@ void BridgeClient::settle() {
 void BridgeClient::reconcile(const QSet<QString> &held) {
     call(kInterruptions, "List", {}, [this, held, begun = m_begun](const QDBusMessage &reply) {
         if (isError(reply)) {
-            // Tried again after the next Begin or Guard.
+            // Tried again after the next Begin, Guard or End.
             qCInfo(lcBridge) << "what the bridge holds is not known:" << reply.errorName();
             m_unsettled = present();
             return;

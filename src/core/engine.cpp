@@ -61,7 +61,8 @@ void Engine::promoteNext() {
         activate(m_queue.takeFirst());
 }
 
-void Engine::enqueue(const Overlay &overlay) {
+void Engine::enqueue(Overlay overlay) {
+    overlay.suspended = false;
     // Behind the suspended ones; highest priority first, first-in first-out within a priority.
     qsizetype index = m_queue.size();
     while (index > 0 && !m_queue.at(index - 1).suspended)
@@ -122,11 +123,17 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
             activate(replaced);
             return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
-        for (Overlay &queued : m_queue) {
-            if (queued.key() == spec.key) {
-                replace(queued, spec, origin);
-                return ok({{QStringLiteral("overlay_id"), queued.id}});
+        for (qsizetype i = 0; i < m_queue.size(); ++i) {
+            if (m_queue.at(i).key() != spec.key)
+                continue;
+            replace(m_queue[i], spec, origin);
+            const Overlay replaced = m_queue.at(i);
+            // Only what is fullscreen waits in the stack; anything else queues like a new one.
+            if (replaced.suspended && replaced.presentation != Presentation::Fullscreen) {
+                m_queue.removeAt(i);
+                enqueue(replaced);
             }
+            return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
     }
 
@@ -267,6 +274,15 @@ qint64 Engine::msLeft() const {
     if (m_active && m_active->runningSince < 0)
         return m_active->remainingMs;
     return msUntilExpiry();
+}
+
+void Engine::setCounting(bool counting) {
+    if (!m_active)
+        return;
+    if (counting && !m_active->expanded())
+        resume(*m_active);
+    else
+        pause(*m_active);
 }
 
 bool Engine::setLocked(bool locked) {

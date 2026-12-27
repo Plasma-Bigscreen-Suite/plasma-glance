@@ -244,7 +244,8 @@ private Q_SLOTS:
         execute(show(QStringLiteral("a"), QStringLiteral("Doorbell"), 50, {{QStringLiteral("duration"), 0}}));
         QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
         QTest::qWait(300);
-        QVERIFY(calls().isEmpty());
+        // Only the lookup at start-up; the card itself asks for nothing.
+        QCOMPARE(calls(), QStringList{QStringLiteral("bridge.List")});
         bridge.holdBegin = true;
         execute({{QStringLiteral("id"), QStringLiteral("e")},
                  {QStringLiteral("command"), QStringLiteral("expand")}});
@@ -272,7 +273,7 @@ private Q_SLOTS:
     // surface is never mapped, and the interruption ends once it is known.
     void dismissDuringBeginIsCarriedOut_data() {
         QTest::addColumn<QString>("how");
-        for (const char *how : {"dismiss", "minimize", "expire", "lock"})
+        for (const char *how : {"dismiss", "minimize", "lock"})
             QTest::newRow(how) << QString::fromLatin1(how);
     }
 
@@ -287,11 +288,11 @@ private Q_SLOTS:
         QVERIFY(service.startReady());
         execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
                      {{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
-                      {QStringLiteral("duration"), how == QLatin1String("expire") ? 1 : 0}}));
+                      {QStringLiteral("duration"), 0}}));
         QTRY_COMPARE(bridge.pending(), 1);
         if (how == QLatin1String("lock"))
             saver.setActive(true);
-        else if (how != QLatin1String("expire"))
+        else
             QVERIFY(execute({{QStringLiteral("id"), QStringLiteral("x")}, {QStringLiteral("command"), how}})
                         .value(QStringLiteral("ok"))
                         .toBool());
@@ -305,6 +306,26 @@ private Q_SLOTS:
         QCOMPARE(service.indexOf(QStringLiteral("surface exclusive")), -1);
         QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
         QCOMPARE(bridge.begins.size(), 1);
+    }
+
+    // A short overlay is not over before it was seen: its time starts on screen.
+    void durationStartsWhenTheBridgeAnswered() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
+                     {{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
+                      {QStringLiteral("duration"), 1}}));
+        QTRY_COMPARE(bridge.pending(), 1);
+        QTest::qWait(1500);
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        QCOMPARE(service.indexOf(QStringLiteral("surface exclusive")), -1);
+        bridge.release();
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        QTRY_COMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
     }
 
     // The doorbell interrupts a fullscreen card a person opened; Back returns to it, Back again closes

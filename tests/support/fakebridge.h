@@ -28,7 +28,7 @@ public Q_SLOTS:
     QString Guard(const QString &owner, const QString &reason, const QDBusMessage &message);
     void End(const QString &id, const QDBusMessage &message);
     void End(const QString &id, const QString &options, const QDBusMessage &message);
-    QString List();
+    QString List(const QDBusMessage &message);
 
 private:
     // Begins an interruption and answers with its id, or with the result of a Begin with options.
@@ -133,6 +133,8 @@ public:
     // What List answers, unless `listReply` is set.
     QList<QJsonObject> active;
     QString listReply;
+    // List fails with this D-Bus error name when set.
+    QString listError;
     BridgeInterfaces interfaces;
 
 private:

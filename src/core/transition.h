@@ -33,7 +33,9 @@ Interruption interruptionOf(const Overlay &overlay);
 Visible visibleOf(const Engine &engine);
 
 // The steps from `from` to `to`. BeginInterruption starts the interruption `to` needs;
-// EndInterruption ends every interruption that was held before these steps began.
-QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange);
+// EndInterruption ends every interruption that was held before these steps began. A takeover covers a
+// guard, unless `handOver`: then `to` gets a guard of its own and the takeover ends.
+QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange,
+                       bool handOver = false);
 
 } // namespace glance

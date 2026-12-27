@@ -276,15 +276,51 @@ private Q_SLOTS:
         FakeBridge bridge;
         bridge.silentBegin = true;
         QVERIFY(bridge.start());
-        BridgeClient client(QDBusConnection::sessionBus(), 200, 1200);
-        QTRY_VERIFY(client.present());
+        // Each has its own time: with the other's, neither would answer before the test gives up.
+        BridgeClient guards(QDBusConnection::sessionBus(), 200, 60000);
+        BridgeClient takes(QDBusConnection::sessionBus(), 60000, 1200);
+        QTRY_VERIFY(guards.present() && takes.present());
         QElapsedTimer timer;
         timer.start();
-        QVERIFY(!guardOnce(client));
-        QVERIFY(timer.elapsed() >= 190 && timer.elapsed() < 1100);
+        QVERIFY(!guardOnce(guards));
+        QVERIFY(timer.elapsed() >= 190);
         timer.restart();
+        QVERIFY(!takeOnce(takes));
+        QVERIFY(timer.elapsed() >= 1150);
+    }
+
+    // A bridge that has no room for one more began nothing: there is nothing to look up, and nothing
+    // is asked a second time.
+    void busyBridgeIsLeftAlone() {
+        FakeBridge bridge;
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
         QVERIFY(!takeOnce(client));
-        QVERIFY(timer.elapsed() >= 1150 && timer.elapsed() < 4000);
+        QVERIFY(!guardOnce(client));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+    }
+
+    // What the bridge holds is looked up when it is first seen, but not before the calls on their way
+    // are answered; another bridge that takes over holds nothing for Glance.
+    void reconcileWhenTheBridgeIsFirstSeen() {
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        QTRY_VERIFY(client.present());
+        QCOMPARE(unsettled.size(), 1);
+        bridge.stop();
+        QTRY_VERIFY(!client.present());
+        QVERIFY(bridge.start());
+        QTRY_VERIFY(client.present());
+        QCOMPARE(unsettled.size(), 1);
     }
 
     // An answer without a usable id: something may have begun, so the bridge is asked.
@@ -364,7 +400,7 @@ private Q_SLOTS:
         QCOMPARE(second, QStringLiteral("i2"));
     }
 
-    // List failed: asked again after the next interruption that begins.
+    // List failed: asked again after the next interruption that begins or ends.
     void reconcileAgainAfterAFailure() {
         BridgeInterfaces interfaces;
         interfaces.interruptions = false;
@@ -378,6 +414,25 @@ private Q_SLOTS:
         QCOMPARE(unsettled.size(), 0);
         QVERIFY(!guardOnce(client));
         QCOMPARE(unsettled.size(), 1);
+    }
+
+    void reconcileAgainWhenAnEndCompletes() {
+        FakeBridge bridge;
+        bridge.listError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        // Nothing to look up again: an End asks for nothing.
+        bool ended = false;
+        client.end(QStringLiteral("x"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        QCOMPARE(unsettled.size(), 0);
+        client.reconcile({});
+        QTRY_VERIFY(has(QStringLiteral("bridge.List")));
+        // Answered after List, as the bridge answers in order.
+        client.end(QStringLiteral("y"), {});
+        QTRY_COMPARE(unsettled.size(), 1);
     }
 
     void forwardEnvelopes() {

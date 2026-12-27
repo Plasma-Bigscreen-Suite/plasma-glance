@@ -39,6 +39,11 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     });
     m_deps.presenter->setEngine(&m_engine);
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
+    connect(m_deps.presenter, &Presenter::bridgeAnswered, this, [this] {
+        m_engine.setCounting(!m_deps.presenter->waitsForBridge());
+        schedule();
+        announce();
+    });
     connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
         m_engine.back();
         changed(reason::user);
@@ -319,16 +324,22 @@ void GlanceService::changed(const QString &reason) {
         else
             it = m_refreshes.erase(it);
     }
+    // An overlay's time starts when it is on screen.
+    m_engine.setCounting(!m_deps.presenter->waitsForBridge());
     // State (and StateChanged) go out before a surface that takes the keyboard is mapped, so the
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();
     m_deps.presenter->reconcile();
+    schedule();
+    announce();
+}
+
+void GlanceService::schedule() {
     const qint64 left = m_engine.msUntilExpiry();
     if (left < 0)
         m_expiry.stop();
     else
         m_expiry.start(static_cast<int>(qMin<qint64>(left, 24 * 3600 * 1000)));
-    announce();
 }
 
 void GlanceService::announce() {

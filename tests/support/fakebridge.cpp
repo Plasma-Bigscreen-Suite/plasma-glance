@@ -89,8 +89,10 @@ void FakeInterruptions::End(const QString &id, const QString &, const QDBusMessa
     End(id, message);
 }
 
-QString FakeInterruptions::List() {
+QString FakeInterruptions::List(const QDBusMessage &message) {
     record(QStringLiteral("bridge.List"));
+    if (!m_bridge->listError.isEmpty())
+        return refuse(message, m_bridge->listError);
     if (!m_bridge->listReply.isEmpty())
         return m_bridge->listReply;
     QJsonArray list;

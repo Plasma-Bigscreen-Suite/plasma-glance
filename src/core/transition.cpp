@@ -17,15 +17,15 @@ Visible visibleOf(const Engine &engine) {
     return {active->id, active->revision, active->presentation, interruptionOf(*active)};
 }
 
-QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange) {
+QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange, bool handOver) {
     if (from == to)
         return {};
     const Interruption have = from.interruption;
     const Interruption need = to.interruption;
-    // A takeover already held covers a guard; a guard does not cover a takeover.
+    // A guard does not cover a takeover.
     const bool begin =
-        need != Interruption::None &&
-        (have == Interruption::None || (have == Interruption::Guard && need == Interruption::Takeover));
+        need != Interruption::None && (handOver || have == Interruption::None ||
+                                       (have == Interruption::Guard && need == Interruption::Takeover));
     const bool end = have != Interruption::None && (need == Interruption::None || begin);
 
     QList<Step> steps;

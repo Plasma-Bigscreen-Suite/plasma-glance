@@ -77,6 +77,10 @@ public:
     // (or nothing is visible).
     qint64 msLeft() const;
 
+    // Whether the visible overlay's time runs: not while it waits to get on screen. An expanded one
+    // never counts down.
+    void setCounting(bool counting);
+
     // Locking dismisses everything; while locked every show is refused. True when that changed
     // what is shown.
     bool setLocked(bool locked);
@@ -99,7 +103,7 @@ private:
     void resume(Overlay &overlay) const;
     void activate(Overlay overlay);
     void promoteNext();
-    void enqueue(const Overlay &overlay);
+    void enqueue(Overlay overlay);
     // Whether an overlay shown as `spec` takes the screen from the visible one.
     bool preempts(const ShowSpec &spec) const;
     // New content for an overlay shown or waiting.

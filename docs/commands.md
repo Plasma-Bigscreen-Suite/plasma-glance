@@ -198,6 +198,10 @@ what was playing goes on; what someone had paused stays paused. `pause_media: fa
 nothing is paused then. The TV controls never pause anything, and an interactive or passive overlay
 does not either. Without the bridge Glance carries on without asking.
 
+Closing or dismissing an overlay does not wait for that answer: it leaves the screen at once. The
+`duration` of an overlay that has to wait starts when it is on screen; until then its `expires_at` is
+`null`.
+
 `get_state` has `interruption` (whether the bridge holds something for Glance) and `sound`: `free`,
 `busy` (a player did not confirm that it let go) or `unknown` (a player or the bridge cannot tell)
 while the sound was taken, otherwise `null`.
@@ -210,7 +214,8 @@ interrupted overlay waits below it (`hidden`, `preempted`), and comes back as it
 had left, when the one above is closed with Back, runs out or is dismissed. At most four wait like
 this; a fifth interruption queues instead. An equal or lower `priority`, and anything that is not
 full screen, waits until a person closes what they opened. What was playing stays paused until the
-last of them is closed.
+last of them is closed, or until what comes back does not pause anything itself: under the TV
+controls, or an overlay with `pause_media: false`, it goes on.
 
 ### Overlay events
 

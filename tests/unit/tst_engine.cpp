@@ -264,6 +264,57 @@ private Q_SLOTS:
         QCOMPARE(e.msUntilExpiry(), 20000);
     }
 
+    // The interrupted overlay gets other content that is not fullscreen: it waits in the queue like
+    // any other, not in the stack.
+    void replacedWhileSuspendedLeavesTheStack() {
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive}) {
+            Engine e = engine();
+            const QString profile = idOf(e.show(fullscreen(50, 0, QStringLiteral("k")), Origin::Person));
+            const QString door = idOf(e.show(fullscreen(80), Origin::Automation));
+            const QString note = idOf(e.show(spec(70), Origin::Automation));
+            QCOMPARE(e.queue().first().id, profile);
+            // Other fullscreen content keeps its place.
+            QCOMPARE(idOf(e.show(fullscreen(50, 0, QStringLiteral("k")), Origin::Person)), profile);
+            QCOMPARE(e.queue().first().id, profile);
+            QVERIFY(e.queue().first().suspended);
+            QCOMPARE(idOf(e.show(spec(50, 30, presentation, QStringLiteral("k")), Origin::Automation)),
+                     profile);
+            QCOMPARE(e.active()->id, door);
+            QCOMPARE(e.queue().size(), 2);
+            QCOMPARE(e.queue().at(0).id, note);
+            QCOMPARE(e.queue().at(1).id, profile);
+            QVERIFY(!e.queue().at(1).suspended);
+            QCOMPARE(e.queue().at(1).remainingMs, 30000);
+        }
+    }
+
+    // The service stops the time while the overlay waits to get on screen.
+    void timeWaitsForTheScreen() {
+        Engine e = engine();
+        e.setCounting(false); // nothing is shown
+        const QString id = idOf(e.show(spec(50, 30), Origin::Automation));
+        e.setCounting(false);
+        m_now += 60000;
+        QVERIFY(!e.expire());
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.msLeft(), 30000);
+        QVERIFY(e.stateJson()
+                    .value(QStringLiteral("active"))
+                    .toObject()
+                    .value(QStringLiteral("expires_at"))
+                    .isNull());
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), 30000);
+        m_now += 10000;
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), 20000);
+        // An expanded overlay has no countdown, on screen or not.
+        QVERIFY(!e.expand(id, Origin::Person).error);
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.msLeft(), 20000);
+    }
+
     void equalPriorityDoesNotPreempt() {
         Engine e = engine();
         const QString profile = idOf(e.show(fullscreen(50), Origin::Automation));

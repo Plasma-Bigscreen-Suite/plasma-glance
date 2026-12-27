@@ -136,6 +136,16 @@ private Q_SLOTS:
                  (Steps{Step::Configure}));
     }
 
+    void takeoverHandsOverToAGuard() {
+        const Visible menu = focused(Presentation::Fullscreen, Interruption::Guard, QStringLiteral("b"));
+        Visible held;
+        held.interruption = Interruption::Takeover;
+        QCOMPARE(transition(held, menu, true, true),
+                 (Steps{Step::BeginInterruption, Step::LoadContent, Step::Configure, Step::Map,
+                        Step::EndInterruption}));
+        QCOMPARE(transition(held, menu, true), (Steps{Step::LoadContent, Step::Configure, Step::Map}));
+    }
+
     void guardBecomesTakeover() {
         QCOMPARE(transition(focused(Presentation::Interactive, Interruption::Guard),
                             focused(Presentation::Fullscreen, Interruption::Takeover), true),

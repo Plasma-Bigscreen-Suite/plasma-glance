@@ -1,6 +1,7 @@
 // Executes the steps of core/transition against the window, the surface backend, the bridge and the
 // content providers, one transition at a time. Commands that arrive while it waits for the bridge
-// are coalesced: when a transition ends it plans again from what is really on screen.
+// are coalesced: when a transition ends it plans again from what is really on screen. Only what has
+// to leave the screen does so at once.
 #pragma once
 
 #include "bridgeclient.h"
@@ -49,6 +50,9 @@ public:
     void setEngine(Engine *engine) { m_engine = engine; }
     // Call after anything that may have changed the engine.
     void reconcile();
+    // Whether the engine's visible overlay is not on screen yet, because the bridge has to answer
+    // first.
+    bool waitsForBridge() const;
     bool holdsInterruption() const { return !m_held.isEmpty(); }
     // Whether the sound output is free for what is on screen: "free", "busy" or "unknown" while the
     // sound was taken, empty otherwise.
@@ -61,6 +65,8 @@ public:
 
 Q_SIGNALS:
     void interruptionChanged();
+    // The bridge answered (or did not in time), and what waited for it was carried out.
+    void bridgeAnswered();
     // Back that the content did not consume.
     void backRequested();
     // The content of overlay `overlayId` needs new signed URLs.
@@ -69,6 +75,13 @@ Q_SIGNALS:
     void contentGaveUp(const QString &overlayId);
 
 private:
+    // The steps from what is on screen and held to `target`.
+    QList<Step> plan(const Visible &target) const;
+    // Whether the takeover held is for an overlay that is gone, and `target` needs only a guard.
+    bool handsOver(const Visible &target) const;
+    // Takes another overlay than `target` off the screen without waiting for the bridge. What is held
+    // stays only for a target that needs the keyboard.
+    void takeOff(const Visible &target);
     // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.
     void run(QList<Step> steps, const Visible &target, QStringList heldBefore);
     // The bridge answered, or did not in time: the rest of the transition, unless the plan is stale.
@@ -94,6 +107,8 @@ private:
     Engine *m_engine = nullptr;
     Visible m_applied;
     bool m_busy = false;
+    // A Begin or Guard is on its way.
+    bool m_waiting = false;
     bool m_attached = false;
     bool m_mapped = false;
     // The window was lost with its output; nothing is shown until an output is back.
@@ -101,6 +116,11 @@ private:
     // The ids held; `m_taken` is the one of them that took the sound output.
     QStringList m_held;
     std::optional<Hold> m_taken;
+    // The last overlay that needed the takeover (or got no guard of its own to replace it).
+    QString m_takenFor;
+    // What an interruption was last asked for. It is not asked for again, also when it failed, until
+    // another overlay or presentation is wanted.
+    Visible m_asked;
     // Ends the bridge has not answered, and who waits for them.
     int m_ending = 0;
     std::function<void()> m_quit;

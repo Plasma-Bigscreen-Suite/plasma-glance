@@ -95,6 +95,8 @@ private:
     void finish(const QString &id, const QJsonObject &reply, const Reply &callback);
     // `reason`: why overlays that are gone now were dismissed (events.h).
     void changed(const QString &reason);
+    // Sets the timer for the end of the visible overlay's time.
+    void schedule();
     void announce();
     void giveUp(quint64 serial);
     void refreshSources(const QString &overlayId);

@@ -6,9 +6,20 @@
 #include <QGuiApplication>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace glance {
+
+namespace {
+
+// The same overlay in the same presentation, whatever its content.
+bool sameSurface(const Visible &a, const Visible &b) {
+    return a.overlayId == b.overlayId && a.presentation == b.presentation;
+}
+
+} // namespace
 
 Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_deps(std::move(deps)) {
     connect(m_deps.window, &OverlayWindow::backRequested, this, &Presenter::backRequested);
@@ -30,9 +41,63 @@ void Presenter::reconcile() {
     if (m_busy || m_suspended || !m_engine)
         return;
     const Visible target = visibleOf(*m_engine);
-    const QList<Step> steps = transition(m_applied, target, m_deps.remapOnFocusChange);
-    if (!steps.isEmpty())
-        run(steps, target, m_held);
+    const bool other = m_applied.overlayId != target.overlayId;
+    if (m_waiting) {
+        if (other || !target.shown())
+            takeOff(target);
+        return;
+    }
+    if (!sameSurface(m_asked, target))
+        m_asked = Visible();
+    QList<Step> steps = plan(target);
+    if (steps.isEmpty())
+        return;
+    if (steps.first() == Step::BeginInterruption && other) {
+        takeOff(target);
+        steps = plan(target);
+    }
+    run(steps, target, m_held);
+}
+
+QList<Step> Presenter::plan(const Visible &target) const {
+    Visible from = m_applied;
+    if (m_taken)
+        from.interruption = Interruption::Takeover;
+    else if (target.shown() && sameSurface(m_asked, target))
+        from.interruption = m_asked.interruption;
+    else
+        from.interruption = m_held.isEmpty() ? Interruption::None : Interruption::Guard;
+    return transition(from, target, m_deps.remapOnFocusChange, handsOver(target));
+}
+
+bool Presenter::handsOver(const Visible &target) const {
+    if (!m_taken || target.interruption != Interruption::Guard || target.overlayId == m_takenFor)
+        return false;
+    const QList<Overlay> &queue = m_engine->queue();
+    return std::none_of(queue.cbegin(), queue.cend(),
+                        [this](const Overlay &overlay) { return overlay.id == m_takenFor; });
+}
+
+bool Presenter::waitsForBridge() const {
+    if (m_suspended || !m_engine)
+        return false;
+    const Visible target = visibleOf(*m_engine);
+    if (sameSurface(m_applied, target) && m_applied.revision == target.revision)
+        return false;
+    return m_waiting || plan(target).startsWith(Step::BeginInterruption);
+}
+
+void Presenter::takeOff(const Visible &target) {
+    if (m_applied.shown()) {
+        m_deps.window->hide();
+        m_mapped = false;
+        qCInfo(lcSurface) << "surface unmapped";
+        unload();
+        m_applied = Visible();
+    }
+    // Contracts, section 5: nothing has the keyboard any more, and nothing is about to.
+    if (!target.focused())
+        endHeld(QStringList(m_held));
 }
 
 void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBefore) {
@@ -51,6 +116,8 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
                 m_deps.bridge->take(reason, done);
             else
                 m_deps.bridge->guard(reason, done);
+            m_busy = false;
+            m_waiting = true;
             return;
         }
         case Step::LoadContent:
@@ -89,35 +156,52 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
 
 void Presenter::begun(const std::optional<Hold> &hold, QList<Step> steps, const Visible &from,
                       const Visible &target, const QStringList &heldBefore) {
-    m_busy = false;
+    m_waiting = false;
+    m_asked = target;
     if (hold) {
         m_held.append(hold->id);
-        if (target.interruption == Interruption::Takeover)
+        if (target.interruption == Interruption::Takeover) {
             m_taken = hold;
+            m_takenFor = target.overlayId;
+        }
         Q_EMIT interruptionChanged();
     } else {
-        // Nothing covers what was held before: a guard stays for as long as the surface has the
-        // keyboard.
+        // Nothing covers what was held before: it stays for as long as the surface has the keyboard.
         steps.removeAll(Step::EndInterruption);
+        if (target.interruption == Interruption::Guard)
+            m_takenFor = target.overlayId;
     }
-    if (m_engine && m_applied == from && visibleOf(*m_engine) == target) {
-        run(steps, target, heldBefore);
+    if (!m_engine) {
+        // The service is quitting.
+        endHeld(QStringList(m_held));
         return;
     }
-    // Something else was asked for meanwhile, or the surface was lost: plan again from what is on
-    // screen, without mapping the outdated target. What was begun counts, so it is not begun twice.
-    m_applied.interruption = target.interruption;
-    if (hold)
-        endHeld(heldBefore);
-    reconcile();
+    const Visible wanted = visibleOf(*m_engine);
+    if (m_applied == from && wanted == target) {
+        run(steps, target, heldBefore);
+    } else {
+        // Something else was asked for meanwhile, or the surface went: plan again from what is on
+        // screen, without mapping the outdated target. Of two interruptions the one that is still
+        // needed stays.
+        if (hold && wanted.interruption == target.interruption)
+            endHeld(heldBefore);
+        else if (hold && m_held.size() > 1)
+            endHeld({hold->id});
+        reconcile();
+    }
+    Q_EMIT bridgeAnswered();
 }
 
 void Presenter::finish(const Visible &applied) {
-    // A takeover goes on under a surface that only needs a guard.
-    const bool taken = m_applied.interruption == Interruption::Takeover;
+    if (applied.interruption == Interruption::Takeover)
+        m_takenFor = applied.overlayId;
+    if (!sameSurface(m_asked, applied))
+        m_asked = applied;
     m_applied = applied;
-    if (taken && m_applied.interruption == Interruption::Guard)
-        m_applied.interruption = Interruption::Takeover;
+    // What is held: a takeover goes on under a surface that only needs a guard.
+    m_applied.interruption = m_taken            ? Interruption::Takeover
+                             : m_held.isEmpty() ? Interruption::None
+                                                : Interruption::Guard;
     m_busy = false;
     reconcile();
 }
@@ -200,7 +284,7 @@ void Presenter::endHeld(const QStringList &ids) {
         ++m_ending;
         m_deps.bridge->end(id, [this] {
             if (--m_ending == 0 && m_quit)
-                m_quit();
+                std::exchange(m_quit, {})();
         });
     }
 }
@@ -218,6 +302,7 @@ void Presenter::clear() {
     m_mapped = false;
     unload();
     m_applied = Visible();
+    m_asked = Visible();
     // A copy: endHeld() takes them out of the list.
     endHeld(QStringList(m_held));
 }
