@@ -199,7 +199,9 @@ nothing is paused then. The TV controls never pause anything, and an interactive
 does not either. Without the bridge Glance carries on without asking.
 
 Closing or dismissing an overlay does not wait for that answer: it leaves the screen at once. An
-overlay that another one interrupts stays on screen until the other is ready to take its place. The
+overlay that another one interrupts stays on screen until the other is ready to take its place, but
+`get_state` and the overlay events name the other from the moment it is accepted: `dismiss` without an
+id closes that one, also while it is not on screen yet. Back closes what is on screen. The
 `duration` of an overlay that has to wait starts when it is on screen; until then its `expires_at` is
 `null`.
 
@@ -215,8 +217,9 @@ interrupted overlay waits below it (`hidden`, `preempted`), and comes back as it
 had left, when the one above is closed with Back, runs out or is dismissed. At most four wait like
 this; a fifth interruption queues instead. An equal or lower `priority`, and anything that is not
 full screen, waits until a person closes what they opened. What was playing stays paused for as long
-as the overlay on screen or a full-screen one below it pauses it. Under the TV controls, or an
-overlay with `pause_media: false`, with none of those below, it goes on.
+as the overlay on screen or a full-screen one below it pauses it, also below a passive overlay. The TV
+controls, an overlay with `pause_media: false` or an interactive one that shrank from full screen do not
+pause anything themselves, but what was already paused then stays paused until they close too.
 
 ### Overlay events
 
@@ -235,7 +238,7 @@ overlay with `pause_media: false`, with none of those below, it goes on.
 | `updated` | a `show` with its `key` replaced its content in place (the same `overlay_id`) |
 | `expanded` | its presentation grew (passive to fullscreen with `expand`) |
 | `minimized` | its presentation shrank back (`minimize`, Back, `toggle`) |
-| `hidden` | an overlay of higher priority took the screen; it waits at the head of the queue (`reason` `preempted`) |
+| `hidden` | an overlay of higher priority was accepted in its place; it waits at the head of the queue (`reason` `preempted`), and leaves the screen once the other is ready |
 | `dismissed` | it is gone, from the screen or from the queue |
 
 `reason` (only for `dismissed` and `hidden`, otherwise `null`): `timeout` (its duration ran out),

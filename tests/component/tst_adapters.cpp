@@ -490,27 +490,15 @@ private Q_SLOTS:
         QTRY_VERIFY(begun);
         QTest::qWait(50);
         QCOMPARE(unsettled.size(), 0);
-        client.end(QStringLiteral("y"), {});
-        QTRY_COMPARE(unsettled.size(), 1);
-    }
-
-    void reconcileAgainWhenAnEndCompletes() {
-        FakeBridge bridge;
-        bridge.listError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
-        QVERIFY(bridge.start());
-        BridgeClient client(QDBusConnection::sessionBus(), 1500);
-        QTRY_VERIFY(client.present());
-        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
-        // Nothing to look up again: an End asks for nothing.
-        bool ended = false;
-        client.end(QStringLiteral("x"), [&] { ended = true; });
+        // Nor by an End, which may come from a take or a hand-over; only on request.
+        ended = false;
+        client.end(QStringLiteral("y"), [&] { ended = true; });
         QTRY_VERIFY(ended);
         QCOMPARE(unsettled.size(), 0);
-        client.reconcile({});
-        QTRY_VERIFY(has(QStringLiteral("bridge.List")));
-        // Answered after List, as the bridge answers in order.
-        client.end(QStringLiteral("y"), {});
-        QTRY_COMPARE(unsettled.size(), 1);
+        client.retryReconcile();
+        QCOMPARE(unsettled.size(), 1);
+        client.retryReconcile();
+        QCOMPARE(unsettled.size(), 1);
     }
 
     void forwardEnvelopes() {

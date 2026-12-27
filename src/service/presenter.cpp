@@ -40,7 +40,7 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
     });
     connect(m_deps.bridge, &BridgeClient::answeredLate, this, &Presenter::onAnsweredLate);
     connect(m_deps.bridge, &BridgeClient::reconcileNeeded, this, [this] {
-        if (m_applied.focused() && m_held.isEmpty())
+        if (m_held.isEmpty() && (m_applied.focused() || neededBelow()))
             m_deps.bridge->postponeReconcile();
         else
             m_deps.bridge->reconcile(QSet<QString>(m_held.cbegin(), m_held.cend()));
@@ -50,11 +50,16 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
 void Presenter::reconcile() {
     advance();
     // After the surface went.
-    if (m_lateCall != 0 && m_engine && !sameSurface(visibleOf(*m_engine), m_lateFor) &&
-        !sameSurface(m_applied, m_lateFor))
-        forgetLate();
+    if (m_lateCall != 0 && m_engine && !sameSurface(m_applied, m_lateFor)) {
+        const Visible target = visibleOf(*m_engine);
+        // Below a passive overlay it still counts: that one asks for nothing itself.
+        if (!sameSurface(target, m_lateFor) && (target.focused() || !neededBelow(m_lateFor.overlayId)))
+            forgetLate();
+    }
+    if (m_waiting)
+        return;
     const Visible before = std::exchange(m_settledOn, m_applied);
-    if (!m_applied.focused() && before.shown() && !sameSurface(before, m_applied))
+    if (before.shown() && !sameSurface(before, m_applied) && !m_applied.focused() && !neededBelow())
         m_deps.bridge->retryReconcile();
 }
 
@@ -87,6 +92,20 @@ bool Presenter::interrupted() const {
     });
 }
 
+bool Presenter::neededBelow(const QString &overlayId) const {
+    if (!m_engine)
+        return false;
+    const QList<Overlay> &queue = m_engine->queue();
+    return std::any_of(queue.cbegin(), queue.cend(), [&overlayId](const Overlay &overlay) {
+        return overlay.suspended && interruptionOf(overlay) == Interruption::Takeover &&
+               (overlayId.isEmpty() || overlay.id == overlayId);
+    });
+}
+
+Interruption Presenter::needed(const Visible &target) const {
+    return m_taken && neededBelow() ? Interruption::Takeover : target.interruption;
+}
+
 QList<Step> Presenter::plan(const Visible &target) const {
     Visible from = m_applied;
     from.interruption = held();
@@ -94,22 +113,20 @@ QList<Step> Presenter::plan(const Visible &target) const {
         return sameSurface(surface, target) && asked == target.interruption;
     };
     if (!m_taken && target.shown() &&
-        (askedFor(m_asked, m_asked.interruption) || askedFor(m_applied, m_mappedWith)))
+        (askedFor(m_asked, m_asked.interruption) || askedFor(m_applied, m_mappedWith) ||
+         (m_lateCall != 0 && askedFor(m_lateFor, m_lateFor.interruption))))
         from.interruption = std::max(from.interruption, target.interruption);
-    return transition(from, target, m_deps.remapOnFocusChange, handsOver(target));
+    Visible to = target;
+    to.interruption = needed(target);
+    return transition(from, to, m_deps.remapOnFocusChange, handsOver(target));
 }
 
 bool Presenter::handsOver(const Visible &target) const {
-    if (!m_taken || target.interruption != Interruption::Guard || target.overlayId == m_unguarded)
+    if (!m_taken || needed(target) != Interruption::Guard || target.overlayId == m_unguarded)
         return false;
     // The same overlay with other content or in another size is on screen first: the takeover covers it.
-    if (m_applied.overlayId == target.overlayId &&
-        (m_applied.presentation != target.presentation || m_applied.revision != target.revision))
-        return false;
-    const QList<Overlay> &queue = m_engine->queue();
-    return std::none_of(queue.cbegin(), queue.cend(), [](const Overlay &overlay) {
-        return overlay.suspended && interruptionOf(overlay) == Interruption::Takeover;
-    });
+    return m_applied.overlayId != target.overlayId ||
+           (m_applied.presentation == target.presentation && m_applied.revision == target.revision);
 }
 
 bool Presenter::waitsForBridge() const {
@@ -129,8 +146,9 @@ void Presenter::takeOff(const Visible &target) {
         unload();
         m_applied = Visible();
     }
-    // Contracts, section 5: nothing has the keyboard any more, and nothing is about to.
-    if (!target.focused())
+    // Contracts, section 5: nothing has the keyboard any more, nothing is about to, and nothing that
+    // waits needs what is held.
+    if (needed(target) == Interruption::None)
         endHeld(QStringList(m_held));
 }
 
@@ -198,14 +216,17 @@ void Presenter::begun(const std::optional<Hold> &hold, QList<Step> steps, const 
     const QStringList heldBefore = m_held;
     if (hold) {
         keep(*hold, target);
-        // This covers what the same surface asked for before.
-        if (sameSurface(m_lateFor, target))
+        // This covers what the same surface asked for before; a guard does not cover a takeover.
+        if (sameSurface(m_lateFor, target) && m_lateFor.interruption <= target.interruption)
             forgetLate();
     } else {
         if (m_deps.bridge->awaits(m_call)) {
             quint64 over = m_call;
-            // An overlay that stays on screen goes on waiting for its own answer.
-            if (m_lateCall == 0 || sameSurface(m_lateFor, target) || !sameSurface(m_lateFor, wanted)) {
+            // An overlay that stays on screen goes on waiting for its own answer, and for that of a
+            // takeover, which it may need again.
+            if (m_lateCall == 0 ||
+                (sameSurface(m_lateFor, target) ? m_lateFor.interruption <= target.interruption
+                                                : !sameSurface(m_lateFor, wanted))) {
                 over = std::exchange(m_lateCall, m_call);
                 m_lateFor = target;
             }
@@ -222,13 +243,15 @@ void Presenter::begun(const std::optional<Hold> &hold, QList<Step> steps, const 
         forgetLate();
         return;
     }
-    if (m_applied == from && wanted == target) {
+    // Follows the stack: an overlay that was suspended meanwhile may need the takeover.
+    const Interruption need = needed(wanted);
+    if (m_applied == from && wanted == target && (!hold || need == target.interruption)) {
         run(steps, target, heldBefore);
     } else {
         // Something else was asked for meanwhile, or the surface went: plan again from what is on
         // screen, without mapping the outdated target. Of two interruptions the one that is still
         // needed stays.
-        if (hold && wanted.interruption == target.interruption)
+        if (hold && need == target.interruption)
             endHeld(heldBefore);
         else if (hold && m_held.size() > 1)
             endHeld({hold->id});
@@ -256,6 +279,13 @@ void Presenter::onAnsweredLate(quint64 call, const Hold &hold) {
         return;
     }
     m_lateCall = 0;
+    const Interruption need = neededBelow() ? Interruption::Takeover : visibleOf(*m_engine).interruption;
+    // The overlay opted out meanwhile (while its guard is on its way, that settles it), or a takeover
+    // is held that is needed again.
+    if ((m_lateFor.interruption > need && !m_waiting) || (m_taken && m_lateFor.interruption < need)) {
+        m_deps.bridge->end(hold.id, {});
+        return;
+    }
     const QStringList heldBefore = m_held;
     keep(hold, m_lateFor);
     // As if it had come in time: a takeover replaces the guard, a guard the takeover it was to follow.

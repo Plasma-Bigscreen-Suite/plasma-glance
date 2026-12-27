@@ -78,13 +78,17 @@ Q_SIGNALS:
 private:
     // The steps from what is on screen and held to `target`.
     QList<Step> plan(const Visible &target) const;
-    // Whether `target` needs only a guard, and no overlay suspended below it needs the takeover held.
+    // Whether an overlay suspended below the visible one (the one named, if any) needs a takeover.
+    bool neededBelow(const QString &overlayId = QString()) const;
+    // What has to be held for `target`: a takeover is kept for as long as the stack needs it.
+    Interruption needed(const Visible &target) const;
+    // Whether a guard replaces the takeover held: `target` needs one, and nothing below it more.
     bool handsOver(const Visible &target) const;
     // Whether what is on screen goes on waiting below another overlay, so it may stay there until
     // that one is ready. Not after Back on it.
     bool interrupted() const;
     // Takes another overlay than `target` off the screen without waiting for the bridge. What is held
-    // stays only for a target that needs the keyboard.
+    // stays only for a target that needs the keyboard, or an overlay below it that needs the takeover.
     void takeOff(const Visible &target);
     // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.
     void run(QList<Step> steps, const Visible &target, QStringList heldBefore);
@@ -138,7 +142,7 @@ private:
     Visible m_asked;
     // What the overlay on screen needed when it was mapped or changed last. The same goes for it.
     Interruption m_mappedWith = Interruption::None;
-    // What was on screen at the end of the last reconcile().
+    // What was on screen at the end of the last reconcile() that did not wait for the bridge.
     Visible m_settledOn;
     // Back on what is on screen is being carried out.
     bool m_backed = false;

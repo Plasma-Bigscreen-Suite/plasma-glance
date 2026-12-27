@@ -276,7 +276,6 @@ void BridgeClient::end(const QString &id, std::function<void()> done) {
             qCWarning(lcBridge) << "the bridge did not confirm the end:" << reply.errorName();
         if (done)
             done();
-        retryReconcile();
         settle();
     });
 }

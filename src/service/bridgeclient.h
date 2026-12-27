@@ -81,10 +81,10 @@ public:
     // before.
     void reconcile(const QSet<QString> &held);
     // Not now: an overlay without an interruption of its own is shown, and ending an older one would
-    // let what it paused go on. Also after List failed (contracts, section 5): asked for again by
-    // retryReconcile() and when an End completes, never because something begins.
+    // let what it paused go on. Also after List failed (contracts, section 5): asked for again only
+    // by retryReconcile(), never because something begins or an End completes.
     void postponeReconcile() { m_postponed = present(); }
-    // An overlay closed: asks for what was postponed, unless a Begin or Guard is on its way.
+    // What was shown ended: asks for what was postponed, unless a Begin or Guard is on its way.
     void retryReconcile();
     // Requests.Glance with {"request_id","command","arguments"}. `done` gets nothing when the bridge
     // delivered it, else the error to reply with.
@@ -143,7 +143,7 @@ private:
     int m_waiting = 0;
     // The bridge may hold something for Glance that nobody here knows.
     bool m_unsettled = false;
-    // The same, but it is looked up only after something ended or closed.
+    // The same, but it is looked up only after what is shown ended.
     bool m_postponed = false;
     // The last call number given out, and the calls awaits() is true for.
     quint64 m_calls = 0;
