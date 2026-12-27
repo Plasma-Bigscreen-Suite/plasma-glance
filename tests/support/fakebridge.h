@@ -101,6 +101,8 @@ public:
 
     // Begin/Guard answers are held until release() while true.
     bool holdBegin = false;
+    // So are errors, which are not held otherwise.
+    bool holdErrors = false;
     // Begin/Guard never answer (the caller times out) while true.
     bool silentBegin = false;
     // Begin/Guard fail with this D-Bus error name when set.

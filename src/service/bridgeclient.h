@@ -59,15 +59,26 @@ public:
                           int takeTimeoutMs = kTakeTimeoutMs, QObject *parent = nullptr);
 
     // Begin with owner "glance", asking that what plays pauses and lets go of the sound output; an
-    // older bridge is asked for what it knows. `done` gets nothing when the bridge is absent, failed
-    // or did not answer in time; a Begin that was not answered is never repeated.
-    void take(const QString &reason, std::function<void(std::optional<Hold>)> done);
+    // older bridge is asked for what it knows, if the takeover is still `wanted` by then. `done` gets
+    // nothing when the bridge is absent, failed or did not answer in time; a Begin that was not
+    // answered is never repeated. Returns the number of the call, for awaits() and forget().
+    quint64 take(
+        const QString &reason, std::function<void(std::optional<Hold>)> done,
+        std::function<bool()> wanted = [] { return true; });
     // Guard with owner "glance": the players are recorded, nothing is paused.
-    void guard(const QString &reason, std::function<void(std::optional<Hold>)> done);
-    // End(id), once. `done` (which may be empty) is called when the bridge answered, failed or did
-    // not answer in time.
+    quint64 guard(const QString &reason, std::function<void(std::optional<Hold>)> done);
+    // Whether the call was not answered in time, or in a way that does not say whether something
+    // began; an answer may still come, with answeredLate(). Until then reconcileNeeded() is not
+    // emitted: List would show its interruption as one that nobody holds.
+    bool awaits(quint64 call) const { return m_late.contains(call); }
+    // What made the call is over: what the bridge began for it is looked up now. An answer that
+    // arrives all the same is still announced with answeredLate().
+    void forget(quint64 call);
+    // End(id). An id is sent once for as long as the same bridge runs, also when that failed. `done`
+    // (which may be empty) is called when the bridge answered, failed or did not answer in time.
     void end(const QString &id, std::function<void()> done);
-    // Ends every interruption List shows with owner "glance" that is not in `held`.
+    // Ends every interruption List shows with owner "glance" that is not in `held` and was not ended
+    // before.
     void reconcile(const QSet<QString> &held);
     // Requests.Glance with {"request_id","command","arguments"}. `done` gets nothing when the bridge
     // delivered it, else the error to reply with.
@@ -90,6 +101,8 @@ Q_SIGNALS:
     // The bridge may hold an interruption whose id is not known here (also when it is first seen):
     // reconcile() with the ids held.
     void reconcileNeeded();
+    // A call whose `done` got nothing for want of time was answered: what it began.
+    void answeredLate(quint64 call, const Hold &hold);
     void featuresChanged();
     // The bridge's Status interface announced a change.
     void statusChanged();
@@ -101,15 +114,14 @@ private:
               std::function<void(const QDBusMessage &reply)> done);
     void callFor(int timeoutMs, const char *interface, const char *method, const QVariantList &arguments,
                  std::function<void(const QDBusMessage &reply)> done);
-    // Begin or Guard. `done` gets the reply, or an error once `timeoutMs` passed; an answer that
-    // comes after that is looked up with List.
-    void begin(int timeoutMs, const char *method, const QVariantList &arguments,
+    // Begin or Guard, for call number `call`. `done` gets the reply, or an error once `timeoutMs`
+    // passed; an answer that comes after that is announced with answeredLate().
+    void begin(quint64 call, int timeoutMs, const char *method, const QVariantList &arguments,
                std::function<void(const QDBusMessage &reply)> done);
-    // The hold a Begin or Guard without options began, or nothing.
-    std::optional<Hold> plainHold(const QDBusMessage &reply);
-    // The Begin or Guard failed. What it may have begun all the same is looked up.
-    std::nullopt_t failed(const QDBusMessage &reply);
-    // Asks for a reconcile() as soon as every Begin and Guard has given its id to its caller.
+    // The hold a Begin or Guard began, or nothing: it failed. What it may have begun all the same is
+    // looked up once the call is forgotten.
+    std::optional<Hold> holdOf(quint64 call, const QDBusMessage &reply, bool withOptions);
+    // Asks for a reconcile() as soon as no Begin or Guard is waited for.
     void settle();
 
     QDBusConnection m_bus;
@@ -125,8 +137,11 @@ private:
     int m_waiting = 0;
     // The bridge may hold something for Glance that nobody here knows.
     bool m_unsettled = false;
-    // The ids whose End is on its way.
-    QSet<QString> m_ending;
+    // The last call number given out, and the calls awaits() is true for.
+    quint64 m_calls = 0;
+    QSet<quint64> m_late;
+    // The ids sent to End since this bridge took its name.
+    QSet<QString> m_ended;
 };
 
 } // namespace glance

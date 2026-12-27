@@ -88,6 +88,17 @@ private:
     void begun(const std::optional<Hold> &hold, QList<Step> steps, const Visible &from, const Visible &target,
                const QStringList &heldBefore);
     void finish(const Visible &applied);
+    // Remembers what the bridge began for `asked`.
+    void keep(const Hold &hold, const Visible &asked);
+    // The interruption that is held.
+    Interruption held() const;
+    // The bridge answered a call after its time: the hold of the overlay that asked, if that is still
+    // what is wanted, else ended.
+    void onAnsweredLate(quint64 call, const Hold &hold);
+    // Stops waiting for a late answer, and has the bridge asked what it began.
+    void forgetLate();
+    // One step of reconcile(): from what is on screen towards what the engine wants.
+    void advance();
     void unload();
     // Nothing is on screen any more: unloads the content, then ends what is held.
     void clear();
@@ -121,6 +132,11 @@ private:
     // What an interruption was last asked for. It is not asked for again, also when it failed, until
     // another overlay or presentation is wanted.
     Visible m_asked;
+    // The last Begin or Guard sent, and the one without a clear answer while what it was sent
+    // for is still wanted (0: none).
+    quint64 m_call = 0;
+    quint64 m_lateCall = 0;
+    Visible m_lateFor;
     // Ends the bridge has not answered, and who waits for them.
     int m_ending = 0;
     std::function<void()> m_quit;

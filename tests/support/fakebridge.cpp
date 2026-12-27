@@ -15,7 +15,11 @@ FakeInterruptions::FakeInterruptions(FakeBridge *bridge) : QDBusAbstractAdaptor(
 
 QString FakeInterruptions::refuse(const QDBusMessage &message, const QString &error) {
     message.setDelayedReply(true);
-    m_bridge->m_bus.send(message.createErrorReply(error, QStringLiteral("refused")));
+    const QDBusMessage reply = message.createErrorReply(error, QStringLiteral("refused"));
+    if (m_bridge->holdErrors)
+        m_bridge->m_held.append(reply);
+    else
+        m_bridge->m_bus.send(reply);
     return QString();
 }
 

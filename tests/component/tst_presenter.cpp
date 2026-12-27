@@ -323,12 +323,173 @@ private Q_SLOTS:
         h.run(fullscreen(QStringLiteral("b"), key));
         QTest::qWait(500);
         QCOMPARE(bridge.begins, QStringList{kTake});
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        // The bridge had begun one all the same.
         h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
-        QTest::qWait(50);
-        QVERIFY(bridge.ended.isEmpty());
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
     }
 
-    void lateReplyIsEnded() {
+    // An answer that comes too late, while the overlay that asked is still shown, is its hold all the
+    // same: ending it then would let the film go on under what is on screen.
+    void lateReplyIsAdopted_data() {
+        QTest::addColumn<QString>("presentation");
+        QTest::newRow("takeover") << QStringLiteral("fullscreen");
+        QTest::newRow("guard") << QStringLiteral("interactive");
+    }
+
+    void lateReplyIsAdopted() {
+        QFETCH(QString, presentation);
+        const bool takeover = presentation == QLatin1String("fullscreen");
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(shownAs(QStringLiteral("a"), presentation));
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(!h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        QTest::qWait(100);
+        QVERIFY(!has(QStringLiteral("bridge.List")));
+        bridge.release();
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(sound(h).toString(), takeover ? QStringLiteral("free") : QString());
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+        QCOMPARE(bridge.begins.size(), 1);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(before(QStringLiteral("window.hide"), QStringLiteral("bridge.End i1")));
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // The takeover that comes late replaces the guard that was kept in its place.
+    void lateTakeoverReplacesTheGuard() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(interactive(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        bridge.holdBegin = true;
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QVERIFY(sound(h).isNull());
+        QVERIFY(bridge.ended.isEmpty());
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
+        QVERIFY(h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
+    // And the guard that comes late ends the takeover it was to replace.
+    void lateGuardEndsTheTakeover() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("m"), false));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        h.run(fullscreen(QStringLiteral("a"), {{QStringLiteral("priority"), 90}}));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        bridge.holdBegin = true;
+        h.window.pressBack();
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+        QVERIFY(h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended,
+                     (QStringList{QStringLiteral("i1"), QStringLiteral("i2"), QStringLiteral("i3")}));
+    }
+
+    // Closed without an answer: what the bridge began is looked up at once, and ended once whichever
+    // way its id is learned.
+    void closedBeforeTheLateReply_data() {
+        QTest::addColumn<bool>("closedFirst"); // before the time ran out, too
+        QTest::addColumn<bool>("listed");
+        QTest::newRow("shown, then closed") << false << true;
+        QTest::newRow("shown, then closed, not listed yet") << false << false;
+        QTest::newRow("closed while waiting") << true << true;
+        QTest::newRow("closed while waiting, not listed yet") << true << false;
+    }
+
+    void closedBeforeTheLateReply() {
+        QFETCH(bool, closedFirst);
+        QFETCH(bool, listed);
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        if (!listed)
+            bridge.listReply = QStringLiteral("[]");
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        if (!closedFirst)
+            QTRY_VERIFY(h.window.shown);
+        QVERIFY(!has(QStringLiteral("bridge.List")));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QVERIFY(!h.window.shown);
+        QTRY_VERIFY(has(QStringLiteral("bridge.List")));
+        QVERIFY(closedFirst || before(QStringLiteral("window.hide"), QStringLiteral("bridge.List")));
+        QCOMPARE(bridge.pending(), 1);
+        QVERIFY(sound(h).isNull());
+        if (listed)
+            QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        else
+            QVERIFY(bridge.ended.isEmpty());
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.presenter->holdsInterruption());
+        QCOMPARE(bridge.begins, QStringList{kTake});
+    }
+
+    // An error does not say what the bridge began: that is looked up, but only once the overlay is
+    // gone. The same for an answer that is not understood.
+    void unclearAnswerIsLookedUpAfterClosing_data() {
+        QTest::addColumn<QString>("error"); // empty: an answer without an id
+        QTest::addColumn<bool>("late");
+        const QString failed = QStringLiteral("org.freedesktop.DBus.Error.Failed");
+        QTest::newRow("error") << failed << false;
+        QTest::newRow("late error") << failed << true;
+        QTest::newRow("disconnected") << QStringLiteral("org.freedesktop.DBus.Error.Disconnected") << false;
+        QTest::newRow("no id") << QString() << false;
+    }
+
+    void unclearAnswerIsLookedUpAfterClosing() {
+        QFETCH(QString, error);
+        QFETCH(bool, late);
+        FakeBridge bridge;
+        bridge.beginError = error;
+        bridge.beginReply = QStringLiteral("{}");
+        bridge.holdErrors = late;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        bridge.listReply = QStringLiteral(R"([{"id":"begun","owner":"glance"}])");
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        bridge.release();
+        QTest::qWait(150);
+        QVERIFY(sound(h).isNull());
+        QVERIFY(!has(QStringLiteral("bridge.List")) && bridge.ended.isEmpty());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("begun")});
+        QCOMPARE(bridge.begins, QStringList{kTake});
+    }
+
+    // Another overlay takes the sound for itself; what the first one's unanswered call began ends, and
+    // the hold of the one on screen does not.
+    void nextOverlayAfterATimeout() {
         FakeBridge bridge;
         bridge.holdBegin = true;
         QVERIFY(bridge.start());
@@ -336,15 +497,63 @@ private Q_SLOTS:
         QVERIFY(h.meetBridge());
         h.run(fullscreen(QStringLiteral("a")));
         QTRY_VERIFY(h.window.shown);
-        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
-        bridge.release();
+        bridge.holdBegin = false;
+        h.run(fullscreen(QStringLiteral("b"), {{QStringLiteral("priority"), 80}}));
         QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
-        QVERIFY(before(QStringLiteral("bridge.List"), QStringLiteral("bridge.End i1")));
-        QVERIFY(!h.presenter->holdsInterruption());
-        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QVERIFY(h.presenter->holdsInterruption());
+        bridge.release();
         QTest::qWait(100);
         QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss"), {{QStringLiteral("all"), true}}));
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
+    // A bridge that restarts forgot the unanswered call as well.
+    void bridgeRestartForgetsTheUnansweredCall() {
+        FakeBridge bridge;
+        bridge.silentBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        bridge.stop();
+        QTRY_VERIFY(!h.bridge->present());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTest::qWait(100);
+        QVERIFY(bridge.ended.isEmpty() && !has(QStringLiteral("bridge.List")));
+    }
+
+    // An older bridge refuses the options after the overlay was closed: it is not asked once more.
+    void noFallbackForAClosedOverlay_data() {
+        QTest::addColumn<bool>("knowsOptions");
+        QTest::addColumn<bool>("quit");
+        QTest::newRow("no options") << false << false;
+        QTest::newRow("no resume") << true << false;
+        QTest::newRow("quitting") << false << true;
+    }
+
+    void noFallbackForAClosedOverlay() {
+        QFETCH(bool, knowsOptions);
+        QFETCH(bool, quit);
+        FakeBridge bridge;
+        bridge.noOptions = !knowsOptions;
+        bridge.noResume = knowsOptions;
+        bridge.holdErrors = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        if (quit)
+            h.presenter->shutdown([] {});
+        else
+            h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        bridge.release();
+        QTest::qWait(150);
         QCOMPARE(bridge.begins, QStringList{kTake});
+        QVERIFY(bridge.ended.isEmpty());
+        QVERIFY(!h.window.shown && !h.presenter->holdsInterruption());
     }
 
     void rapidBackDuringBegin_data() {
@@ -541,8 +750,14 @@ private Q_SLOTS:
         QVERIFY(bridge.ended.isEmpty());
         QVERIFY(h.presenter->holdsInterruption());
         QVERIFY(sound(h).isNull());
+        QVERIFY(!has(QStringLiteral("bridge.List")));
         h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
-        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QTRY_VERIFY(has(QStringLiteral("bridge.List")));
+        // After a timeout also what the takeover may have begun.
+        QStringList ended{QStringLiteral("i1")};
+        if (error.isEmpty())
+            ended.append(QStringLiteral("i2"));
+        QTRY_COMPARE(bridge.ended, ended);
         QVERIFY(before(QStringLiteral("window.hide"), QStringLiteral("bridge.End i1")));
         QVERIFY(!h.presenter->holdsInterruption());
     }

@@ -40,8 +40,12 @@ bool isError(const QDBusMessage &reply) {
     return reply.type() != QDBusMessage::ReplyMessage;
 }
 
-// What a Begin with options answered: its id, and whether the players let go of the sound output.
-Hold holdFromJson(const QString &text) {
+// What a Begin or Guard began; no id when that is not understood. With options the bridge answers a JSON
+// object that also says whether the players let go of the sound output, otherwise only the id.
+Hold holdFromReply(const QDBusMessage &reply, bool withOptions) {
+    const QString text = isError(reply) ? QString() : reply.arguments().value(0).toString();
+    if (!withOptions)
+        return {text};
     const QJsonObject result = QJsonDocument::fromJson(text.toUtf8()).object();
     Hold hold{result.value(QStringLiteral("interruption_id")).toString(), true, Hold::Free};
     for (const QJsonValue &player : result.value(QStringLiteral("players")).toArray()) {
@@ -102,6 +106,8 @@ BridgeClient::BridgeClient(const QDBusConnection &bus, int timeoutMs, int takeTi
 void BridgeClient::setOwner(const QString &owner) {
     const bool was = present();
     m_owner = owner;
+    m_ended.clear();
+    m_late.clear();
     if (was) {
         m_unsettled = false;
         Q_EMIT ownerLost();
@@ -168,7 +174,7 @@ void BridgeClient::callFor(int timeoutMs, const char *interface, const char *met
     });
 }
 
-void BridgeClient::begin(int timeoutMs, const char *method, const QVariantList &arguments,
+void BridgeClient::begin(quint64 call, int timeoutMs, const char *method, const QVariantList &arguments,
                          std::function<void(const QDBusMessage &reply)> done) {
     ++m_begun;
     ++m_waiting;
@@ -186,65 +192,85 @@ void BridgeClient::begin(int timeoutMs, const char *method, const QVariantList &
         answer(QDBusMessage::createError(QDBusError::NoReply, QStringLiteral("not answered in time")));
     });
     deadline->start(timeoutMs);
+    const bool withOptions = arguments.size() > 2;
     callFor(timeoutMs + kLateReplyMs, kInterruptions, method, arguments,
-            [this, answer, deadline](const QDBusMessage &reply) {
+            [this, call, answer, deadline, withOptions](const QDBusMessage &reply) {
                 if (deadline->isActive()) {
                     deadline->stop();
                     answer(reply);
                     return;
                 }
+                // Without an id nothing is known, and the call stays unanswered.
+                const Hold hold = holdFromReply(reply, withOptions);
+                if (hold.id.isEmpty())
+                    return;
                 qCInfo(lcBridge) << "a media interruption was answered too late";
-                m_unsettled = present();
+                m_late.remove(call);
+                Q_EMIT answeredLate(call, hold);
                 settle();
             });
 }
 
-std::nullopt_t BridgeClient::failed(const QDBusMessage &reply) {
+void BridgeClient::forget(quint64 call) {
+    if (!m_late.remove(call))
+        return;
+    m_unsettled = present();
+    settle();
+}
+
+std::optional<Hold> BridgeClient::holdOf(quint64 call, const QDBusMessage &reply, bool withOptions) {
+    const Hold hold = holdFromReply(reply, withOptions);
+    if (!hold.id.isEmpty())
+        return hold;
     qCInfo(lcBridge) << "no media interruption:" << reply.errorName();
-    // A call that ran out of time may still begin: that is looked up when its answer comes. A busy
-    // bridge, or one without the method, began nothing.
-    const QStringList settled{QDBusError::errorString(QDBusError::NoReply), kUnknownMethod, kBusy};
-    if (present() && !settled.contains(reply.errorName()))
-        m_unsettled = true;
+    // Refused, so nothing began. After anything else (no answer in time, most of all) something may
+    // have begun or still begin: that is known when the call is answered or forgotten.
+    const QStringList refusals{kUnknownMethod, kInvalidArgs, kBusy};
+    if (present() && !refusals.contains(reply.errorName()))
+        m_late.insert(call);
     return std::nullopt;
 }
 
-std::optional<Hold> BridgeClient::plainHold(const QDBusMessage &reply) {
-    const Hold hold{reply.arguments().value(0).toString()};
-    if (isError(reply) || hold.id.isEmpty())
-        return failed(reply);
-    return hold;
-}
-
-void BridgeClient::take(const QString &reason, std::function<void(std::optional<Hold>)> done) {
-    const auto withOptions = [this, done](const QDBusMessage &reply) {
-        const Hold hold = holdFromJson(reply.arguments().value(0).toString());
-        done(isError(reply) || hold.id.isEmpty() ? failed(reply) : std::optional(hold));
+quint64 BridgeClient::take(const QString &reason, std::function<void(std::optional<Hold>)> done,
+                           std::function<bool()> wanted) {
+    const quint64 call = ++m_calls;
+    const auto withOptions = [this, call, done](const QDBusMessage &reply) {
+        done(holdOf(call, reply, true));
     };
-    begin(m_takeTimeoutMs, "Begin",
+    begin(call, m_takeTimeoutMs, "Begin",
           {kOwner, reason, QStringLiteral(R"({"release_audio":true,"resume":true})")},
-          [this, reason, done, withOptions](const QDBusMessage &reply) {
-              if (reply.errorName() == kUnknownMethod)
-                  begin(m_timeoutMs, "Begin", {kOwner, reason},
-                        [this, done](const QDBusMessage &plain) { done(plainHold(plain)); });
-              else if (reply.errorName() == kInvalidArgs)
-                  begin(m_takeTimeoutMs, "Begin",
-                        {kOwner, reason, QStringLiteral(R"({"release_audio":true})")}, withOptions);
-              else
+          [this, call, reason, done, wanted, withOptions](const QDBusMessage &reply) {
+              const bool older = reply.errorName() == kUnknownMethod;
+              if (!older && reply.errorName() != kInvalidArgs)
                   withOptions(reply);
+              else if (!wanted())
+                  done(std::nullopt); // refused, so nothing began
+              else if (older)
+                  begin(call, m_timeoutMs, "Begin", {kOwner, reason},
+                        [this, call, done](const QDBusMessage &plain) { done(holdOf(call, plain, false)); });
+              else
+                  begin(call, m_takeTimeoutMs, "Begin",
+                        {kOwner, reason, QStringLiteral(R"({"release_audio":true})")}, withOptions);
           });
+    return call;
 }
 
-void BridgeClient::guard(const QString &reason, std::function<void(std::optional<Hold>)> done) {
-    begin(m_timeoutMs, "Guard", {kOwner, reason},
-          [this, done](const QDBusMessage &reply) { done(plainHold(reply)); });
+quint64 BridgeClient::guard(const QString &reason, std::function<void(std::optional<Hold>)> done) {
+    const quint64 call = ++m_calls;
+    begin(call, m_timeoutMs, "Guard", {kOwner, reason},
+          [this, call, done](const QDBusMessage &reply) { done(holdOf(call, reply, false)); });
+    return call;
 }
 
 void BridgeClient::end(const QString &id, std::function<void()> done) {
-    m_ending.insert(id);
+    if (m_ended.contains(id)) {
+        if (done)
+            done();
+        return;
+    }
+    m_ended.insert(id);
     qCInfo(lcBridge) << "media interruption ended";
-    callFor(kEndTimeoutMs, kInterruptions, "End", {id}, [this, id, done](const QDBusMessage &reply) {
-        m_ending.remove(id);
+    callFor(kEndTimeoutMs, kInterruptions, "End", {id}, [this, done](const QDBusMessage &reply) {
         if (isError(reply))
             qCWarning(lcBridge) << "the bridge did not confirm the end:" << reply.errorName();
         if (done)
@@ -254,7 +280,7 @@ void BridgeClient::end(const QString &id, std::function<void()> done) {
 }
 
 void BridgeClient::settle() {
-    if (!m_unsettled || m_waiting > 0)
+    if (!m_unsettled || m_waiting > 0 || !m_late.isEmpty())
         return;
     m_unsettled = false;
     Q_EMIT reconcileNeeded();
@@ -278,8 +304,7 @@ void BridgeClient::reconcile(const QSet<QString> &held) {
         for (const QJsonValue &value : QJsonDocument::fromJson(list).array()) {
             const QJsonObject entry = value.toObject();
             const QString id = entry.value(QStringLiteral("id")).toString();
-            if (entry.value(QStringLiteral("owner")) == kOwner && !id.isEmpty() && !held.contains(id) &&
-                !m_ending.contains(id))
+            if (entry.value(QStringLiteral("owner")) == kOwner && !id.isEmpty() && !held.contains(id))
                 end(id, {});
         }
     });
