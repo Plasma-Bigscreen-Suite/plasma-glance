@@ -2,6 +2,7 @@
 // and the fake screen saver in this process.
 #include "fakebridge.h"
 #include "fakehttpserver.h"
+#include "fakeplayers.h"
 #include "fakescreensaver.h"
 #include "fakesystemd.h"
 #include "serviceprocess.h"
@@ -188,7 +189,8 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         ServiceProcess service;
         QVERIFY(service.startReady());
-        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50, {{QStringLiteral("duration"), 0}}));
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
+                     {{QStringLiteral("duration"), 0}, {QStringLiteral("pause_media"), false}}));
         QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
         execute({{QStringLiteral("id"), QStringLiteral("e1")},
                  {QStringLiteral("command"), QStringLiteral("expand")}});
@@ -213,7 +215,8 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         ServiceProcess service;
         QVERIFY(service.startReady());
-        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50, {{QStringLiteral("duration"), 0}}));
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
+                     {{QStringLiteral("duration"), 0}, {QStringLiteral("pause_media"), false}}));
         QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
         execute({{QStringLiteral("id"), QStringLiteral("t1")},
                  {QStringLiteral("command"), QStringLiteral("toggle")}});
@@ -226,6 +229,95 @@ private Q_SLOTS:
         // The End went out with the passive surface, not later: stopping now loses nothing.
         QCOMPARE(service.stop(), 0);
         QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    // A card in the corner touches nothing; expanded it takes the sound before it takes the keyboard;
+    // Back gives it back once. The film a person had paused stays paused.
+    void cornerCardThenExpandThenBack() {
+        FakeBridge bridge;
+        bridge.released = {QJsonValue(QJsonValue::Null)};
+        QVERIFY(bridge.start());
+        FakeMpris player;
+        QVERIFY(player.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Doorbell"), 50, {{QStringLiteral("duration"), 0}}));
+        QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
+        QTest::qWait(300);
+        QVERIFY(calls().isEmpty());
+        bridge.holdBegin = true;
+        execute({{QStringLiteral("id"), QStringLiteral("e")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QTRY_COMPARE(bridge.pending(), 1);
+        QCOMPARE(bridge.begins,
+                 QStringList{QStringLiteral(R"(glance_fullscreen {"release_audio":true,"resume":true})")});
+        QTest::qWait(300);
+        QCOMPARE(service.indexOf(QStringLiteral("surface exclusive")), -1);
+        bridge.release();
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        QTRY_COMPARE(state().value(QStringLiteral("sound")).toString(), QStringLiteral("unknown"));
+        // Back reaches the service as a key; minimize is the same step.
+        execute({{QStringLiteral("id"), QStringLiteral("m")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
+        QCOMPARE(service.stop(), 0);
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(bridge.begins.size(), 1);
+        QVERIFY(player.calls.isEmpty() && bridge.controls.isEmpty());
+    }
+
+    // Whatever takes the overlay away while the bridge has not answered is carried out at once: the
+    // surface is never mapped, and the interruption ends once it is known.
+    void dismissDuringBeginIsCarriedOut_data() {
+        QTest::addColumn<QString>("how");
+        for (const char *how : {"dismiss", "minimize", "expire", "lock"})
+            QTest::newRow(how) << QString::fromLatin1(how);
+    }
+
+    void dismissDuringBeginIsCarriedOut() {
+        QFETCH(QString, how);
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
+                     {{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
+                      {QStringLiteral("duration"), how == QLatin1String("expire") ? 1 : 0}}));
+        QTRY_COMPARE(bridge.pending(), 1);
+        if (how == QLatin1String("lock"))
+            saver.setActive(true);
+        else if (how != QLatin1String("expire"))
+            QVERIFY(execute({{QStringLiteral("id"), QStringLiteral("x")}, {QStringLiteral("command"), how}})
+                        .value(QStringLiteral("ok"))
+                        .toBool());
+        QTRY_COMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QVERIFY(bridge.ended.isEmpty());
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QVERIFY(!state().value(QStringLiteral("interruption")).toBool());
+        QCOMPARE(service.stop(), 0);
+        QCOMPARE(service.indexOf(QStringLiteral("surface exclusive")), -1);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(bridge.begins.size(), 1);
+    }
+
+    void sigtermEndsWhatIsHeld() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        execute(show(QStringLiteral("a"), QStringLiteral("Film"), 50,
+                     {{QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_VERIFY(state().value(QStringLiteral("interruption")).toBool());
+        QCOMPARE(service.stop(), 0);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(service.indexOf(QStringLiteral("surface unmapped")) >= 0);
     }
 
     void queueAndPriority() {

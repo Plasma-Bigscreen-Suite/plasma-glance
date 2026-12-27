@@ -96,7 +96,8 @@ struct ShowSpec {
     int duration = 30;
     int priority = 50;
     bool muted = true;
-    bool pauseMedia = false;
+    // Fullscreen: what plays is paused and lets go of the sound output. Only false opts out.
+    bool pauseMedia = true;
     bool expandable = true;
     QString animation = QStringLiteral("fade");
     QString key;
@@ -126,7 +127,7 @@ struct ParseContext {
     // What a `show` gets for the arguments it leaves out (the settings' defaults).
     QString defaultPosition = QStringLiteral("top_right");
     int defaultDuration = 30;
-    bool defaultPauseMedia = false;
+    bool defaultPauseMedia = true;
 };
 
 struct ParseResult {

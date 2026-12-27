@@ -24,12 +24,14 @@ namespace testing {
 
 struct Harness {
     explicit Harness(int bridgeTimeoutMs = 1500, const QByteArray &settingsJson = QByteArray(),
-                     int forwardGiveUpMs = glance::kForwardGiveUpMs) {
+                     int forwardGiveUpMs = glance::kForwardGiveUpMs,
+                     int takeTimeoutMs = glance::kTakeTimeoutMs) {
         if (!settingsJson.isEmpty())
             writeSettings(settingsJson);
         settings = std::make_unique<glance::SettingsStore>(dir.path());
         lock = std::make_unique<glance::LockMonitor>(QDBusConnection::sessionBus());
-        bridge = std::make_unique<glance::BridgeClient>(QDBusConnection::sessionBus(), bridgeTimeoutMs);
+        bridge = std::make_unique<glance::BridgeClient>(QDBusConnection::sessionBus(), bridgeTimeoutMs,
+                                                        takeTimeoutMs);
         controls = std::make_unique<glance::ControlsBackend>(QDBusConnection::sessionBus(), bridge.get(),
                                                              settings.get(), bridgeTimeoutMs);
         glance::registerBuiltinProviders(providers, false);

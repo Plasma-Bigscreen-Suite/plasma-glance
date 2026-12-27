@@ -7,6 +7,7 @@
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -22,12 +23,17 @@ public:
     FakeInterruptions(FakeBridge *bridge);
 public Q_SLOTS:
     QString Begin(const QString &owner, const QString &reason, const QDBusMessage &message);
+    QString Begin(const QString &owner, const QString &reason, const QString &options,
+                  const QDBusMessage &message);
     QString Guard(const QString &owner, const QString &reason, const QDBusMessage &message);
-    void End(const QString &id);
+    void End(const QString &id, const QDBusMessage &message);
+    void End(const QString &id, const QString &options, const QDBusMessage &message);
     QString List();
 
 private:
-    QString start(const QString &method, const QDBusMessage &message);
+    // Begins an interruption and answers with its id, or with the result of a Begin with options.
+    QString start(const QString &method, const QDBusMessage &message, bool withOptions);
+    QString refuse(const QDBusMessage &message, const QString &error);
     FakeBridge *m_bridge;
 };
 
@@ -99,6 +105,16 @@ public:
     bool silentBegin = false;
     // Begin/Guard fail with this D-Bus error name when set.
     QString beginError;
+    // A bridge before 0.14: Begin takes no options.
+    bool noOptions = false;
+    // Bridge 0.14: Begin does not know the option `resume`.
+    bool noResume = false;
+    // What the playing players answer a Begin that asks for the sound output: true, false or null.
+    QJsonArray released;
+    // Begin with options answers this when set.
+    QString beginReply;
+    // End never answers while true.
+    bool silentEnd = false;
     void release();
     int pending() const { return static_cast<int>(m_held.size()); }
 
@@ -110,8 +126,13 @@ public:
 
     QStringList requests;
     QStringList controls;
+    // Every Begin and Guard that arrived, also a refused one: its reason, then its options if any.
+    QStringList begins;
     QStringList ended;
     int interruptions = 0;
+    // What List answers, unless `listReply` is set.
+    QList<QJsonObject> active;
+    QString listReply;
     BridgeInterfaces interfaces;
 
 private:

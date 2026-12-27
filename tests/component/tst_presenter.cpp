@@ -1,6 +1,7 @@
 #include "fakebridge.h"
 #include "harness.h"
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QJsonArray>
 
@@ -14,18 +15,42 @@ void recordStates(Harness &h) {
                      [](const QString &state) { record(QStringLiteral("state ") + state); });
 }
 
-QJsonObject fullscreen(const QString &id, bool pauseMedia) {
-    return notify(id, {{QStringLiteral("presentation"), QStringLiteral("fullscreen")},
-                       {QStringLiteral("pause_media"), pauseMedia}});
+QJsonObject shownAs(const QString &id, const QString &presentation, QJsonObject extra = {}) {
+    extra.insert(QStringLiteral("presentation"), presentation);
+    return notify(id, extra);
 }
 
-// A camera whose picture size the test sets.
+QJsonObject fullscreen(const QString &id, bool pauseMedia) {
+    return shownAs(id, QStringLiteral("fullscreen"), {{QStringLiteral("pause_media"), pauseMedia}});
+}
+
+QJsonObject fullscreen(const QString &id, const QJsonObject &extra = {}) {
+    return shownAs(id, QStringLiteral("fullscreen"), extra);
+}
+
+QJsonObject interactive(const QString &id) {
+    return shownAs(id, QStringLiteral("interactive"));
+}
+
+// An overlay that opted out of taking the sound.
+QJsonObject quiet(const QString &id, const QString &presentation = QStringLiteral("passive")) {
+    return shownAs(id, presentation, {{QStringLiteral("pause_media"), false}});
+}
+
+QJsonValue sound(const Harness &h) {
+    return h.service->stateJson().value(QStringLiteral("sound"));
+}
+
+const QString kTake = QStringLiteral(R"(glance_fullscreen {"release_audio":true,"resume":true})");
+const QByteArray kTrusted = R"({"trusted_origins": ["http://127.0.0.1:1"]})";
+
+// A camera whose picture size the test sets; it records when it stops.
 class FakeCamera : public glance::ContentProvider {
 public:
     using ContentProvider::ContentProvider;
     QUrl view() const override { return {}; }
     void start() override {}
-    void stop() override {}
+    void stop() override { record(QStringLiteral("provider.stop")); }
     QSize pictureSize() const override { return picture; }
     void setPicture(const QSize &size) {
         picture = size;
@@ -80,7 +105,7 @@ private Q_SLOTS:
         Harness h;
         recordStates(h);
         QTRY_VERIFY(h.bridge->present());
-        h.run(notify(QStringLiteral("a")));
+        h.run(quiet(QStringLiteral("a")));
         clearCalls();
         bridge.holdBegin = true;
         h.run(command(QStringLiteral("b"), QStringLiteral("expand")));
@@ -147,7 +172,7 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         Harness h;
         QTRY_VERIFY(h.bridge->present());
-        h.run(notify(QStringLiteral("a")));
+        h.run(quiet(QStringLiteral("a")));
         h.run(command(QStringLiteral("b"), QStringLiteral("expand")));
         QTRY_VERIFY(h.presenter->holdsInterruption());
         h.run(command(QStringLiteral("c"), QStringLiteral("minimize")));
@@ -181,7 +206,7 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         Harness h;
         QTRY_VERIFY(h.bridge->present());
-        h.run(notify(QStringLiteral("a")));
+        h.run(quiet(QStringLiteral("a")));
         bridge.holdBegin = true;
         h.run(command(QStringLiteral("b"), QStringLiteral("toggle")));
         QTRY_COMPARE(bridge.pending(), 1);
@@ -198,7 +223,7 @@ private Q_SLOTS:
         QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
     }
 
-    void guardBecomesPause() {
+    void guardBecomesTakeover() {
         FakeBridge bridge;
         QVERIFY(bridge.start());
         Harness h;
@@ -206,7 +231,7 @@ private Q_SLOTS:
         h.run(notify(QStringLiteral("a"), {{QStringLiteral("presentation"), QStringLiteral("interactive")},
                                            {QStringLiteral("key"), QStringLiteral("k")}}));
         QTRY_VERIFY(h.presenter->holdsInterruption());
-        // The same key, now fullscreen with media paused: a new revision, a pause, the guard ended.
+        // The same key, now fullscreen with media paused: a new revision, a takeover, the guard ended.
         QJsonObject paused = fullscreen(QStringLiteral("b"), true);
         paused.insert(QStringLiteral("key"), QStringLiteral("k"));
         h.run(paused);
@@ -214,7 +239,409 @@ private Q_SLOTS:
         QVERIFY(before(QStringLiteral("bridge.Guard"), QStringLiteral("bridge.Begin")));
         QVERIFY(before(QStringLiteral("bridge.Begin"), QStringLiteral("bridge.End i1")));
         QVERIFY(h.presenter->holdsInterruption());
-        QCOMPARE(h.presenter->applied().interruption, glance::Interruption::Pause);
+        QCOMPARE(h.presenter->applied().interruption, glance::Interruption::Takeover);
+    }
+
+    void surfaceMapsOnlyAfterTheReply() {
+        FakeBridge bridge;
+        bridge.released = {true};
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        // Longer than a plain Begin may take: the players are still closing the sound output.
+        QTest::qWait(1800);
+        QVERIFY(!has(QStringLiteral("surface.configure")) && !has(QStringLiteral("window.show")));
+        QCOMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        QVERIFY(sound(h).isNull());
+        bridge.release();
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(before(QStringLiteral("bridge.Begin"), QStringLiteral("surface.configure exclusive")));
+        QVERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
+
+        // A bridge that never answers: not before 4.5 s, and not much later.
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        bridge.holdBegin = false;
+        bridge.silentBegin = true;
+        QElapsedTimer timer;
+        timer.start();
+        h.run(fullscreen(QStringLiteral("b")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.window.shown, 10000);
+        QVERIFY(timer.elapsed() >= 4400 && timer.elapsed() < 7000);
+    }
+
+    void unknownMethodFallsBack() {
+        FakeBridge bridge;
+        bridge.noOptions = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(bridge.begins, (QStringList{kTake, QStringLiteral("glance_fullscreen")}));
+        QVERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(sound(h).toString(), QStringLiteral("unknown"));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(sound(h).isNull());
+    }
+
+    void invalidArgsRetriesOnce() {
+        FakeBridge bridge;
+        bridge.noResume = true;
+        bridge.released = {false, true};
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(bridge.begins,
+                 (QStringList{kTake, QStringLiteral(R"(glance_fullscreen {"release_audio":true})")}));
+        QVERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(sound(h).toString(), QStringLiteral("busy"));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    void timeoutMapsSilentlyAndSendsNoSecondBegin() {
+        FakeBridge bridge;
+        bridge.silentBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QTRY_VERIFY(h.bridge->present());
+        const QJsonObject key{{QStringLiteral("key"), QStringLiteral("k")}};
+        h.run(fullscreen(QStringLiteral("a"), key));
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(!h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        // New content for the same card does not ask again either.
+        h.run(fullscreen(QStringLiteral("b"), key));
+        QTest::qWait(500);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTest::qWait(50);
+        QVERIFY(bridge.ended.isEmpty());
+    }
+
+    void lateReplyIsEnded() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(bridge.ended.isEmpty());
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(before(QStringLiteral("bridge.List"), QStringLiteral("bridge.End i1")));
+        QVERIFY(!h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(bridge.begins, QStringList{kTake});
+    }
+
+    void rapidBackDuringBegin_data() {
+        QTest::addColumn<bool>("card");
+        QTest::newRow("opened fullscreen") << false;
+        QTest::newRow("a card expanded") << true;
+    }
+
+    void rapidBackDuringBegin() {
+        QFETCH(bool, card);
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        if (card) {
+            h.run(notify(QStringLiteral("a")));
+            h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        } else {
+            h.run(fullscreen(QStringLiteral("a")));
+        }
+        QTRY_COMPARE(bridge.pending(), 1);
+        clearCalls();
+        h.window.pressBack();
+        h.window.pressBack();
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QTest::qWait(100);
+        QCOMPARE(calls(), QStringList{QStringLiteral("bridge.End i1")});
+        QVERIFY(!h.presenter->holdsInterruption());
+        QCOMPARE(h.service->state(), card ? QStringLiteral("passive") : QStringLiteral("idle"));
+        QCOMPARE(h.window.shown, card);
+    }
+
+    // The bridge restarts, also so fast that its name never leaves the bus: the ids it forgot are
+    // not ended at the new one, and nothing is taken again.
+    void bridgeRestartHoldsNothing_data() {
+        QTest::addColumn<bool>("gap");
+        QTest::newRow("with a gap") << true;
+        QTest::newRow("without a gap") << false;
+    }
+
+    void bridgeRestartHoldsNothing() {
+        QFETCH(bool, gap);
+        FakeBridge first;
+        QVERIFY(first.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        FakeBridge second({}, QStringLiteral("second-bridge"));
+        if (!gap)
+            QVERIFY(second.startQueued());
+        first.stop();
+        QTRY_VERIFY(!h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        if (gap)
+            QVERIFY(second.start());
+        QTRY_VERIFY(h.bridge->isBridge(second.uniqueName()));
+        QVERIFY(h.window.shown);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTest::qWait(100);
+        QVERIFY(!h.window.shown);
+        QVERIFY(first.ended.isEmpty() && second.ended.isEmpty() && second.begins.isEmpty());
+    }
+
+    // The bridge restarted while a guard is about to be replaced by a takeover.
+    void guardForgottenByTheBridgeIsNotEnded() {
+        FakeBridge first;
+        QVERIFY(first.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(interactive(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        FakeBridge second({}, QStringLiteral("second-bridge"));
+        second.interruptions = 10;
+        second.holdBegin = true;
+        QVERIFY(second.startQueued());
+        first.stop();
+        // Sent before the change of owner was seen, so the guard still counts as held.
+        QVERIFY(h.presenter->holdsInterruption());
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(second.pending(), 1);
+        QTRY_VERIFY(!h.presenter->holdsInterruption());
+        second.release();
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QCOMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QTest::qWait(100);
+        QVERIFY(second.ended.isEmpty());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(second.ended, QStringList{QStringLiteral("i11")});
+    }
+
+    void quitEndsWhatIsHeld() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrusted);
+        fakeCameras(h);
+        QTRY_VERIFY(h.bridge->present());
+        h.run(camera(QStringLiteral("a"), QStringLiteral("camera.door"),
+                     {{QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        clearCalls();
+        bool quit = false;
+        h.presenter->shutdown([&] { quit = true; });
+        QVERIFY(!quit);
+        QTRY_VERIFY(quit);
+        QCOMPARE(calls(), (QStringList{QStringLiteral("window.hide"), QStringLiteral("window.clear"),
+                                       QStringLiteral("provider.stop"), QStringLiteral("bridge.End i1")}));
+        QVERIFY(!h.presenter->holdsInterruption());
+        // Nothing is shown any more.
+        h.run(fullscreen(QStringLiteral("b")));
+        QTest::qWait(50);
+        QCOMPARE(bridge.begins.size(), 1);
+        QVERIFY(!h.window.shown);
+    }
+
+    // A Begin on its way is not waited for: the bridge ends what a component that left the bus began.
+    void quitDuringBegin() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        bool quit = false;
+        h.presenter->shutdown([&] { quit = true; });
+        QVERIFY(quit);
+        // The answer that still arrives maps nothing.
+        bridge.release();
+        QTest::qWait(100);
+        QVERIFY(!h.window.shown);
+    }
+
+    // A bridge that does not answer the End is waited for, but not for long.
+    void quitWithASilentBridge() {
+        FakeBridge bridge;
+        bridge.silentEnd = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QElapsedTimer timer;
+        timer.start();
+        bool quit = false;
+        h.presenter->shutdown([&] { quit = true; });
+        QTRY_VERIFY_WITH_TIMEOUT(quit, 10000);
+        // The bus counts the 5 s with a coarse timer, which may be 5 % early.
+        QVERIFY(timer.elapsed() >= 4500 && timer.elapsed() < 8000);
+    }
+
+    void expandTakesBeforeTheGuardEnds() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(interactive(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(bridge.begins, (QStringList{QStringLiteral("glance_interactive"), kTake}));
+        QVERIFY(before(QStringLiteral("bridge.Begin"), QStringLiteral("bridge.End i1")));
+        QCOMPARE(sound(h).toString(), QStringLiteral("free"));
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
+    // No takeover, whatever the reason: the guard is what is left, until the overlay closes.
+    void expandKeepsTheGuardWhenTheTakeFails_data() {
+        QTest::addColumn<QString>("error"); // empty: no answer
+        QTest::newRow("timeout") << QString();
+        QTest::newRow("refused") << QStringLiteral("org.bigscreen.Bridge.Error.UnknownOwner");
+        QTest::newRow("bridge error") << QStringLiteral("org.freedesktop.DBus.Error.Failed");
+    }
+
+    void expandKeepsTheGuardWhenTheTakeFails() {
+        QFETCH(QString, error);
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QTRY_VERIFY(h.bridge->present());
+        h.run(interactive(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        bridge.beginError = error;
+        bridge.silentBegin = error.isEmpty();
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QTest::qWait(100);
+        QCOMPARE(bridge.begins, (QStringList{QStringLiteral("glance_interactive"), kTake}));
+        QVERIFY(bridge.ended.isEmpty());
+        QVERIFY(h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(before(QStringLiteral("window.hide"), QStringLiteral("bridge.End i1")));
+        QVERIFY(!h.presenter->holdsInterruption());
+    }
+
+    // Minimized again while the takeover is on its way: it replaces the guard, and both end once.
+    void minimizeDuringTheTakeoverOfAGuard() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(interactive(QStringLiteral("a")));
+        QTRY_VERIFY(h.presenter->holdsInterruption());
+        bridge.holdBegin = true;
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        h.run(command(QStringLiteral("m"), QStringLiteral("minimize")));
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(h.presenter->holdsInterruption());
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+        QCOMPARE(bridge.interruptions, 2);
+        QVERIFY(!h.window.shown);
+    }
+
+    void replaceKeepsOneHold() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        const QJsonObject key{{QStringLiteral("key"), QStringLiteral("k")}};
+        // Replaced while the takeover is on its way, and again once it is on screen.
+        h.run(fullscreen(QStringLiteral("a"), key));
+        QTRY_COMPARE(bridge.pending(), 1);
+        h.run(fullscreen(QStringLiteral("b"), key));
+        bridge.release();
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(h.presenter->applied().revision, 1);
+        h.run(fullscreen(QStringLiteral("c"), key));
+        // Also by one that would only guard, and back.
+        QJsonObject optedOut = fullscreen(QStringLiteral("d"), key);
+        optedOut.insert(QStringLiteral("pause_media"), false);
+        h.run(optedOut);
+        h.run(fullscreen(QStringLiteral("e"), key));
+        QCOMPARE(h.presenter->applied().revision, 4);
+        QTest::qWait(100);
+        QCOMPARE(bridge.begins, QStringList{kTake});
+        QVERIFY(bridge.ended.isEmpty());
+        h.run(command(QStringLiteral("x"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+    }
+
+    void endComesAfterUnmapAndProviderStop() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, kTrusted);
+        fakeCameras(h);
+        QTRY_VERIFY(h.bridge->present());
+        h.run(camera(QStringLiteral("a"), QStringLiteral("camera.door"),
+                     {{QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_VERIFY(h.window.shown);
+        clearCalls();
+        h.window.pressBack();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(calls(), (QStringList{QStringLiteral("window.hide"), QStringLiteral("window.clear"),
+                                       QStringLiteral("provider.stop"), QStringLiteral("bridge.End i1")}));
+    }
+
+    void storedOptOutGuards() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h(1500, R"({"default_pause_media": false})");
+        QTRY_VERIFY(h.bridge->present());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(calls().first(), QStringLiteral("bridge.Guard"));
+        QCOMPARE(bridge.begins, QStringList{QStringLiteral("glance_fullscreen")});
+        QVERIFY(h.presenter->holdsInterruption());
+        QVERIFY(sound(h).isNull());
+    }
+
+    // The output goes away while the bridge has not answered, and is back before it does.
+    void lostDuringBegin() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QTRY_VERIFY(h.bridge->present());
+        h.run(notify(QStringLiteral("a")));
+        bridge.holdBegin = true;
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        h.window.lose();
+        QTest::qWait(150);
+        QVERIFY(!h.window.shown);
+        bridge.release();
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(h.window.presentation, glance::Presentation::Fullscreen);
+        QCOMPARE(bridge.interruptions, 1);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
     }
 
     void expandingAFocusedOverlayOnlyConfigures() {
@@ -222,7 +649,7 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         Harness h;
         QTRY_VERIFY(h.bridge->present());
-        h.run(notify(QStringLiteral("a"), {{QStringLiteral("presentation"), QStringLiteral("interactive")}}));
+        h.run(quiet(QStringLiteral("a"), QStringLiteral("interactive")));
         QTRY_VERIFY(h.presenter->holdsInterruption());
         clearCalls();
         h.run(command(QStringLiteral("b"), QStringLiteral("expand")));

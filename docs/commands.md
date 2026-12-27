@@ -85,9 +85,9 @@ number belongs is refused with `invalid_request`. Opening an experience that is 
 waiting) with the same parameters answers with its `overlay_id` and opens nothing new, so a remote
 button pressed twice never stacks two menus.
 
-`timer` and `weather` are the expanded answers of Plasma Assist. Glance only shows them: their
-media policy is `never` (nothing is paused), they are refused while the session is locked, and
-Back closes them without changing anything else.
+`timer` and `weather` are the expanded answers of Plasma Assist. Glance only shows them: they make no
+sound, they are refused while the session is locked, and Back closes them without changing anything
+else.
 
 - `timer` counts down to `ends_at` in large digits (`mm:ss`, `h:mm:ss` from an hour on), shows the
   progress over `duration`, and says "Done" from `ends_at` on. The timer belongs to whoever opened
@@ -189,6 +189,19 @@ also when it was shown until dismissed.
 was shown with that `key`. An unknown key answers `not_found`; `expand` and `minimize` of an
 overlay that waits in the queue answer `not_found` too, while `dismiss` removes it from the queue.
 
+### Full screen and the sound
+
+Before an overlay goes full screen, Glance asks Bigscreen Bridge to pause what is playing and to have
+it let go of the television's sound output (a film with Dolby Atmos can otherwise keep it), and waits
+for the answer, at most 4.5 seconds. When the overlay leaves the screen, or shrinks to its corner,
+what was playing goes on; what someone had paused stays paused. `pause_media: false` opts out:
+nothing is paused then. The TV controls never pause anything, and an interactive or passive overlay
+does not either. Without the bridge Glance carries on without asking.
+
+`get_state` has `interruption` (whether the bridge holds something for Glance) and `sound`: `free`,
+`busy` (a player did not confirm that it let go) or `unknown` (a player or the bridge cannot tell)
+while the sound was taken, otherwise `null`.
+
 ### Overlay events
 
 `OverlayEvent(s event)` tells what happened to an overlay, as a JSON object, just before the
@@ -218,8 +231,9 @@ one it had), `camera` is the entity of a single camera and `cameras` every camer
 
 `get_state` also has `last_dismissed`: `null`, or the last `dismissed` event with `at` (UTC
 seconds), so a client that connects later can tell why the last overlay went away; and `features`,
-`["key_targets", "overlay_events"]`, by which a client tells a Glance that has `key` on `expand`,
-`minimize` and `dismiss` and the `OverlayEvent` signal from an older one.
+`["key_targets", "overlay_events", "sound_takeover"]`, by which a client tells a Glance that has `key`
+on `expand`, `minimize` and `dismiss`, the `OverlayEvent` signal and the taking of the sound (above)
+from an older one.
 
 A second interface on the same object, `org.bigscreen.Glance.Local`, has two methods.
 `OpenSettings()` shows the settings window (or raises it), and answers the error

@@ -60,7 +60,7 @@ sections themselves. A value Glance does not know yet reads "Unknown", with a li
 | --- | --- | --- | --- |
 | Overlays | Position | `default_position` | Top right (default), Top left, Bottom right, Bottom left, Centre |
 | Overlays | Shown for | `default_duration` | Until dismissed, 5 s to 1 h; default 30 s |
-| Overlays | Pause when expanded | `default_pause_media` | Off (default), On |
+| Overlays | Pause when expanded | `default_pause_media` | On (default), Off |
 | Appearance | Animations | `motion` | Full (default), Reduced, None |
 | Appearance | Edge margin | `overscan` | 0 to 15 %, default 5 % |
 | Appearance | Text size | `text_scale` | 80 % to 150 %, default 100 % |
@@ -112,7 +112,7 @@ know.
 | `cameras` | `[]` | Camera entities (`camera.<name>`) offered as buttons in the TV controls. At most 12. |
 | `default_position` | `"top_right"` | Where a `show` appears when the request has no `position`: `top_right`, `top_left`, `bottom_right`, `bottom_left` or `center`. |
 | `default_duration` | `30` | How many seconds a `show` stays when the request has no `duration`, 0 to 3600; 0 until dismissed. |
-| `default_pause_media` | `false` | Whether a `show` without `pause_media` pauses what is playing when it is shown full screen. |
+| `default_pause_media` | `true` | Whether a `show` without `pause_media` pauses what is playing, and has it let go of the sound output, when it is shown full screen. A file that says `false` keeps what is playing. |
 | `text_scale` | `1.0` | A factor on the text of every overlay, 0.8 to 1.5. A notification or sensor card grows with its text. |
 
 The three `default_` settings apply to `show` only; an experience opened with `open` keeps its

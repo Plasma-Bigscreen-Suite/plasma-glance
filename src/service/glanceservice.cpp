@@ -72,10 +72,14 @@ QJsonObject GlanceService::stateJson() const {
     state.insert(QStringLiteral("capabilities"), QJsonArray::fromStringList(commandNames()));
     state.insert(QStringLiteral("experiences"), m_registry.toJson());
     state.insert(QStringLiteral("interruption"), m_deps.presenter->holdsInterruption());
-    // What this build adds within protocol 1: `key` on expand, minimize and dismiss, and the
-    // OverlayEvent signal with `last_dismissed`.
+    const QString sound = m_deps.presenter->sound();
+    state.insert(QStringLiteral("sound"), sound.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(sound));
+    // What this build adds within protocol 1: `key` on expand, minimize and dismiss, the
+    // OverlayEvent signal with `last_dismissed`, and taking the sound output before a fullscreen
+    // overlay, with `sound`.
     state.insert(QStringLiteral("features"),
-                 QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events")});
+                 QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
+                            QStringLiteral("sound_takeover")});
     state.insert(QStringLiteral("last_dismissed"), m_lastDismissed);
     return state;
 }
@@ -218,6 +222,7 @@ void GlanceService::giveUp(quint64 serial) {
     if (it == m_forwards.end())
         return; // Home Assistant answered in time.
     ShowSpec spec;
+    spec.pauseMedia = m_deps.settings->settings().defaultPauseMedia;
     spec.content.type = QStringLiteral("notification");
     spec.content.title = QStringLiteral("Camera unavailable");
     spec.content.message = it->entities.join(QStringLiteral(", "));
@@ -251,6 +256,7 @@ void GlanceService::cameraRefused(const QString &origin) {
         return;
     m_blockedCards.insert(origin, now);
     ShowSpec spec;
+    spec.pauseMedia = m_deps.settings->settings().defaultPauseMedia;
     spec.content.type = QStringLiteral("notification");
     spec.content.title = QStringLiteral("Camera blocked");
     spec.content.message = QStringLiteral("Open Glance Settings to allow %1.").arg(origin);

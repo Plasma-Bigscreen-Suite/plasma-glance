@@ -1,6 +1,5 @@
 #include "presenter.h"
 
-#include "bridgeclient.h"
 #include "logging.h"
 #include "settingsstore.h"
 
@@ -15,13 +14,16 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
     connect(m_deps.window, &OverlayWindow::backRequested, this, &Presenter::backRequested);
     connect(m_deps.window, &OverlayWindow::lost, this, &Presenter::onLost);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &Presenter::resume);
-    connect(m_deps.bridge, &BridgeClient::presentChanged, this, [this](bool present) {
-        // A bridge that left the bus ended our interruptions itself.
-        if (!present && !m_held.isEmpty()) {
+    connect(m_deps.bridge, &BridgeClient::ownerLost, this, [this] {
+        // A bridge that left the bus forgot our interruptions.
+        if (!m_held.isEmpty()) {
             m_held.clear();
+            m_taken.reset();
             Q_EMIT interruptionChanged();
         }
     });
+    connect(m_deps.bridge, &BridgeClient::reconcileNeeded, this,
+            [this] { m_deps.bridge->reconcile(QSet<QString>(m_held.cbegin(), m_held.cend())); });
 }
 
 void Presenter::reconcile() {
@@ -39,24 +41,18 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
         const Step step = steps.takeFirst();
         const Overlay *overlay = m_engine->active();
         switch (step) {
-        case Step::BeginInterruption:
-            m_deps.bridge->begin(target.interruption,
-                                 QStringLiteral("glance_") + presentationName(target.presentation),
-                                 [this, steps, target, heldBefore](const QString &id) {
-                                     if (!id.isEmpty()) {
-                                         m_held.append(id);
-                                         Q_EMIT interruptionChanged();
-                                     }
-                                     // Something else was asked for meanwhile: plan again from what
-                                     // is on screen, without mapping the outdated target.
-                                     if (visibleOf(*m_engine) != target) {
-                                         finish(m_applied);
-                                         return;
-                                     }
-                                     m_busy = false;
-                                     run(steps, target, heldBefore);
-                                 });
+        case Step::BeginInterruption: {
+            const QString reason = QStringLiteral("glance_") + presentationName(target.presentation);
+            const auto done = [this, steps, from = m_applied, target,
+                               heldBefore](const std::optional<Hold> &hold) {
+                begun(hold, steps, from, target, heldBefore);
+            };
+            if (target.interruption == Interruption::Takeover)
+                m_deps.bridge->take(reason, done);
+            else
+                m_deps.bridge->guard(reason, done);
             return;
+        }
         case Step::LoadContent:
             m_provider = m_deps.providers->create(overlay->spec, m_deps.context, this);
             connect(m_provider, &ContentProvider::sourcesExpired, this,
@@ -81,30 +77,48 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             logSurface(target.focused());
             break;
         case Step::UnloadContent:
-            m_deps.window->clearContent();
-            if (m_provider) {
-                m_provider->stop();
-                m_provider->deleteLater();
-            }
-            m_provider = nullptr;
+            unload();
             break;
         case Step::EndInterruption:
-            for (const QString &id : heldBefore)
-                m_held.removeAll(id);
-            endNow(heldBefore);
+            endHeld(heldBefore);
             break;
         }
     }
     finish(target);
 }
 
-void Presenter::finish(const Visible &applied) {
-    m_applied = applied;
+void Presenter::begun(const std::optional<Hold> &hold, QList<Step> steps, const Visible &from,
+                      const Visible &target, const QStringList &heldBefore) {
     m_busy = false;
-    // Interruptions are held only while a surface has the keyboard.
-    if (!m_applied.focused() && !m_held.isEmpty()) {
-        endNow(std::exchange(m_held, {}));
+    if (hold) {
+        m_held.append(hold->id);
+        if (target.interruption == Interruption::Takeover)
+            m_taken = hold;
+        Q_EMIT interruptionChanged();
+    } else {
+        // Nothing covers what was held before: a guard stays for as long as the surface has the
+        // keyboard.
+        steps.removeAll(Step::EndInterruption);
     }
+    if (m_engine && m_applied == from && visibleOf(*m_engine) == target) {
+        run(steps, target, heldBefore);
+        return;
+    }
+    // Something else was asked for meanwhile, or the surface was lost: plan again from what is on
+    // screen, without mapping the outdated target. What was begun counts, so it is not begun twice.
+    m_applied.interruption = target.interruption;
+    if (hold)
+        endHeld(heldBefore);
+    reconcile();
+}
+
+void Presenter::finish(const Visible &applied) {
+    // A takeover goes on under a surface that only needs a guard.
+    const bool taken = m_applied.interruption == Interruption::Takeover;
+    m_applied = applied;
+    if (taken && m_applied.interruption == Interruption::Guard)
+        m_applied.interruption = Interruption::Takeover;
+    m_busy = false;
     reconcile();
 }
 
@@ -164,31 +178,70 @@ void Presenter::logSurface(bool exclusive) const {
     qCInfo(lcSurface) << (exclusive ? "surface exclusive" : "surface passive");
 }
 
-void Presenter::endNow(const QStringList &ids) {
-    if (ids.isEmpty())
-        return;
-    Q_EMIT interruptionChanged();
+QString Presenter::sound() const {
+    if (!m_taken)
+        return {};
+    if (m_taken->output == Hold::Unknown)
+        return QStringLiteral("unknown");
+    return m_taken->output == Hold::Free ? QStringLiteral("free") : QStringLiteral("busy");
+}
+
+void Presenter::endHeld(const QStringList &ids) {
     // Contracts, section 5: End as soon as no surface has the keyboard, so a player that paused on
     // focus loss is free again, and before any later Begin. Never deferred: a deferred End can
     // arrive after the next Begin, or be lost when the service stops.
-    for (const QString &id : ids)
-        m_deps.bridge->end(id);
+    for (const QString &id : ids) {
+        // One that a bridge which left the bus forgot is not held any more.
+        if (!m_held.removeOne(id))
+            continue;
+        if (m_taken && m_taken->id == id)
+            m_taken.reset();
+        Q_EMIT interruptionChanged();
+        ++m_ending;
+        m_deps.bridge->end(id, [this] {
+            if (--m_ending == 0 && m_quit)
+                m_quit();
+        });
+    }
 }
 
-void Presenter::onLost() {
-    if (!m_applied.shown())
-        return;
-    qCInfo(lcSurface) << "surface lost; showing it again when an output is back";
-    m_mapped = false;
-    m_suspended = true;
+void Presenter::unload() {
     m_deps.window->clearContent();
     if (m_provider) {
         m_provider->stop();
         m_provider->deleteLater();
     }
     m_provider = nullptr;
-    finish(Visible());
+}
+
+void Presenter::clear() {
+    m_mapped = false;
+    unload();
+    m_applied = Visible();
+    // A copy: endHeld() takes them out of the list.
+    endHeld(QStringList(m_held));
+}
+
+void Presenter::onLost() {
+    if (!m_applied.shown())
+        return;
+    qCInfo(lcSurface) << "surface lost; showing it again when an output is back";
+    m_suspended = true;
+    clear();
     QTimer::singleShot(m_deps.lostRetryMs, this, &Presenter::resume);
+}
+
+void Presenter::shutdown(std::function<void()> done) {
+    m_engine = nullptr;
+    if (m_applied.shown()) {
+        m_deps.window->hide();
+        qCInfo(lcSurface) << "surface unmapped";
+    }
+    clear();
+    if (m_ending == 0)
+        done();
+    else
+        m_quit = std::move(done);
 }
 
 void Presenter::resume() {

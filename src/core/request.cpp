@@ -431,6 +431,12 @@ void checkPresentation(Fields &fields, const ShowSpec &spec, const ParseContext 
         fields.invalid(QStringLiteral("presentation"), QStringLiteral("is not supported by this experience"));
 }
 
+// The quick menu takes the keyboard only: what plays goes on.
+bool neverInterrupts(const ParseContext &context, const ShowSpec &spec) {
+    const ExperienceInfo *info = context.registry->find(spec.content.experience);
+    return info && info->interruption == QLatin1String("never");
+}
+
 std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Request *request) {
     ShowSpec &spec = request->show;
     const QJsonObject content = fields.object(QStringLiteral("content"), true);
@@ -444,7 +450,6 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     const bool ownShape = text || spec.content.type == QLatin1String("camera");
     spec.position = context.defaultPosition;
     spec.duration = context.defaultDuration;
-    spec.pauseMedia = context.defaultPauseMedia;
     spec.presentation =
         presentationOf(fields.choice(QStringLiteral("presentation"), kPresentations, kPresentations.first()));
     spec.position = fields.choice(QStringLiteral("position"),
@@ -463,7 +468,8 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.duration = fields.integer(QStringLiteral("duration"), 0, 3600, spec.duration);
     spec.priority = fields.integer(QStringLiteral("priority"), 0, 100, spec.priority);
     spec.muted = fields.boolean(QStringLiteral("muted"), spec.muted);
-    spec.pauseMedia = fields.boolean(QStringLiteral("pause_media"), spec.pauseMedia);
+    spec.pauseMedia = fields.boolean(QStringLiteral("pause_media"), context.defaultPauseMedia) &&
+                      !neverInterrupts(context, spec);
     spec.expandable = fields.boolean(QStringLiteral("expandable"), spec.expandable);
     spec.animation = fields.choice(QStringLiteral("animation"),
                                    {QStringLiteral("fade"), QStringLiteral("slide"), QStringLiteral("none")},
@@ -491,9 +497,9 @@ std::optional<Error> parseOpen(Fields &fields, const ParseContext &context, Requ
         spec.aspect = QStringLiteral("auto");
     spec.duration = 0;
     spec.muted = info->audio != QLatin1String("on");
-    spec.pauseMedia =
-        fields.boolean(QStringLiteral("pause_media"), info->interruption == QLatin1String("optional_on"));
-    if (spec.pauseMedia && info->interruption == QLatin1String("never"))
+    const bool never = neverInterrupts(context, spec);
+    spec.pauseMedia = fields.boolean(QStringLiteral("pause_media"), !never);
+    if (spec.pauseMedia && never)
         fields.invalid(QStringLiteral("pause_media"), QStringLiteral("is not available for this experience"));
     checkPresentation(fields, spec, context);
     fields.finish();

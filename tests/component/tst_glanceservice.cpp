@@ -84,7 +84,9 @@ private Q_SLOTS:
         QCOMPARE(state.value(QStringLiteral("experiences")).toArray().size(), 7);
         QCOMPARE(state.value(QStringLiteral("interruption")).toBool(), false);
         QCOMPARE(state.value(QStringLiteral("features")).toArray(),
-                 (QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events")}));
+                 (QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
+                             QStringLiteral("sound_takeover")}));
+        QVERIFY(state.contains(QStringLiteral("sound")) && state.value(QStringLiteral("sound")).isNull());
         QVERIFY(state.value(QStringLiteral("last_dismissed")).isNull());
         QCOMPARE(h.service->stateJson(), state);
     }

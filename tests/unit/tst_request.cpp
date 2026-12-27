@@ -193,7 +193,7 @@ private Q_SLOTS:
         QCOMPARE(spec.duration, 30);
         QCOMPARE(spec.priority, 50);
         QVERIFY(spec.muted);
-        QVERIFY(!spec.pauseMedia);
+        QVERIFY(spec.pauseMedia);
         QVERIFY(spec.expandable);
         QCOMPARE(spec.animation, QStringLiteral("fade"));
         QVERIFY(!result.request.needsResolve);
@@ -266,21 +266,21 @@ private Q_SLOTS:
         ParseContext context{{kHa}, &m_registry};
         context.defaultPosition = QStringLiteral("bottom_left");
         context.defaultDuration = 0;
-        context.defaultPauseMedia = true;
+        context.defaultPauseMedia = false;
         ParseResult result = parseRequest(json(show(cameraContent())), context);
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.position, QStringLiteral("bottom_left"));
         QCOMPARE(result.request.show.duration, 0);
-        QVERIFY(result.request.show.pauseMedia);
+        QVERIFY(!result.request.show.pauseMedia);
         // What the request says wins.
         result =
             parseRequest(json(show(cameraContent(), {{QStringLiteral("position"), QStringLiteral("center")},
                                                      {QStringLiteral("duration"), 5},
-                                                     {QStringLiteral("pause_media"), false}})),
+                                                     {QStringLiteral("pause_media"), true}})),
                          context);
         QCOMPARE(result.request.show.position, QStringLiteral("center"));
         QCOMPARE(result.request.show.duration, 5);
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         // An experience keeps its own placement and policy.
         result = parseRequest(json(open(QStringLiteral("tv-controls"))), context);
         QVERIFY(!result.error);
@@ -641,14 +641,14 @@ private Q_SLOTS:
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.type, QStringLiteral("camera"));
         QCOMPARE(result.request.show.content.title, QStringLiteral("Front door"));
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         QVERIFY(result.request.show.muted);
 
         result = parse(open(QStringLiteral("camera"),
                             QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.a")}},
-                            {{QStringLiteral("pause_media"), true}}));
+                            {{QStringLiteral("pause_media"), false}}));
         QVERIFY(!result.error);
-        QVERIFY(result.request.show.pauseMedia);
+        QVERIFY(!result.request.show.pauseMedia);
         QVERIFY(result.request.needsResolve);
 
         result = parse(open(QStringLiteral("video"),
@@ -736,7 +736,7 @@ private Q_SLOTS:
         QCOMPARE(content.timerDuration, 300);
         QCOMPARE(content.title, QString());
         QCOMPARE(result.request.show.presentation, Presentation::Fullscreen);
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         QCOMPARE(result.request.show.duration, 0);
 
         result = parse(open(QStringLiteral("timer"),
@@ -818,8 +818,6 @@ private Q_SLOTS:
             << timer(timerParams({{QStringLiteral("title"), QStringLiteral("x")}}));
         QTest::newRow("timer passive") << open(QStringLiteral("timer"), timerParams(),
                                                {{QStringLiteral("presentation"), QStringLiteral("passive")}});
-        QTest::newRow("timer pause media")
-            << open(QStringLiteral("timer"), timerParams(), {{QStringLiteral("pause_media"), true}});
 
         QTest::newRow("weather no params") << open(QStringLiteral("weather"));
         QTest::newRow("weather no current") << weather({{QStringLiteral("title"), QStringLiteral("x")}});
@@ -980,7 +978,7 @@ private Q_SLOTS:
                                               {QStringLiteral("margin"), 10},
                                               {QStringLiteral("priority"), 70}});
         QTest::newRow("open camera") << open(QStringLiteral("camera"), withSources,
-                                             {{QStringLiteral("pause_media"), true}});
+                                             {{QStringLiteral("pause_media"), false}});
         QTest::newRow("open cameras")
             << open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), grid}});
     }

@@ -67,7 +67,6 @@ int main(int argc, char **argv) {
         return 3;
     }
     UnixSignals signals_;
-    QObject::connect(&signals_, &UnixSignals::quitRequested, &app, &QCoreApplication::quit);
 
     SettingsStore settings(SettingsStore::defaultDirectory());
     LockMonitor lock(bus);
@@ -102,6 +101,8 @@ int main(int argc, char **argv) {
                           QStringLiteral(GLANCE_VERSION),
                           QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16)});
     service = &glance;
+    QObject::connect(&signals_, &UnixSignals::quitRequested, &presenter,
+                     [&presenter] { presenter.shutdown(&QCoreApplication::quit); });
     new DBusAdaptor(&glance, bus, QStringLiteral(GLANCE_VERSION));
     UpdateTimer updates(bus, 5000,
                         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +

@@ -64,17 +64,34 @@ std::optional<QJsonObject> statusOnce(BridgeClient &client) {
     return result;
 }
 
-QString beginOnce(BridgeClient &client, glance::Interruption kind) {
-    QString result;
+using Hold = glance::Hold;
+
+std::optional<Hold> takeOnce(BridgeClient &client) {
+    std::optional<Hold> result;
     bool done = false;
-    client.begin(kind, QStringLiteral("test"), [&](const QString &id) {
-        result = id;
+    client.take(QStringLiteral("test"), [&](std::optional<Hold> hold) {
+        result = hold;
         done = true;
     });
     if (!QTest::qWaitFor([&] { return done; }, 10000))
-        qFatal("begin never answered");
+        qFatal("take never answered");
     return result;
 }
+
+std::optional<Hold> guardOnce(BridgeClient &client) {
+    std::optional<Hold> result;
+    bool done = false;
+    client.guard(QStringLiteral("test"), [&](std::optional<Hold> hold) {
+        result = hold;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("guard never answered");
+    return result;
+}
+
+const QString kAll = QStringLiteral(R"(test {"release_audio":true,"resume":true})");
+const QString kReleaseOnly = QStringLiteral(R"(test {"release_audio":true})");
 
 void write(const QString &path, const QByteArray &bytes) {
     QFile file(path);
@@ -110,11 +127,15 @@ private Q_SLOTS:
         QVERIFY(!client.present());
         QVERIFY(!client.isBridge(QString()));
         QVERIFY(!client.isBridge(QStringLiteral(":1.1")));
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+        QVERIFY(!takeOnce(client));
+        QVERIFY(!guardOnce(client));
         QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
         QCOMPARE(controlOnce(client, {})->code, ErrorCode::Unavailable);
         QVERIFY(!statusOnce(client));
-        client.end(QStringLiteral("x")); // goes nowhere and does not fail
+        // Goes nowhere and does not fail.
+        bool ended = false;
+        client.end(QStringLiteral("x"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
     }
 
     void bridgeComesAndGoes() {
@@ -176,25 +197,187 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         BridgeClient client(QDBusConnection::sessionBus(), 1500);
         QTRY_VERIFY(client.present());
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QStringLiteral("i1"));
-        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QStringLiteral("i2"));
+        const auto taken = takeOnce(client);
+        QVERIFY(taken);
+        QCOMPARE(taken->id, QStringLiteral("i1"));
+        QVERIFY(taken->options);
+        const auto guarded = guardOnce(client);
+        QVERIFY(guarded);
+        QCOMPARE(guarded->id, QStringLiteral("i2"));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
         QCOMPARE(calls(), (QStringList{QStringLiteral("bridge.Begin"), QStringLiteral("bridge.Guard")}));
-        client.end(QStringLiteral("i1"));
-        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        bool ended = false;
+        client.end(QStringLiteral("i1"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        // Nobody has to wait for an End.
+        client.end(QStringLiteral("i2"), {});
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
+    void outputFromThePlayers_data() {
+        QTest::addColumn<QJsonArray>("released");
+        QTest::addColumn<int>("output");
+        const QJsonValue null(QJsonValue::Null);
+        QTest::newRow("nothing plays") << QJsonArray() << int(Hold::Free);
+        QTest::newRow("closed") << QJsonArray{true, true} << int(Hold::Free);
+        QTest::newRow("not confirmed") << QJsonArray{true, null, false} << int(Hold::Busy);
+        QTest::newRow("cannot tell") << QJsonArray{true, null} << int(Hold::Unknown);
+    }
+
+    void outputFromThePlayers() {
+        QFETCH(QJsonArray, released);
+        QFETCH(int, output);
+        FakeBridge bridge;
+        bridge.released = released;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        const auto hold = takeOnce(client);
+        QVERIFY(hold);
+        QCOMPARE(int(hold->output), output);
+    }
+
+    void olderBridges() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        // Bridge 0.14: once more without `resume`.
+        bridge.noResume = true;
+        bridge.released = {true};
+        auto hold = takeOnce(client);
+        QVERIFY(hold && hold->options);
+        QCOMPARE(int(hold->output), int(Hold::Free));
+        QCOMPARE(bridge.begins, (QStringList{kAll, kReleaseOnly}));
+        // Bridge 0.13: the plain Begin, which confirms nothing.
+        bridge.begins.clear();
+        bridge.noOptions = true;
+        hold = takeOnce(client);
+        QVERIFY(hold && !hold->options);
+        QCOMPARE(hold->id, QStringLiteral("i2"));
+        QCOMPARE(int(hold->output), int(Hold::Unknown));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
+        QCOMPARE(unsettled.size(), 0);
+        // InvalidArgs is answered with one more try, not with a third.
+        bridge.begins.clear();
+        bridge.beginError = QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs");
+        QVERIFY(!takeOnce(client));
+        QCOMPARE(bridge.begins, (QStringList{kAll, kReleaseOnly}));
+        // Nothing else is tried again.
+        bridge.begins.clear();
         bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.UnknownOwner");
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+        QVERIFY(!takeOnce(client));
+        QCOMPARE(bridge.begins, QStringList{kAll});
+        QCOMPARE(unsettled.size(), 2);
     }
 
     void beginTimesOut() {
         FakeBridge bridge;
         bridge.silentBegin = true;
         QVERIFY(bridge.start());
-        BridgeClient client(QDBusConnection::sessionBus(), 200);
+        BridgeClient client(QDBusConnection::sessionBus(), 200, 1200);
         QTRY_VERIFY(client.present());
         QElapsedTimer timer;
         timer.start();
-        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QString());
-        QVERIFY(timer.elapsed() < 2000);
+        QVERIFY(!guardOnce(client));
+        QVERIFY(timer.elapsed() >= 190 && timer.elapsed() < 1100);
+        timer.restart();
+        QVERIFY(!takeOnce(client));
+        QVERIFY(timer.elapsed() >= 1150 && timer.elapsed() < 4000);
+    }
+
+    // An answer without a usable id: something may have begun, so the bridge is asked.
+    void answersThatAreNotUnderstood() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        for (const QString &reply : {QStringLiteral("not json"), QStringLiteral("{}")}) {
+            bridge.beginReply = reply;
+            QVERIFY(!takeOnce(client));
+        }
+        QCOMPARE(unsettled.size(), 2);
+    }
+
+    void reconcileEndsOnlyOurOwnUnknownOnes() {
+        FakeBridge bridge;
+        const auto entry = [](const QString &id, const QString &owner) {
+            return QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("owner"), owner}};
+        };
+        bridge.active = {entry(QStringLiteral("held"), QStringLiteral("glance")),
+                         entry(QStringLiteral("lost"), QStringLiteral("glance")),
+                         entry(QStringLiteral("cast"), QStringLiteral("cast"))};
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        client.reconcile({QStringLiteral("held")});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("lost")});
+        // One that is being ended already is not ended again.
+        bridge.silentEnd = true;
+        client.end(QStringLiteral("going"), {});
+        bridge.listReply = QStringLiteral(
+            R"([{"id":"going","owner":"glance"},{"id":"cast","owner":"cast"},{"owner":"glance"},7])");
+        client.reconcile({QStringLiteral("held")});
+        QTRY_COMPARE(calls().count(QStringLiteral("bridge.List")), 2);
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, (QStringList{QStringLiteral("lost"), QStringLiteral("going")}));
+    }
+
+    // An interruption that begins while List is on its way is not taken for a lost one.
+    void reconcileStartsOverWhenSomethingBegan() {
+        FakeBridge bridge;
+        bridge.active = {QJsonObject{{QStringLiteral("id"), QStringLiteral("lost")},
+                                     {QStringLiteral("owner"), QStringLiteral("glance")}}};
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        client.reconcile({});
+        const auto hold = guardOnce(client);
+        QVERIFY(hold);
+        QTRY_COMPARE(unsettled.size(), 1);
+        QVERIFY(bridge.ended.isEmpty());
+        client.reconcile({hold->id});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("lost")});
+    }
+
+    // The late answer of one call arrives while another waits for its own: List is asked only once
+    // that id is known too.
+    void reconcileWaitsForTheBeginInFlight() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 5000, 200);
+        QTRY_VERIFY(client.present());
+        QVERIFY(!takeOnce(client));
+        QString second;
+        connect(&client, &BridgeClient::reconcileNeeded, &client, [&] {
+            QVERIFY(!second.isEmpty());
+            client.reconcile({second});
+        });
+        client.guard(QStringLiteral("test"), [&](std::optional<Hold> hold) { second = hold->id; });
+        QTRY_COMPARE(bridge.pending(), 2);
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(second, QStringLiteral("i2"));
+    }
+
+    // List failed: asked again after the next interruption that begins.
+    void reconcileAgainAfterAFailure() {
+        BridgeInterfaces interfaces;
+        interfaces.interruptions = false;
+        FakeBridge bridge(interfaces);
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        client.reconcile({});
+        QTest::qWait(100);
+        QCOMPARE(unsettled.size(), 0);
+        QVERIFY(!guardOnce(client));
+        QCOMPARE(unsettled.size(), 1);
     }
 
     void forwardEnvelopes() {

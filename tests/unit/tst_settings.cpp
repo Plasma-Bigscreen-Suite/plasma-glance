@@ -71,13 +71,13 @@ private Q_SLOTS:
         Settings settings = parseSettings("{}");
         QCOMPARE(settings.defaultPosition, QStringLiteral("top_right"));
         QCOMPARE(settings.defaultDuration, 30);
-        QVERIFY(!settings.defaultPauseMedia);
+        QVERIFY(settings.defaultPauseMedia);
         QCOMPARE(settings.textScale, 1.0);
         settings = parseSettings(R"({"default_position": "bottom_left", "default_duration": 0,
-                                     "default_pause_media": true, "text_scale": 1.25})");
+                                     "default_pause_media": false, "text_scale": 1.25})");
         QCOMPARE(settings.defaultPosition, QStringLiteral("bottom_left"));
         QCOMPARE(settings.defaultDuration, 0);
-        QVERIFY(settings.defaultPauseMedia);
+        QVERIFY(!settings.defaultPauseMedia);
         QCOMPARE(settings.textScale, 1.25);
         QVERIFY(settings.warnings.isEmpty());
         // Wrong values keep the default, each with a warning; a boolean is never a number.
@@ -85,7 +85,7 @@ private Q_SLOTS:
                                      "default_pause_media": "yes", "text_scale": 2})");
         QCOMPARE(settings.defaultPosition, QStringLiteral("top_right"));
         QCOMPARE(settings.defaultDuration, 30);
-        QVERIFY(!settings.defaultPauseMedia);
+        QVERIFY(settings.defaultPauseMedia);
         QCOMPARE(settings.textScale, 1.0);
         QCOMPARE(settings.warnings.size(), 4);
         settings = parseSettings(R"({"default_duration": true, "text_scale": 0.7})");
@@ -114,7 +114,7 @@ private Q_SLOTS:
         settings.cameras = {QStringLiteral("camera.door")};
         settings.defaultPosition = QStringLiteral("center");
         settings.defaultDuration = 120;
-        settings.defaultPauseMedia = true;
+        settings.defaultPauseMedia = false;
         settings.textScale = 1.5;
         settings.warnings = {QStringLiteral("left out")};
         const QJsonObject json = settingsToJson(settings);

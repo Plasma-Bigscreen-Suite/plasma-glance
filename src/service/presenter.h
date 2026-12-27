@@ -3,6 +3,7 @@
 // are coalesced: when a transition ends it plans again from what is really on screen.
 #pragma once
 
+#include "bridgeclient.h"
 #include "overlaywindow.h"
 #include "provider.h"
 #include "surface.h"
@@ -13,9 +14,10 @@
 #include <QPointer>
 #include <QStringList>
 
+#include <functional>
+
 namespace glance {
 
-class BridgeClient;
 class SettingsStore;
 
 // Picture sizes of this many cameras are remembered (in memory only), so a camera's next overlay
@@ -48,6 +50,12 @@ public:
     // Call after anything that may have changed the engine.
     void reconcile();
     bool holdsInterruption() const { return !m_held.isEmpty(); }
+    // Whether the sound output is free for what is on screen: "free", "busy" or "unknown" while the
+    // sound was taken, empty otherwise.
+    QString sound() const;
+    // The service quits: takes the surface off the screen and ends what is held. `done` is called once
+    // the bridge answered every End (or did not in time).
+    void shutdown(std::function<void()> done);
     const Visible &applied() const { return m_applied; }
     ContentProvider *provider() const { return m_provider; }
 
@@ -63,15 +71,22 @@ Q_SIGNALS:
 private:
     // `heldBefore`: the interruptions held when the transition began; EndInterruption ends these.
     void run(QList<Step> steps, const Visible &target, QStringList heldBefore);
+    // The bridge answered, or did not in time: the rest of the transition, unless the plan is stale.
+    void begun(const std::optional<Hold> &hold, QList<Step> steps, const Visible &from, const Visible &target,
+               const QStringList &heldBefore);
     void finish(const Visible &applied);
+    void unload();
+    // Nothing is on screen any more: unloads the content, then ends what is held.
+    void clear();
     void configure(const Overlay &overlay, Presentation presentation);
     // The placement of `spec` on the screen now, with the picture size its content reports.
     Placement placementOf(const ShowSpec &spec, Presentation presentation);
     // The camera's picture size became known or changed: the card takes its shape.
     void refit();
     void logSurface(bool exclusive) const;
-    // Ends the interruptions at once: the surface has already given the keyboard back.
-    void endNow(const QStringList &ids);
+    // Ends those of `ids` that are held, at once: the surface has already given the keyboard back, or
+    // another interruption covers it.
+    void endHeld(const QStringList &ids);
     void onLost();
     void resume();
 
@@ -83,7 +98,12 @@ private:
     bool m_mapped = false;
     // The window was lost with its output; nothing is shown until an output is back.
     bool m_suspended = false;
+    // The ids held; `m_taken` is the one of them that took the sound output.
     QStringList m_held;
+    std::optional<Hold> m_taken;
+    // Ends the bridge has not answered, and who waits for them.
+    int m_ending = 0;
+    std::function<void()> m_quit;
     QPointer<ContentProvider> m_provider;
     // What the surface was last configured for.
     QPointer<ContentProvider> m_placedFor;

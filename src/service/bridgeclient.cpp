@@ -5,9 +5,13 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QTimer>
 #include <QUuid>
 #include <QXmlStreamReader>
+
+#include <memory>
 
 namespace glance {
 
@@ -23,6 +27,29 @@ Error callError(const QDBusMessage &reply) {
         name == QLatin1String("org.freedesktop.DBus.Error.UnknownObject"))
         return {ErrorCode::Unsupported, QStringLiteral("this version of Bigscreen Bridge cannot do that")};
     return {ErrorCode::Unavailable, QStringLiteral("Bigscreen Bridge is not running")};
+}
+
+constexpr auto kInterruptions = "org.bigscreen.Bridge.Interruptions";
+const QString kOwner = QStringLiteral("glance");
+const QString kUnknownMethod = QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod");
+const QString kInvalidArgs = QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs");
+
+bool isError(const QDBusMessage &reply) {
+    return reply.type() != QDBusMessage::ReplyMessage;
+}
+
+// What a Begin with options answered: its id, and whether the players let go of the sound output.
+Hold holdFromJson(const QString &text) {
+    const QJsonObject result = QJsonDocument::fromJson(text.toUtf8()).object();
+    Hold hold{result.value(QStringLiteral("interruption_id")).toString(), true, Hold::Free};
+    for (const QJsonValue &player : result.value(QStringLiteral("players")).toArray()) {
+        const QJsonValue released = player.toObject().value(QStringLiteral("released"));
+        if (!released.isBool())
+            hold.output = hold.output == Hold::Busy ? Hold::Busy : Hold::Unknown;
+        else if (!released.toBool())
+            hold.output = Hold::Busy;
+    }
+    return hold;
 }
 
 } // namespace
@@ -47,8 +74,8 @@ BridgeFeatures featuresFromIntrospection(const QString &xml) {
     return features;
 }
 
-BridgeClient::BridgeClient(const QDBusConnection &bus, int timeoutMs, QObject *parent)
-    : QObject(parent), m_bus(bus), m_timeoutMs(timeoutMs) {
+BridgeClient::BridgeClient(const QDBusConnection &bus, int timeoutMs, int takeTimeoutMs, QObject *parent)
+    : QObject(parent), m_bus(bus), m_timeoutMs(timeoutMs), m_takeTimeoutMs(takeTimeoutMs) {
     const QString service = QLatin1String(kBridgeService);
     m_watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
@@ -73,6 +100,10 @@ BridgeClient::BridgeClient(const QDBusConnection &bus, int timeoutMs, QObject *p
 void BridgeClient::setOwner(const QString &owner) {
     const bool was = present();
     m_owner = owner;
+    if (was) {
+        m_unsettled = false;
+        Q_EMIT ownerLost();
+    }
     qCInfo(lcBridge) << "Bigscreen Bridge" << (owner.isEmpty() ? "left the bus" : "is on the bus");
     // A new owner (also one that replaced the old without a gap) may be another version.
     if (present()) {
@@ -111,42 +142,138 @@ bool BridgeClient::isBridge(const QString &sender) const {
 
 void BridgeClient::call(const char *interface, const char *method, const QVariantList &arguments,
                         std::function<void(const QDBusMessage &reply)> done) {
+    callFor(m_timeoutMs, interface, method, arguments, std::move(done));
+}
+
+void BridgeClient::callFor(int timeoutMs, const char *interface, const char *method,
+                           const QVariantList &arguments,
+                           std::function<void(const QDBusMessage &reply)> done) {
     QDBusMessage message =
         QDBusMessage::createMethodCall(QLatin1String(kBridgeService), QLatin1String(kBridgePath),
                                        QLatin1String(interface), QLatin1String(method));
     // The bridge is a systemd service, not D-Bus activated: never start anything.
     message.setAutoStartService(false);
     message.setArguments(arguments);
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, m_timeoutMs), this);
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, timeoutMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *pending) {
         pending->deleteLater();
         done(pending->reply());
     });
 }
 
-void BridgeClient::begin(Interruption kind, const QString &reason,
-                         std::function<void(const QString &id)> done) {
-    const char *method = kind == Interruption::Pause ? "Begin" : "Guard";
-    call("org.bigscreen.Bridge.Interruptions", method, {QStringLiteral("glance"), reason},
-         [done, method](const QDBusMessage &reply) {
-             if (reply.type() != QDBusMessage::ReplyMessage) {
-                 qCInfo(lcBridge) << "no media interruption:" << method << reply.errorName();
-                 done(QString());
-                 return;
-             }
-             qCInfo(lcBridge) << "media interruption begun:" << method;
-             done(reply.arguments().value(0).toString());
-         });
+void BridgeClient::begin(int timeoutMs, const char *method, const QVariantList &arguments,
+                         std::function<void(const QDBusMessage &reply)> done) {
+    ++m_begun;
+    ++m_waiting;
+    const auto answer = [this, method, done](const QDBusMessage &reply) {
+        if (!isError(reply))
+            qCInfo(lcBridge) << "media interruption begun:" << method;
+        --m_waiting;
+        done(reply);
+        settle();
+    };
+    const auto deadline = std::make_shared<QTimer>();
+    deadline->setSingleShot(true);
+    deadline->setTimerType(Qt::PreciseTimer);
+    connect(deadline.get(), &QTimer::timeout, this, [answer] {
+        answer(QDBusMessage::createError(QDBusError::NoReply, QStringLiteral("not answered in time")));
+    });
+    deadline->start(timeoutMs);
+    callFor(timeoutMs + kLateReplyMs, kInterruptions, method, arguments,
+            [this, answer, deadline](const QDBusMessage &reply) {
+                if (deadline->isActive()) {
+                    deadline->stop();
+                    answer(reply);
+                    return;
+                }
+                qCInfo(lcBridge) << "a media interruption was answered too late";
+                m_unsettled = present();
+                settle();
+            });
 }
 
-void BridgeClient::end(const QString &id) {
-    QDBusMessage message = QDBusMessage::createMethodCall(
-        QLatin1String(kBridgeService), QLatin1String(kBridgePath),
-        QStringLiteral("org.bigscreen.Bridge.Interruptions"), QStringLiteral("End"));
-    message.setAutoStartService(false);
-    message << id;
-    m_bus.send(message);
+std::nullopt_t BridgeClient::failed(const QDBusMessage &reply) {
+    qCInfo(lcBridge) << "no media interruption:" << reply.errorName();
+    // A call that ran out of time may still begin: that is looked up when its answer comes.
+    if (present() && reply.errorName() != QDBusError::errorString(QDBusError::NoReply) &&
+        reply.errorName() != kUnknownMethod)
+        m_unsettled = true;
+    return std::nullopt;
+}
+
+std::optional<Hold> BridgeClient::plainHold(const QDBusMessage &reply) {
+    const Hold hold{reply.arguments().value(0).toString()};
+    if (isError(reply) || hold.id.isEmpty())
+        return failed(reply);
+    return hold;
+}
+
+void BridgeClient::take(const QString &reason, std::function<void(std::optional<Hold>)> done) {
+    const auto withOptions = [this, done](const QDBusMessage &reply) {
+        const Hold hold = holdFromJson(reply.arguments().value(0).toString());
+        done(isError(reply) || hold.id.isEmpty() ? failed(reply) : std::optional(hold));
+    };
+    begin(m_takeTimeoutMs, "Begin",
+          {kOwner, reason, QStringLiteral(R"({"release_audio":true,"resume":true})")},
+          [this, reason, done, withOptions](const QDBusMessage &reply) {
+              if (reply.errorName() == kUnknownMethod)
+                  begin(m_timeoutMs, "Begin", {kOwner, reason},
+                        [this, done](const QDBusMessage &plain) { done(plainHold(plain)); });
+              else if (reply.errorName() == kInvalidArgs)
+                  begin(m_takeTimeoutMs, "Begin",
+                        {kOwner, reason, QStringLiteral(R"({"release_audio":true})")}, withOptions);
+              else
+                  withOptions(reply);
+          });
+}
+
+void BridgeClient::guard(const QString &reason, std::function<void(std::optional<Hold>)> done) {
+    begin(m_timeoutMs, "Guard", {kOwner, reason},
+          [this, done](const QDBusMessage &reply) { done(plainHold(reply)); });
+}
+
+void BridgeClient::end(const QString &id, std::function<void()> done) {
+    m_ending.insert(id);
     qCInfo(lcBridge) << "media interruption ended";
+    callFor(kEndTimeoutMs, kInterruptions, "End", {id}, [this, id, done](const QDBusMessage &reply) {
+        m_ending.remove(id);
+        if (isError(reply))
+            qCWarning(lcBridge) << "the bridge did not confirm the end:" << reply.errorName();
+        if (done)
+            done();
+    });
+}
+
+void BridgeClient::settle() {
+    if (!m_unsettled || m_waiting > 0)
+        return;
+    m_unsettled = false;
+    Q_EMIT reconcileNeeded();
+}
+
+void BridgeClient::reconcile(const QSet<QString> &held) {
+    call(kInterruptions, "List", {}, [this, held, begun = m_begun](const QDBusMessage &reply) {
+        if (isError(reply)) {
+            // Tried again after the next Begin or Guard.
+            qCInfo(lcBridge) << "what the bridge holds is not known:" << reply.errorName();
+            m_unsettled = present();
+            return;
+        }
+        // The list may show an interruption that began since, whose id `held` cannot have.
+        if (m_begun != begun) {
+            m_unsettled = true;
+            settle();
+            return;
+        }
+        const QByteArray list = reply.arguments().value(0).toString().toUtf8();
+        for (const QJsonValue &value : QJsonDocument::fromJson(list).array()) {
+            const QJsonObject entry = value.toObject();
+            const QString id = entry.value(QStringLiteral("id")).toString();
+            if (entry.value(QStringLiteral("owner")) == kOwner && !id.isEmpty() && !held.contains(id) &&
+                !m_ending.contains(id))
+                end(id, {});
+        }
+    });
 }
 
 void BridgeClient::forward(const QJsonObject &request, std::function<void(std::optional<Error>)> done) {

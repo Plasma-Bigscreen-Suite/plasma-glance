@@ -194,8 +194,8 @@ private Q_SLOTS:
         // A switch: Right is on, Left is off, OK flips.
         f.press(Qt::Key_Down);
         QVERIFY(f.model->hint().contains(
-            QStringLiteral("OK: on/off   Left/Right: off/on   Back: sections   Default: Off")));
-        QCOMPARE(f.value(2), QStringLiteral("Off"));
+            QStringLiteral("OK: on/off   Left/Right: off/on   Back: sections   Default: On")));
+        QCOMPARE(f.value(2), QStringLiteral("On"));
         f.press(Qt::Key_Left);
         QVERIFY(!f.settings().defaultPauseMedia);
         f.press(Qt::Key_Right);

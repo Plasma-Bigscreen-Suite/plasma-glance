@@ -38,12 +38,12 @@ private Q_SLOTS:
         QCOMPARE(video->audio, QStringLiteral("on"));
         QCOMPARE(video->requiredParams, QStringList{QStringLiteral("url")});
         const ExperienceInfo *camera = registry.find(QStringLiteral("camera"));
-        QCOMPARE(camera->interruption, QStringLiteral("optional_off"));
+        QCOMPARE(camera->interruption, QStringLiteral("optional_on"));
         QCOMPARE(camera->audio, QStringLiteral("muted"));
         QCOMPARE(camera->requiredParams, QStringList{QStringLiteral("entity")});
     }
 
-    // Cards for Plasma Assist's expanded answers: focused, never pause media, refused when locked.
+    // Cards for Plasma Assist's expanded answers: focused, without sound of their own, refused when locked.
     void timerAndWeather() {
         const ExperienceRegistry registry;
         const ExperienceInfo *timer = registry.find(QStringLiteral("timer"));
@@ -59,7 +59,7 @@ private Q_SLOTS:
             QCOMPARE(info->presentations,
                      (QStringList{QStringLiteral("interactive"), QStringLiteral("fullscreen")}));
             QVERIFY(info->needsKeyboard);
-            QCOMPARE(info->interruption, QStringLiteral("never"));
+            QCOMPARE(info->interruption, QStringLiteral("optional_on"));
             QCOMPARE(info->audio, QStringLiteral("none"));
             QCOMPARE(info->dismissal, QStringLiteral("back"));
             QVERIFY(info->refusedWhileLocked);
