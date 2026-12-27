@@ -49,7 +49,7 @@ bool number(const QJsonValue &value, double low, double high) {
 }
 
 // Sets one key from its JSON value. What is wrong goes to `warnings`, and a value that is wrong as a
-// whole leaves the setting as it was.
+// whole leaves the setting as it was (except `default_pause_media`, see there).
 void setKey(Settings *settings, const QString &key, const QJsonValue &value, QStringList *warnings) {
     if (key == QLatin1String("trusted_origins")) {
         settings->trustedOrigins.clear();
@@ -91,9 +91,10 @@ void setKey(Settings *settings, const QString &key, const QJsonValue &value, QSt
         else
             warnings->append(key + QStringLiteral(": must be a whole number of seconds from 0 to 3600"));
     } else if (key == QLatin1String("default_pause_media")) {
-        if (value.isBool())
-            settings->defaultPauseMedia = value.toBool();
-        else
+        // Off for a value that is neither, unlike the default: a file that has the key keeps the
+        // meaning it had when Off was the default.
+        settings->defaultPauseMedia = value.toBool(false);
+        if (!value.isBool())
             warnings->append(key + QStringLiteral(": must be true or false"));
     } else if (key == QLatin1String("text_scale")) {
         if (number(value, kMinTextScale, kMaxTextScale))

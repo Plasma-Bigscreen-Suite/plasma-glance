@@ -535,6 +535,52 @@ private Q_SLOTS:
                      {QStringLiteral("trusted_origins"), QJsonArray{QStringLiteral("https://ha.lan:443")}}}));
     }
 
+    // The release before this one reads a file without `default_pause_media` as Off, so the key is never
+    // taken out of the file, and a choice a person made is always written.
+    void settingsSaveKeepsTheMediaChoice_data() {
+        QTest::addColumn<QByteArray>("file");
+        QTest::addColumn<QList<bool>>("choices"); // of the person, one save each
+        QTest::addColumn<QJsonValue>("stored");
+        const QJsonValue none(QJsonValue::Undefined);
+        QTest::newRow("on, another setting saved")
+            << QByteArray(R"({"default_pause_media": true})") << QList<bool>() << QJsonValue(true);
+        QTest::newRow("off, another setting saved")
+            << QByteArray(R"({"default_pause_media": false})") << QList<bool>() << QJsonValue(false);
+        QTest::newRow("absent, another setting saved") << QByteArray("{}") << QList<bool>() << none;
+        QTest::newRow("absent, turned off") << QByteArray("{}") << QList<bool>{false} << QJsonValue(false);
+        QTest::newRow("absent, turned off, then on")
+            << QByteArray("{}") << QList<bool>{false, true} << QJsonValue(true);
+        QTest::newRow("off, turned on")
+            << QByteArray(R"({"default_pause_media": false})") << QList<bool>{true} << QJsonValue(true);
+        // Not a boolean: it meant Off, and is stored as what it means.
+        QTest::newRow("malformed, another setting saved")
+            << QByteArray(R"({"default_pause_media": "yes"})") << QList<bool>() << QJsonValue(false);
+        QTest::newRow("malformed, turned on")
+            << QByteArray(R"({"default_pause_media": "yes"})") << QList<bool>{true} << QJsonValue(true);
+    }
+
+    void settingsSaveKeepsTheMediaChoice() {
+        QFETCH(QByteArray, file);
+        QFETCH(QList<bool>, choices);
+        QFETCH(QJsonValue, stored);
+        QTemporaryDir dir;
+        write(dir.path() + QStringLiteral("/settings.json"), file);
+        glance::SettingsStore store(dir.path());
+        for (const bool choice : std::as_const(choices)) {
+            glance::Settings next = store.settings();
+            next.defaultPauseMedia = choice;
+            QVERIFY(store.save(next));
+        }
+        glance::Settings next = store.settings();
+        next.motion = QStringLiteral("none");
+        QVERIFY(store.save(next));
+        QFile saved(store.path());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject object = QJsonDocument::fromJson(saved.readAll()).object();
+        QCOMPARE(object.value(QStringLiteral("default_pause_media")), stored);
+        QCOMPARE(object.value(QStringLiteral("motion")).toString(), QStringLiteral("none"));
+    }
+
     void settingsSaveWithoutFolder() {
         QTemporaryDir dir;
         write(dir.path() + QStringLiteral("/file"), "x");

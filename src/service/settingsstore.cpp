@@ -13,6 +13,7 @@ namespace glance {
 namespace {
 
 constexpr qint64 kMaxSettingsBytes = 64 * 1024;
+const QString kPauseMedia = QStringLiteral("default_pause_media");
 
 } // namespace
 
@@ -42,7 +43,9 @@ bool SettingsStore::save(const Settings &settings) {
     if (current.open(QIODevice::ReadOnly) && current.size() <= kMaxSettingsBytes)
         object = QJsonDocument::fromJson(current.readAll()).object();
     const QJsonObject values = settingsToJson(settings);
-    const QJsonObject defaults = settingsToJson(Settings());
+    QJsonObject defaults = settingsToJson(Settings());
+    if (object.contains(kPauseMedia) || settings.defaultPauseMedia != m_settings.defaultPauseMedia)
+        defaults.remove(kPauseMedia); // always written
     for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
         if (it.value() == defaults.value(it.key()))
             object.remove(it.key());

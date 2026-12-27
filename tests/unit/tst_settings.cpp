@@ -85,7 +85,8 @@ private Q_SLOTS:
                                      "default_pause_media": "yes", "text_scale": 2})");
         QCOMPARE(settings.defaultPosition, QStringLiteral("top_right"));
         QCOMPARE(settings.defaultDuration, 30);
-        QVERIFY(settings.defaultPauseMedia);
+        // Except this one: a file that has the key means what it always meant, Off unless it says true.
+        QVERIFY(!settings.defaultPauseMedia);
         QCOMPARE(settings.textScale, 1.0);
         QCOMPARE(settings.warnings.size(), 4);
         settings = parseSettings(R"({"default_duration": true, "text_scale": 0.7})");
@@ -155,6 +156,9 @@ private Q_SLOTS:
         QCOMPARE(change.problem, QStringLiteral("colour: not a setting"));
         change = changeSettings(current, {{QStringLiteral("text_scale"), 3}});
         QCOMPARE(change.problem, QStringLiteral("text_scale: must be a number from 0.8 to 1.5"));
+        change = changeSettings(current, {{QStringLiteral("default_pause_media"), 1}});
+        QCOMPARE(change.problem, QStringLiteral("default_pause_media: must be true or false"));
+        QVERIFY(change.settings.defaultPauseMedia);
         QJsonArray tooMany;
         for (int i = 0; i <= kMaxCameras; ++i)
             tooMany.append(QStringLiteral("camera.c%1").arg(i));
