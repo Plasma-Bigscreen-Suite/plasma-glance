@@ -19,6 +19,8 @@ inline constexpr double width = 540;
 inline constexpr double largest = 1.6;
 inline constexpr double margin = 28;
 inline constexpr double spacing = 12;
+// The least length of the bars of a chart, which give way to its numbers.
+inline constexpr double barLeast = 2 * margin;
 inline constexpr double titleText = 32;
 // The title above paragraphs, as in a notification.
 inline constexpr double titleTextLarge = 34;

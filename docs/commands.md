@@ -226,10 +226,11 @@ A `ref` is 22 characters of `A-Z a-z 0-9 _ -`.
 - The bars of a chart are as long as their numbers are large, compared with the largest on the whole card,
   whatever its sign; negative ones have another colour. The numbers are written with at most three
   decimals, very small and very large ones as `1.5e-07` and `1.5e+20`. Neither a digit nor a part of the
-  unit is ever cut off: a number that is too long for its card is written with fewer decimals, then with
-  fewer digits as `-1.235e+11`, until it fits with its unit. Only when even the shortest does not fit is
-  there an ellipsis in the place of the unit. Where two different numbers would look the same, those with
-  an exponent have more digits if there is room.
+  unit is ever cut off. A number that is too long for its card is written with fewer decimals; then all bars
+  of the chart get shorter, so that it keeps three digits, as `-1.23e+11`, and its unit. Only when they are
+  as short as they get does it have fewer digits, and last there is an ellipsis in the place of the unit.
+  Where two different numbers would look the same, those with an exponent have more digits if there is
+  room.
 - The text of a comparison gets somewhat smaller before a word does not fit in its column, and is broken
   only between words.
 - Texts that do not fit are cut with an ellipsis, in a comparison after a whole word unless even the first

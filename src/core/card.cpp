@@ -285,7 +285,7 @@ QString chartNumber(double number) {
     return withDecimals(number, 3);
 }
 
-QStringList chartForms(double number, int digits) {
+QStringList chartForms(double number, int digits, int least) {
     const double size = std::abs(number);
     const bool power = size > 0 && (size < 1e-3 || size >= 1e12);
     QStringList forms;
@@ -297,7 +297,7 @@ QStringList chartForms(double number, int digits) {
         }
     }
     if (power || size >= 1e3) {
-        for (int left = digits; left > 0; --left)
+        for (int left = digits; left >= least; --left)
             forms.append(QString::number(number, 'g', left));
     }
     forms.removeDuplicates();

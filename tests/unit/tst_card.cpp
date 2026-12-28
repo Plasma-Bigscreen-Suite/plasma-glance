@@ -938,6 +938,9 @@ private Q_SLOTS:
         // From more digits on, for numbers that look alike.
         QCOMPARE(glance::chartForms(1.23461e15, 5).first(2),
                  (QStringList{QStringLiteral("1.2346e+15"), QStringLiteral("1.235e+15")}));
+        // Down to three digits.
+        QCOMPARE(glance::chartForms(-1.2346e308, 4, 3),
+                 (QStringList{QStringLiteral("-1.235e+308"), QStringLiteral("-1.23e+308")}));
     }
 
     // Other content in the place of a card: the focus goes on where the same thing is now.

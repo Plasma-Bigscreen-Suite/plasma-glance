@@ -260,7 +260,20 @@ private Q_SLOTS:
                          qPrintable(texts().join(QLatin1Char('|'))));
             const QString far = texts().at(1);
             QVERIFY2(far.endsWith(after) && far.contains(QStringLiteral("e+11")), qPrintable(far));
-            QVERIFY(glance::chartForms(-123456789012.345).contains(far.chopped(after.size())));
+            QVERIFY2(glance::chartForms(-123456789012.345, 4, 3).contains(far.chopped(after.size())),
+                     qPrintable(far));
+            // Both bars have the same length to fill.
+            const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
+            QList<double> tracks;
+            for (const QQuickItem *row : rows->childItems()) {
+                for (const QQuickItem *item : row->childItems()) {
+                    if (item->objectName() == QLatin1String("track"))
+                        tracks.append(item->width());
+                }
+            }
+            QCOMPARE(tracks.size(), 2);
+            QVERIFY(tracks.first() > 0);
+            QCOMPARE(tracks.first(), tracks.last());
             QVERIFY(!changed);
         }
 

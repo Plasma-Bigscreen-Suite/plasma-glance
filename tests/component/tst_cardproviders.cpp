@@ -460,9 +460,11 @@ private Q_SLOTS:
                         }
                     }
                     QCOMPARE(shown, expected);
-                    // An ordinary unit is always there at the usual size of the text.
+                    // An ordinary unit is always there at the usual size of the text, after three digits.
                     if (unit.size() == 3 && scale <= 1)
-                        QVERIFY2(shown.endsWith(after), qPrintable(shown));
+                        QVERIFY2(shown.endsWith(after) &&
+                                     chartForms(numbers.at(i), 4, 3).contains(shown.chopped(after.size())),
+                                 qPrintable(shown));
                 }
                 const double all = metrics.value(QStringLiteral("labelWidth")).toDouble() +
                                    metrics.value(QStringLiteral("barWidth")).toDouble() + room;
@@ -473,6 +475,64 @@ private Q_SLOTS:
                             .contains(QStringLiteral(": -123456789012.345")));
             }
         }
+    }
+
+    // A bar gives up length before its number goes below three digits, and all bars of a chart do so
+    // together; only at their least length does the number get shorter, and then the unit goes.
+    void chartBarsGiveWay() {
+        const auto metrics = [](const QList<double> &numbers, const QString &label, const QString &unit) {
+            QList<QPair<QString, double>> rows;
+            for (const double number : numbers)
+                rows.append({label, number});
+            return cardProvider(
+                       cardSpec(cardJson(QStringLiteral("chart"), bars(rows),
+                                         {{QStringLiteral("unit"), unit}, {QStringLiteral("page_size"), 2}})))
+                ->property("metrics")
+                .toMap();
+        };
+        const auto size = [](const QVariantMap &map, const char *key) {
+            return map.value(QLatin1String(key)).toDouble();
+        };
+        const auto shown = [](const QVariantMap &map, int row) {
+            return map.value(QStringLiteral("cells")).toList().value(row).toStringList().value(0);
+        };
+        const double number = -123456789012.345;
+        const QString grid = QStringLiteral("Grid");
+        const QString unit = QStringLiteral("MWh");
+        const QVariantMap usual = metrics({12.5, 7}, grid, unit);
+        const QVariantMap large = metrics({number, 12.5}, grid, unit);
+        const QStringList three = chartForms(number, 4, 3);
+        QVERIFY2(shown(large, 0).endsWith(QStringLiteral(" MWh")) &&
+                     three.contains(shown(large, 0).chopped(4)),
+                 qPrintable(shown(large, 0)));
+        QCOMPARE(shown(large, 1), QStringLiteral("12.5 MWh"));
+        QVERIFY(size(large, "barWidth") < size(usual, "barWidth"));
+        // No longer than that takes: one form more does not fit.
+        QCOMPARE(shown(large, 0), three.last() + QStringLiteral(" MWh"));
+        // The same on a page where every number is short.
+        const QVariantMap other = metrics({12.5, 7, number}, grid, unit);
+        QCOMPARE(shown(other, 0), QStringLiteral("12.5 MWh"));
+        QCOMPARE(size(other, "barWidth"), size(large, "barWidth"));
+        // A unit for which the bars have to be as short as they get, and longer ones.
+        const QString label(32, QLatin1Char('m'));
+        bool below = false;
+        bool without = false;
+        for (int length = 1; length <= 16; ++length) {
+            const QString after = QString(length, QLatin1Char('n'));
+            const QVariantMap map = metrics({number, 12.5}, label, after);
+            const QString text = shown(map, 0);
+            const QString digits = text.section(QLatin1Char(' '), 0, 0);
+            QVERIFY(size(map, "barWidth") >= std::floor(2 * 28 * size(map, "unit")) - 1);
+            QVERIFY(chartForms(number).contains(digits));
+            const bool whole = text == digits + QLatin1Char(' ') + after;
+            QVERIFY2(whole || text == digits + QStringLiteral(" \u2026"), qPrintable(text));
+            // In this order as the unit gets longer.
+            QVERIFY2(!whole || !without, qPrintable(text));
+            QVERIFY2(!whole || !below || !three.contains(digits), qPrintable(text));
+            below = below || (whole && !three.contains(digits));
+            without = without || !whole;
+        }
+        QVERIFY(below && without);
     }
 
     // Different numbers do not look the same when more digits tell them apart and have room.

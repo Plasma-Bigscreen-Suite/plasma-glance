@@ -141,35 +141,45 @@ ColumnFit fitComparison(const Card &card, double inner, int size, int gap, bool 
 }
 
 // The columns of a chart, where a number written as a power of ten has at most `digits` digits.
-ColumnFit fitChart(const Card &card, double inner, int size, int gap, int digits) {
+ColumnFit fitChart(const Card &card, double inner, int size, int gap, int barLeast, int digits) {
     ColumnFit fit;
     fit.gap = gap;
     const QFontMetricsF metrics(fontOf(size, true));
     const auto width = [&metrics](const QString &text) {
         return static_cast<int>(std::ceil(metrics.horizontalAdvance(text))) + 1;
     };
+    const auto narrowest = [&width](const QStringList &forms, const QString &after) {
+        int least = std::numeric_limits<int>::max();
+        for (const QString &form : forms)
+            least = qMin(least, width(form + after));
+        return least;
+    };
     // After a number stands its unit, or an ellipsis for all of it: a part could be another unit.
     const QString unit = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + card.unit;
     const QString noUnit = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + ellipsis();
-    QList<QStringList> forms;
     // Both as wide as their texts, within reason; the bars get the rest.
-    int least = 0;
     for (const CardItem &item : card.items) {
-        forms.append(chartForms(item.number, digits));
         fit.label = qMax(fit.label, widthOf(item.label, size, false));
-        fit.cell = qMax(fit.cell, width(forms.last().first() + unit));
-        // The least it needs with its unit, which may take half of the card, or else without.
-        const auto shortest = [&](const QString &after) {
-            int narrowest = std::numeric_limits<int>::max();
-            for (const QString &form : std::as_const(forms.last()))
-                narrowest = qMin(narrowest, width(form + after));
-            return narrowest;
-        };
-        const int whole = shortest(unit);
-        least = qMax(least, whole <= inner / 2 ? whole : shortest(noUnit));
+        fit.cell = qMax(fit.cell, width(chartForms(item.number, digits).first() + unit));
     }
     fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
-    fit.cell = qMax(least, qMin(fit.cell, static_cast<int>(0.36 * inner)));
+    fit.cell = qMin(fit.cell, static_cast<int>(0.36 * inner));
+    // The bars give way, all of them alike, for three digits and the unit. Where they cannot, there are
+    // fewer digits, and last no unit. The digits there are have room in any case.
+    const int most = static_cast<int>(inner) - fit.label - 2 * gap - barLeast;
+    QList<QStringList> forms;
+    for (const CardItem &item : card.items) {
+        forms.append(chartForms(item.number, digits));
+        const QStringList three = chartForms(item.number, digits, 3);
+        int least = 0;
+        for (const int wanted : {narrowest(three, unit), narrowest(forms.last(), unit),
+                                 narrowest(three, noUnit), narrowest(forms.last(), noUnit)}) {
+            least = wanted;
+            if (least <= most)
+                break;
+        }
+        fit.cell = qMax(fit.cell, least);
+    }
     fit.bar = qMax(1, static_cast<int>(inner) - fit.label - fit.cell - 2 * gap);
     // The longest form that fits with the unit; when there is none, the longest without.
     for (const QStringList &all : std::as_const(forms)) {
@@ -193,14 +203,14 @@ int alike(const Card &card, const QStringList &numbers) {
     return pairs;
 }
 
-ColumnFit fitChart(const Card &card, double inner, int size, int gap) {
+ColumnFit fitChart(const Card &card, double inner, int size, int gap, int barLeast) {
     constexpr int usual = 4;
     constexpr int most = 9;
-    ColumnFit best = fitChart(card, inner, size, gap, usual);
+    ColumnFit best = fitChart(card, inner, size, gap, barLeast, usual);
     // More digits only where they tell numbers apart.
     int pairs = alike(card, best.numbers);
     for (int digits = usual + 1; pairs > 0 && digits <= most; ++digits) {
-        const ColumnFit fit = fitChart(card, inner, size, gap, digits);
+        const ColumnFit fit = fitChart(card, inner, size, gap, barLeast, digits);
         const int left = alike(card, fit.numbers);
         if (left < pairs) {
             best = fit;
@@ -217,7 +227,8 @@ ColumnFit fitColumns(const Card &card, const CardRoom &room, double unit, bool c
     if (card.layout == CardLayout::Comparison)
         return fitComparison(card, inner, qRound(cardsize::smallText * textUnit), gap, cut);
     if (card.layout == CardLayout::Chart)
-        return fitChart(card, inner, qRound(cardsize::text * textUnit), gap);
+        return fitChart(card, inner, qRound(cardsize::text * textUnit), gap,
+                        pixels(cardsize::barLeast, unit));
     return {};
 }
 

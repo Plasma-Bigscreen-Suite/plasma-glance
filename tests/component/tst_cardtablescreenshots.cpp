@@ -161,7 +161,14 @@ private Q_SLOTS:
             cardJson(QStringLiteral("chart"),
                      bars(QList<QPair<QString, double>>(4, {QStringLiteral("Grid"), -123456789012.345})),
                      large),
-            [](QQuickItem *view) { checkNumbers(view, -123456789012.345, QStringLiteral("MWh")); });
+            [](QQuickItem *view) {
+                checkNumbers(view, -123456789012.345, QStringLiteral("MWh"));
+                const QStringList three = chartForms(-123456789012.345, 4, 3);
+                for (const QQuickItem *text : namedItems(view, QStringLiteral("number"))) {
+                    const QString shown = text->property("text").toString();
+                    QVERIFY2(three.contains(shown.section(QLatin1Char(' '), 0, 0)), qPrintable(shown));
+                }
+            });
         shootCard(QStringLiteral("chart-pages"), screen, cardJson(QStringLiteral("chart"), bars(hours), unit),
                   {}, false, 1);
     }

@@ -65,8 +65,8 @@ QStringList cardLayoutNames();
 QString chartNumber(double number);
 // The same number as chartNumber() writes it and then ever shorter, for where that has no room: with fewer
 // decimals while three digits are left, then, from a thousand on and very small, as a power of ten with
-// `digits` digits and fewer.
-QStringList chartForms(double number, int digits = 4);
+// `digits` digits and fewer, down to `least`.
+QStringList chartForms(double number, int digits = 4, int least = 1);
 // The length of its bar, 0..1: its magnitude in terms of the largest on the card, on any page.
 double chartFraction(const Card &card, const CardItem &item);
 
