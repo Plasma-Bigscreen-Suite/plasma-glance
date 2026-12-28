@@ -18,7 +18,8 @@ struct CardDesk {
     std::function<void(const QString &ref, std::function<void()> failed)> select;
     std::shared_ptr<CardPictures> pictures = std::make_shared<CardPictures>();
 
-    // Where the last card was, so that other content for the same overlay can go on there.
+    // Where the last card was, so that other content for the same overlay can go on there. The service
+    // empties it once that overlay is gone.
     struct Place {
         QString overlayId;
         Card card;

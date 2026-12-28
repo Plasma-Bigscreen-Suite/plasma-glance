@@ -1259,6 +1259,72 @@ private Q_SLOTS:
         QCOMPARE(h.service->state(), QStringLiteral("interactive"));
         QCOMPARE(footerOf(h), QString());
     }
+
+    // Nothing of a card stays behind once its overlay is gone, whichever way it went.
+    void goneCardIsForgotten_data() {
+        QTest::addColumn<QString>("end");
+        for (const char *end : {"dismissed", "back", "chosen", "expired", "locked", "expired below"})
+            QTest::newRow(end) << QString::fromLatin1(end);
+    }
+
+    void goneCardIsForgotten() {
+        QFETCH(QString, end);
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        // From an automation, so that another overlay can interrupt it.
+        h.run(posterCard(QStringLiteral("a")), bridge.uniqueName());
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Down));
+        QCOMPARE(h.cards->last.overlayId, QStringLiteral("t-1"));
+        QCOMPARE(h.cards->last.card.items.size(), 3);
+        if (end == QLatin1String("dismissed")) {
+            h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        } else if (end == QLatin1String("back")) {
+            h.window.pressBack();
+        } else if (end == QLatin1String("chosen")) {
+            QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        } else if (end == QLatin1String("locked")) {
+            saver.setActive(true);
+        } else {
+            if (end == QLatin1String("expired below")) {
+                // Interrupted, and still on screen while the other one waits for the bridge.
+                bridge.holdBegin = true;
+                h.run(notify(QStringLiteral("n"),
+                             {{QStringLiteral("priority"), 90},
+                              {QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+                QTRY_COMPARE(bridge.pending(), 1);
+                QVERIFY(h.window.provider->handleKey(Qt::Key_Down));
+                QCOMPARE(h.cards->last.overlayId, QStringLiteral("t-1"));
+            }
+            h.now += 60000;
+        }
+        QTRY_VERIFY(!h.service->engine().find(QStringLiteral("t-1")));
+        QVERIFY(h.cards->last.overlayId.isEmpty());
+        QVERIFY(h.cards->last.card == glance::Card());
+        QVERIFY(h.cards->last.cursor == glance::CardCursor());
+        bridge.release();
+    }
+
+    // A card that waits below another overlay still exists: it comes back where it was.
+    void interruptedCardKeepsItsPlace() {
+        Harness h;
+        h.run(posterCard(QStringLiteral("a"), 3, 'B',
+                         {{QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_VERIFY(h.window.shown);
+        h.window.provider->handleKey(Qt::Key_Down);
+        h.window.provider->handleKey(Qt::Key_Down);
+        h.run(notify(QStringLiteral("n"), {{QStringLiteral("priority"), 90},
+                                           {QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_COMPARE(h.window.spec.content.type, QStringLiteral("notification"));
+        QCOMPARE(h.cards->last.overlayId, QStringLiteral("t-1"));
+        h.window.pressBack();
+        QTRY_COMPARE(h.window.spec.content.type, QStringLiteral("card"));
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 2);
+    }
 };
 
 QTEST_MAIN(GlanceServiceTest)
