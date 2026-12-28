@@ -134,7 +134,8 @@ remote's Back button) minimizes an expanded overlay and closes an experience tha
 directly. In the quick menu the arrow keys move between tiles, Enter or Select presses one, and
 Back leaves a second level first. On a video that has the keyboard (expanded or opened directly),
 OK pauses and plays on, Left and Right seek 10 seconds back and forward, and a bar shows the
-position for a few seconds (for as long as it is paused).
+position for a few seconds (for as long as it is paused). On a card the arrow keys move the focus and
+turn the pages, and OK chooses ([Keys on a card](#keys-on-a-card)).
 
 ## D-Bus
 
@@ -154,9 +155,9 @@ busctl --user call org.bigscreen.Glance /org/bigscreen/Glance org.bigscreen.Glan
 ```
 
 Commands: `show`, `open`, `expand`, `minimize`, `dismiss`, `toggle` and `get_state`. Their
-arguments, the content types (`camera`, `image`, `video`, `notification`, `sensor`, `experience`)
-and the error codes are defined in the suite's `docs/contracts.md`, sections 1 and 2; Glance
-accepts exactly that and nothing more. The command line offers a subset: sensor cards, `width`,
+arguments, the content types (`camera`, `image`, `video`, `notification`, `sensor`, `experience`,
+`card`) and the error codes are defined in the suite's `docs/contracts.md`, sections 1 and 2; Glance
+accepts exactly that and nothing more. The command line offers a subset: sensor cards, `card`, `width`,
 `aspect`, `margin`, `radius`, `opacity`, `muted`, `pause_media`, `expandable` and `animation` are
 available only through `Execute`.
 
@@ -176,14 +177,140 @@ with bars where its shape differs from the screen's. This is aspect `auto`, the 
 content; an explicit `aspect` (`16:9`, `4:3`, `1:1`) keeps a fixed card with the picture fitted
 inside it.
 
+### Cards
+
+The content type `card` is a small page of plain facts that the sender composed, shown with `show` only
+(it is not an experience, and the command line and links do not offer it). A card cannot run anything:
+what can be chosen on it holds a reference, a word without a meaning to Glance, which goes back through
+Bigscreen Bridge when it is chosen ([Choosing](#choosing)).
+
+```sh
+busctl --user call org.bigscreen.Glance /org/bigscreen/Glance org.bigscreen.Glance Execute s \
+    '{"id":"c1","command":"show","presentation":"interactive","content":{"type":"card","schema":1,
+      "layout":"list","title":"Example list","expires":60,
+      "items":[{"label":"First entry","detail":"A detail","ref":"example-reference-0001"},
+               {"label":"An entry that cannot be chosen"}],
+      "actions":[{"label":"Another list","ref":"example-reference-0002"}]}}'
+```
+
+| Key | Value | |
+| --- | --- | --- |
+| `type` | `"card"` | |
+| `schema` | `1` | required; another whole number is `unsupported` |
+| `layout` | one of the seven below | required; another name in `a-z 0-9 _` is `unsupported` |
+| `title` | 1..200 characters | required |
+| `summary` | 1..500 characters | optional, under the title; required when `state` is not `ready` |
+| `state` | `ready` (default), `empty`, `offline`, `error` | all but `ready` show `summary` in place of items, and `items` must be absent or `[]` |
+| `items` | a list, at most 24 (`poster_grid` and `comparison`: 12) | at least 1 when `state` is `ready` |
+| `page_size` | 1..8 | how many items a page has; default 1 for `text`, 8 for `chart`, 6 for the others |
+| `expires` | 5..3600 seconds | required when anything on the card has a `ref` |
+| `actions` | 0..4 of `{"label", "ref"}`, `label` 1..40 characters | buttons under the items |
+| `columns` | 2..4 texts of 1..64 characters | `comparison` only, required there |
+| `unit` | 1..16 characters | `chart` only, optional |
+
+A `ref` is 22 characters of `A-Z a-z 0-9 _ -`.
+
+| Layout | An item (`?`: optional; the numbers are characters) | How it is shown |
+| --- | --- | --- |
+| `text` | `text` 1..600 | paragraphs |
+| `key_value` | `label` 1..64, `value` 1..120, `unit`? 1..16 | rows of a label and its value |
+| `list` | `label` 1..120, `detail`? 1..160, `ref`? | rows, the detail under the label |
+| `steps` | `text` 1..400, `detail`? 1..160 | rows, numbered through all pages |
+| `poster_grid` | `label` 1..120, `detail`? 1..80, `image`? (a URL), `ref`? | tiles, a picture over its texts |
+| `chart` | `label` 1..32, `value` (a number from -1e308 to 1e308) | the label, a bar and the number with the card's `unit` |
+| `comparison` | `label` 1..64, `values`: a text of 0..64 for each of `columns` | a table with the names of the columns above every page |
+
+- A `key_value` card of at most six rows, without `summary` and `actions`, looks like a sensor card and
+  shows all its rows at once, whatever its `page_size`. With more than six rows, a summary or buttons it
+  has pages like the other layouts.
+- The bars of a chart are as long as their numbers are large, compared with the largest on the whole card,
+  whatever its sign; negative ones have another colour. The numbers are written with at most three
+  decimals, very small and very large ones as `1.5e-07` and `1.5e+20`.
+- Texts that do not fit are cut with an ellipsis.
+
+Cards are checked strictly. First `schema` and `layout`, then the size, then everything else; what is
+wrong is `invalid_request`, but for the two cases of `unsupported` above:
+
+- An unknown key anywhere is refused.
+- Every text is a string (a number is not taken for one, not even in a `value` of `key_value`), without
+  control characters (a newline is one), and is shown as it is, never as markup. Lengths count
+  Unicode characters: an emoji of one code point is one.
+- Whole numbers may be written `1` or `1.0`. `true` and `false` are not numbers, and a number that no
+  double can hold (`1e999`) is refused.
+- The whole `content` is at most 12000 bytes, counted as compact JSON in UTF-8, in which a whole number
+  below 2^53 counts its digits (and its sign) and any other number 24 bytes.
+
+A card is refused with `locked` while the session is locked, and locking dismisses one that is shown or
+waits. It takes the sound as any other content does: only full screen, and not with `pause_media: false`.
+
+#### How long a card stays
+
+`expires` counts from the moment the card is accepted and never pauses: not while the card is expanded,
+waits in the queue or below another overlay, or waits for the bridge, and not while the computer sleeps.
+`duration` counts as for every overlay, and pauses while the card is expanded or not on screen. The card
+goes with whichever is over first; with `duration` 0 that is `expires`, and a request without a `duration`
+has the `default_duration` setting. The reason is `timeout` in both cases. A `show` with the card's `key`
+starts both anew, with the values of the new request.
+
+#### Pictures
+
+The `image` of a `poster_grid` item is an `http` or `https` URL of at most 1024 characters, without a user
+name or password. A malformed one is `invalid_request`. One that is well formed but not from an origin
+in `trusted_origins`, or whose picture does not come, leaves a tile with the texts alone; the card is
+shown all the same, and nothing on it says why.
+
+Glance fetches the pictures of the page that is shown, each once, at most four at a time. A picture is
+JPEG, PNG or WebP (WebP where Qt has the plugin for it; of an animation the first frame), at most 256 KiB
+and 4096 pixels on a side and 8000000 pixels in all, and has to arrive within 2 seconds. Redirects are not
+followed, not even to a trusted origin. See [security.md](security.md#pictures-on-cards).
+
+#### Keys on a card
+
+A passive card shows its first page and takes no keys. An interactive or fullscreen one (also one that was
+expanded) has one thing in focus: first the items of the page that have a `ref`, in their order, then the
+buttons. Items without a `ref` are passed over. Right and Down go to the next, Left and Up to the previous
+one, and past the last or the first they turn the page. On a page where nothing can be chosen the
+page itself has the focus, and the arrow keys turn the pages. A card of several pages says at its bottom
+which one this is ("2 / 3"). Back works as on every overlay: it shrinks an expanded card and closes one
+that was shown interactive or fullscreen.
+
+A `show` with the card's `key` keeps the focus on the item with the same `ref`, wherever it is now, or on
+the button with the same place and label; otherwise the focus starts at the first.
+
+For a screen reader every item is one row that says all its texts: in a comparison each value with the name
+of its column, in a chart the number with its sign and unit. The title, the page, the buttons, the focus and
+the sentence about a choice that was not delivered are there too.
+
+#### Choosing
+
+OK on an item or a button hands its `ref` to the bridge (`Glance` on
+`org.bigscreen.Bridge.Requests`), with a fresh `request_id` for every press:
+
+```json
+{"request_id": "00000000-0000-4000-8000-000000000001", "command": "select",
+ "arguments": {"overlay_id": "3fa1-4", "ref": "example-reference-0001"}}
+```
+
+- One press is one request, however long OK is held, and further presses do nothing until the first is
+  answered.
+- When the bridge answers `delivered`, the card is dismissed with the reason `user`. Delivered means that
+  the choice was handed on, not that anything came of it.
+- On any other answer, without a bridge, or when no answer comes within 1.5 seconds, the card and the focus
+  stay, and the bottom of the card says "Home Assistant did not answer" until the next press. That press
+  is a new choice with a new `request_id`.
+- Nothing is sent once `expires` has passed, or while a replaced card is still on screen because its new
+  content waits for the bridge.
+
+A `ref` never appears in `get_state`, in an overlay event or in the log.
+
 ### Until dismissed
 
-`duration: 0` (`--duration 0`) keeps an overlay until it is dismissed: `dismiss` (by `overlay_id`
-or `key`), a `show` with its `key` that replaces it, `dismiss` with `all`, or Back while it has the
-keyboard (Back reaches Glance only while an overlay is interactive or fullscreen; a passive overlay
-takes no keys). Locking the session dismisses it. A camera that shows no picture for two minutes
-while all its sources keep failing gives up, and its overlay is dismissed with the reason `error`,
-also when it was shown until dismissed.
+`duration: 0` (`--duration 0`) keeps an overlay, except a card with `expires` ([Cards](#cards)), until
+it is dismissed: `dismiss` (by `overlay_id` or `key`), a `show` with its `key` that replaces it,
+`dismiss` with `all`, or Back while it has the keyboard (Back reaches Glance only while an overlay is
+interactive or fullscreen; a passive overlay takes no keys). Locking the session dismisses it. A
+camera that shows no picture for two minutes while all its sources keep failing gives up, and its
+overlay is dismissed with the reason `error`, also when it was shown until dismissed.
 
 `expand`, `minimize` and `dismiss` take `key` instead of `overlay_id` (not both): the overlay that
 was shown with that `key`. An unknown key answers `not_found`; `expand` and `minimize` of an
@@ -221,14 +348,15 @@ while the sound was taken, otherwise `null`.
 ### One full-screen overlay over another
 
 A `show` with `presentation` `fullscreen` and a higher `priority` than the full-screen overlay on
-screen interrupts it, also one a person opened: a doorbell over a card someone reads. The
-interrupted overlay waits below it (`hidden`, `preempted`), and comes back as it was, with the time it
-had left, when the one above is closed with Back, runs out or is dismissed. At most four wait like
-this; a fifth interruption queues instead. An equal or lower `priority`, and anything that is not
-full screen, waits until a person closes what they opened. What was playing stays paused for as long
-as the overlay on screen or a full-screen one below it pauses it, also below a passive overlay. The TV
-controls, an overlay with `pause_media: false` or an interactive one that shrank from full screen do not
-pause anything themselves, but what was already paused then stays paused until they close too.
+screen interrupts it, also one a person opened: a doorbell over a card someone reads. The interrupted
+overlay waits below it (`hidden`, `preempted`), and comes back as it was, with the time it had left,
+when the one above is closed with Back, runs out or is dismissed (a card whose `expires` passes
+meanwhile is dismissed where it waits). At most four wait like this; a fifth interruption queues
+instead. An equal or lower `priority`, and anything that is not full screen, waits until a person
+closes what they opened. What was playing stays paused for as long as the overlay on screen or a
+full-screen one below it pauses it, also below a passive overlay. The TV controls, an overlay with
+`pause_media: false` or an interactive one that shrank from full screen do not pause anything
+themselves, but what was already paused then stays paused until they close too.
 
 ### Overlay events
 
@@ -250,18 +378,28 @@ pause anything themselves, but what was already paused then stays paused until t
 | `hidden` | an overlay of higher priority was accepted in its place; it waits at the head of the queue (`reason` `preempted`), and leaves the screen once the other is ready |
 | `dismissed` | it is gone, from the screen or from the queue |
 
-`reason` (only for `dismissed` and `hidden`, otherwise `null`): `timeout` (its duration ran out),
-`user` (Back, or a command from a person: the remote, voice, the command line, the quick menu, the
-end of a video), `command` (a command from an automation through Bigscreen Bridge), `locked` (the
-session was locked), `error` (its camera gave up), `preempted`. Every field is always present,
-`null` when it does not apply; `presentation` is the one after the event (for `dismissed`, the last
-one it had), `camera` is the entity of a single camera and `cameras` every camera entity shown.
+`reason` (only for `dismissed` and `hidden`, otherwise `null`): `timeout` (its duration or its
+`expires` ran out), `user` (Back, a choice on a card that was delivered, or a command from a person:
+the remote, voice, the command line, the quick menu, the end of a video), `command` (a command from an
+automation through Bigscreen Bridge), `locked` (the session was locked), `error` (its camera gave up),
+`preempted`. Every field is always present, `null` when it does not apply; `presentation` is the one
+after the event (for `dismissed`, the last one it had), `camera` is the entity of a single camera and
+`cameras` every camera entity shown.
 
 `get_state` also has `last_dismissed`: `null`, or the last `dismissed` event with `at` (UTC
-seconds), so a client that connects later can tell why the last overlay went away; and `features`,
-`["key_targets", "overlay_events", "sound_takeover"]`, by which a client tells a Glance that has `key`
-on `expand`, `minimize` and `dismiss`, the `OverlayEvent` signal and the taking of the sound (above)
-from an older one.
+seconds), so a client that connects later can tell why the last overlay went away; and `features`, by
+which a client tells this Glance from an older one:
+
+| `features` | What this Glance has |
+| --- | --- |
+| `key_targets` | `key` on `expand`, `minimize` and `dismiss` |
+| `overlay_events` | the `OverlayEvent` signal and `last_dismissed` |
+| `sound_takeover` | the taking of the sound (above), and `sound` |
+| `cards` | the content type `card` ([Cards](#cards)) |
+| `card_select` | choosing on a card ([Choosing](#choosing)) |
+
+`card_schema` (`1`) and `card_layouts` (`["text", "key_value", "list", "poster_grid", "chart",
+"comparison", "steps"]`) say which cards it takes.
 
 A second interface on the same object, `org.bigscreen.Glance.Local`, has two methods.
 `OpenSettings()` shows the settings window (or raises it), and answers the error

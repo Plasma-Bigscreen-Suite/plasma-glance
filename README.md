@@ -4,8 +4,8 @@
 
 Floating overlays, live cameras and fullscreen experiences for a KDE Plasma Bigscreen television.
 A notification in a corner, a doorbell camera that can be expanded to the whole screen, a grid of
-cameras, a picture, a video, or a panel of TV controls, drawn above every application and above a
-fullscreen player.
+cameras, a picture, a video, a card of facts with something to choose, or a panel of TV controls,
+drawn above every application and above a fullscreen player.
 
 Glance is driven over D-Bus (`org.bigscreen.Glance`), by the `plasma-glance` command and by
 `plasma-glance://` links. It is part of the
@@ -164,7 +164,17 @@ them; Back closes them.
 | ![A timer card at 1080p](docs/screenshots/timer-1080p.png) | ![A timer card at 720p](docs/screenshots/timer-720p.png) |
 | ![A weather card at 1080p](docs/screenshots/weather-1080p.png) | ![A weather card at 720p](docs/screenshots/weather-720p.png) |
 
-The pictures are drawn offscreen by `tests/component/tst_screenshots.cpp` (set `GLANCE_SHOTS_DIR`
+## Cards to read and to choose from
+
+The content type `card` shows a page of facts that the sender composed, in one of seven layouts: text, labels
+with values, a list, steps, posters, a chart or a comparison. With the keyboard it is operated with the arrow
+keys, OK and Back. An item or a button that can be chosen holds a reference; OK hands it back through
+Bigscreen Bridge. A card cannot run anything on the television
+([docs/commands.md](docs/commands.md#cards), [docs/security.md](docs/security.md#cards)).
+
+## The pictures on this page
+
+They are drawn offscreen by `tests/component/tst_screenshots.cpp` (set `GLANCE_SHOTS_DIR`
 to keep them) over a painted stand-in for the programme. The camera pictures are generated test
 pictures; the offscreen renderer draws no video, so the test paints the picture into the rectangle
 the card's own video item reports.
@@ -173,13 +183,16 @@ the card's own video item reports.
 
 - One overlay is visible at a time; up to 8 more wait in a queue.
 - Pictures, videos and camera streams are fetched only from the origins in `trusted_origins`.
-  With an empty list (the default) only notifications, sensor cards and TV controls work.
+  With an empty list (the default) only content without them works: notifications, sensor cards, cards
+  (posters without their pictures), timer and weather cards and TV controls.
 - A camera named only by its entity (`--camera camera.front_door`) needs Bigscreen Bridge and its
   Home Assistant integration to turn the entity into signed addresses. Neither is released with
   this support yet; until then such a request answers `unavailable`.
 - The quick menu needs Bigscreen Bridge for playback, volume and applications, Home Assistant
   through the bridge for cameras, and Plasma Ambient for the screensaver; what is missing is shown
   as disabled, with the reason.
+- Choosing on a card needs Bigscreen Bridge with its `Requests` interface, and Home Assistant connected to
+  it. Without them the card says that Home Assistant did not answer.
 - The `dashboard` experience (a Home Assistant dashboard in a web view) exists only in a build
   with `-DGLANCE_WEBENGINE=ON`. That build has never been compiled or run: no machine used for
   testing has the Qt WebEngine development files. Release builds leave it out, and
@@ -203,9 +216,9 @@ What has been checked, and where. Anything not listed has not been checked.
 
 Not yet checked on a television: the settings window on the real screen with the remote and the
 on-screen keyboard, anything drawn on its real screen (no overlay has been shown on
-a real display), the install one-liner from a published release, the nightly update, a link opened
-from a browser, a real camera stream, Home Assistant, the remote, audio, and the `dashboard`
-build.
+a real display), a choice on a card with the real bridge, the install one-liner from a published
+release, the nightly update, a link opened from a browser, a real camera stream, Home Assistant, the
+remote, audio, and the `dashboard` build.
 
 ## Development
 

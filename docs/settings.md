@@ -106,7 +106,7 @@ know.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trusted_origins` | `[]` | The origins (`scheme://host:port`, nothing after it) that pictures, videos, camera streams and dashboards may come from. With none, only notifications, sensor cards and the TV controls work. At most 32. |
+| `trusted_origins` | `[]` | The origins (`scheme://host:port`, nothing after it) that pictures, videos, camera streams and dashboards may come from. With none, only content without them works: notifications, sensor cards, cards (posters without their pictures), timer and weather cards and the TV controls. At most 32. |
 | `overscan` | `0.05` | The margin kept free on every edge, as a fraction of the screen, 0 to 0.15. |
 | `motion` | `"full"` | Animations: `full`, `reduced` (shorter) or `none`. |
 | `cameras` | `[]` | Camera entities (`camera.<name>`) offered as buttons in the TV controls. At most 12. |
