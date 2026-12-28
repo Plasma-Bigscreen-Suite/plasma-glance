@@ -466,9 +466,9 @@ private Q_SLOTS:
                                      chartForms(numbers.at(i), 4, 3).contains(shown.chopped(after.size())),
                                  qPrintable(shown));
                 }
-                const double all = metrics.value(QStringLiteral("labelWidth")).toDouble() +
-                                   metrics.value(QStringLiteral("barWidth")).toDouble() + room;
-                QVERIFY(metrics.value(QStringLiteral("barWidth")).toDouble() > 0.1 * all);
+                // The least length of a bar: two margins of a card.
+                QVERIFY(metrics.value(QStringLiteral("barWidth")).toInt() >=
+                        static_cast<int>(2 * 28 * metrics.value(QStringLiteral("unit")).toDouble()));
                 // Said in full.
                 QVERIFY(column(*provider, QStringLiteral("spoken"))
                             .first()
@@ -522,7 +522,7 @@ private Q_SLOTS:
             const QVariantMap map = metrics({number, 12.5}, label, after);
             const QString text = shown(map, 0);
             const QString digits = text.section(QLatin1Char(' '), 0, 0);
-            QVERIFY(size(map, "barWidth") >= std::floor(2 * 28 * size(map, "unit")) - 1);
+            QVERIFY(size(map, "barWidth") >= std::floor(2 * 28 * size(map, "unit")));
             QVERIFY(chartForms(number).contains(digits));
             const bool whole = text == digits + QLatin1Char(' ') + after;
             QVERIFY2(whole || text == digits + QStringLiteral(" \u2026"), qPrintable(text));
