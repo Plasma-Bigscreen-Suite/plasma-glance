@@ -10,13 +10,17 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImageReader>
+#include <QImageWriter>
 #include <QNetworkAccessManager>
 #include <QNetworkCookieJar>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QSemaphore>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThreadPool>
 #include <QtEndian>
 
 #include <memory>
@@ -34,6 +38,43 @@ QByteArray encoded(const QSize &size, const char *format, const QColor &color = 
     buffer.open(QIODevice::WriteOnly);
     return image.save(&buffer, format) ? bytes : QByteArray();
 }
+
+// A progressive JPEG of 7.8 million pixels that is decoded in this many passes, each of a few bytes.
+QByteArray passes(int count) {
+    QImage image(2800, 2800, QImage::Format_Grayscale8);
+    image.fill(Qt::gray);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    QImageWriter writer(&buffer, "jpeg");
+    writer.setProgressiveScanWrite(true);
+    if (!writer.write(image))
+        return {};
+    // The last one again and again, before the marker of the end.
+    const QByteArray last = bytes.sliced(bytes.lastIndexOf("\xff\xda")).chopped(2);
+    const auto more = count - bytes.count("\xff\xda");
+    return bytes.insert(bytes.size() - 2, last.repeated(more));
+}
+
+// Keeps every thread of the pool that decodes busy until it is released or gone.
+class BusyPool {
+public:
+    BusyPool() {
+        m_pool->setMaxThreadCount(1);
+        m_pool->start([this] { m_gate.acquire(); });
+    }
+    ~BusyPool() {
+        release();
+        m_pool->waitForDone();
+        m_pool->setMaxThreadCount(m_threads);
+    }
+    void release() { m_gate.release(); }
+
+private:
+    QThreadPool *m_pool = QThreadPool::globalInstance();
+    int m_threads = m_pool->maxThreadCount();
+    QSemaphore m_gate;
+};
 
 // A PNG that says it is this large; nothing else in it is.
 QByteArray claiming(quint32 width, quint32 height) {
@@ -257,6 +298,60 @@ private Q_SLOTS:
         }
     }
 
+    // Not on the thread that draws and takes the keys, which goes on while a picture waits for its turn.
+    void decodedAwayFromTheGuiThread() {
+        server->route(QStringLiteral("/poster/1"), body(encoded(QSize(20, 30), "PNG"), "image/png"));
+        BusyPool pool;
+        const auto provider = card(posters(1, server->origin()));
+        QTRY_VERIFY(server->requested.size() == 1 && server->open() == 0);
+        QTest::qWait(200);
+        QCOMPARE(pictures(*provider), QStringList{QString()});
+        QCOMPARE(desk->pictures->size(), 0);
+        pool.release();
+        QTRY_VERIFY(!pictures(*provider).first().isEmpty());
+        QCOMPARE(desk->pictures->size(), 1);
+    }
+
+    // The card goes between the last byte of a picture and the end of its decoding.
+    void cardThatGoesWhileAPictureIsDecoded() {
+        server->route(QStringLiteral("/poster/1"), body(encoded(QSize(20, 30), "PNG"), "image/png"));
+        for (const bool byStop : {true, false}) {
+            server->requested.clear();
+            {
+                BusyPool pool;
+                auto provider = card(posters(1, server->origin()));
+                QTRY_VERIFY(server->requested.size() == 1 && server->open() == 0);
+                QTest::qWait(200);
+                QSignalSpy changed(provider.get(), SIGNAL(picturesChanged()));
+                QVERIFY(changed.isValid());
+                if (byStop)
+                    provider->stop();
+                else
+                    provider.reset();
+                pool.release();
+                QThreadPool::globalInstance()->waitForDone();
+                QTest::qWait(100);
+                QCOMPARE(changed.size(), 0);
+            }
+            QCOMPARE(desk->pictures->size(), 0);
+        }
+    }
+
+    // A picture of few bytes can take minutes to decode. It is not begun, and the next one has its turn.
+    void imageOfTooManyPassesIsDropped() {
+        QByteArray slow = passes(9000);
+        QVERIFY2(slow.size() > 100 * 1024 && slow.size() <= kMaxCardImageBytes,
+                 qPrintable(QString::number(slow.size())));
+        for (int i = 1; i <= kCardImagesAtOnce; ++i)
+            server->route(QStringLiteral("/poster/%1").arg(i), body(slow, "image/jpeg"));
+        server->route(QStringLiteral("/poster/5"), body(encoded(QSize(20, 30), "PNG"), "image/png"));
+        const auto provider = card(posters(5, server->origin()));
+        QTRY_VERIFY_WITH_TIMEOUT(!pictures(*provider).last().isEmpty(), 5000);
+        QCOMPARE(pictures(*provider).count(QString()), kCardImagesAtOnce);
+        QThreadPool::globalInstance()->waitForDone();
+        QCOMPARE(desk->pictures->size(), 1);
+    }
+
     // A page's pictures are fetched when it is turned to, once.
     void picturesOfThePage() {
         for (int i = 1; i <= 3; ++i)
@@ -297,6 +392,12 @@ private Q_SLOTS:
         QVERIFY(decodeCardImage(QByteArray()).isNull());
         QVERIFY(decodeCardImage(encoded(QSize(40, 60), "BMP")).isNull());
         QVERIFY(decodeCardImage("RIFF....WAVE").isNull());
+        // As many passes as there may be, and one more.
+        QElapsedTimer time;
+        time.start();
+        QCOMPARE(decodeCardImage(passes(kMaxCardImageScans)).size(), QSize(1024, 1024));
+        qInfo() << "written and decoded in" << time.elapsed() << "ms";
+        QVERIFY(decodeCardImage(passes(kMaxCardImageScans + 1)).isNull());
     }
 
     void imageProvider() {

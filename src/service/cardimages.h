@@ -30,6 +30,9 @@ inline constexpr int kCardImagesAtOnce = 4;
 // A picture that says it is larger is not decoded.
 inline constexpr int kMaxCardImageSide = 4096;
 inline constexpr qint64 kMaxCardImagePixels = 8'000'000;
+// Nor is a JPEG that comes in more passes over its pixels. Each can be a few bytes and costs as much time
+// as the whole picture; encoders write about ten.
+inline constexpr int kMaxCardImageScans = 32;
 // Larger ones are made smaller while they are decoded.
 inline constexpr int kCardImageKeptSide = 1024;
 

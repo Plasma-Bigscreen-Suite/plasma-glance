@@ -32,6 +32,9 @@ QImage decodeCardImage(const QByteArray &bytes) {
     const QByteArray format = rasterFormat(bytes);
     if (format.isEmpty())
         return {};
+    // Every pass starts with this marker, which its data cannot contain.
+    if (format == "jpeg" && bytes.count("\xff\xda") > kMaxCardImageScans)
+        return {};
     QBuffer buffer;
     buffer.setData(bytes);
     buffer.open(QIODevice::ReadOnly);
