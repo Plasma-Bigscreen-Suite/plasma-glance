@@ -230,9 +230,11 @@ private Q_SLOTS:
         };
         // The texts of the rows on the screen, and whether a Text had to cut or break one itself.
         bool changed = false;
+        QList<QPair<int, double>> sizes; // of the text, and the width of its column
         const auto texts = [&] {
             QStringList shown;
             changed = false;
+            sizes.clear();
             const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
             QList<QQuickItem *> below = rows ? rows->childItems() : QList<QQuickItem *>();
             while (!below.isEmpty()) {
@@ -242,18 +244,25 @@ private Q_SLOTS:
                 if (!item->inherits("QQuickText") || text.isEmpty())
                     continue;
                 shown.append(text);
+                sizes.append({item->property("font").value<QFont>().pixelSize(), item->width()});
                 changed = changed || item->property("truncated").toBool() ||
                           item->property("lineCount").toInt() != text.count(QLatin1Char('\n')) + 1;
             }
             return shown;
         };
-        QVERIFY(show(QStringLiteral("a"),
-                     cardJson(QStringLiteral("chart"), bars({{QStringLiteral("Far"), -123456789012.345},
-                                                             {QStringLiteral("Near"), 12.5}}))));
-        QTRY_COMPARE(texts().size(), 4);
-        QCOMPARE(texts().at(1), QStringLiteral("-1.235e+11"));
-        QCOMPARE(texts().at(3), QStringLiteral("12.5"));
-        QVERIFY(!changed);
+        for (const char *unit : {"kWh", "MWh"}) {
+            const QString after = QLatin1Char(' ') + QLatin1String(unit);
+            QVERIFY(show(QLatin1String(unit), cardJson(QStringLiteral("chart"),
+                                                       bars({{QStringLiteral("Far"), -123456789012.345},
+                                                             {QStringLiteral("Near"), 12.5}}),
+                                                       {{QStringLiteral("unit"), QLatin1String(unit)}})));
+            QTRY_VERIFY2(texts().size() == 4 && texts().at(3) == QStringLiteral("12.5") + after,
+                         qPrintable(texts().join(QLatin1Char('|'))));
+            const QString far = texts().at(1);
+            QVERIFY2(far.endsWith(after) && far.contains(QStringLiteral("e+11")), qPrintable(far));
+            QVERIFY(glance::chartForms(-123456789012.345).contains(far.chopped(after.size())));
+            QVERIFY(!changed);
+        }
 
         const QString endless(40, QLatin1Char('m'));
         QVERIFY(show(
@@ -265,11 +274,13 @@ private Q_SLOTS:
                        QJsonArray{endless, QStringLiteral("Sunrise"), QStringLiteral("Faust"),
                                   QStringLiteral("Wings")}}})));
         QTRY_VERIFY2(texts().size() == 7, qPrintable(texts().join(QLatin1Char('|'))));
+        const QStringList shown = texts();
         QVERIFY(!changed);
-        QVERIFY(keepsWords(texts().first(), endless));
+        QVERIFY(keepsWords(shown.first(), endless, sizes.first().first, sizes.first().second));
         QCOMPARE(texts().mid(1, 4), (QStringList{QStringLiteral("Sunrise"), QStringLiteral("Faust"),
                                                  QStringLiteral("Wings"), QStringLiteral("Genre")}));
-        QVERIFY(keepsWords(texts().at(5), QStringLiteral("War and love")));
+        QVERIFY(
+            keepsWords(shown.at(5), QStringLiteral("War and love"), sizes.at(5).first, sizes.at(5).second));
         QCOMPARE(texts().at(6), QStringLiteral("Horror"));
     }
 

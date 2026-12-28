@@ -330,20 +330,21 @@ private Q_SLOTS:
         // Whether it fits depends on the font.
         if (std::ceil(advance(name, text)) < cell)
             QCOMPARE(heads.first(), name);
-        QVERIFY(keepsWords(heads.first(), name));
+        QVERIFY(keepsWords(heads.first(), name, text, cell));
         QCOMPARE(heads.mid(1),
                  (QStringList{QStringLiteral("Sunrise"), QStringLiteral("Faust"), QStringLiteral("Wings")}));
         const QStringList row = film.value(QStringLiteral("cells")).toList().value(0).toStringList();
         QCOMPARE(row.size(), 5);
         QCOMPARE(row.first(), QStringLiteral("Length"));
         QVERIFY(row.last().contains(QLatin1Char('\n')));
-        QVERIFY(keepsWords(row.last(), QStringLiteral("War and love")));
+        QVERIFY(keepsWords(row.last(), QStringLiteral("War and love"), text, cell));
 
         const QString endless(60, QLatin1Char('m'));
         const QVariantMap cut = metrics(endless, QStringLiteral("no"));
         const QString shown = cut.value(QStringLiteral("heads")).toStringList().value(0);
         QVERIFY(shown.size() > 2 && shown.endsWith(QChar(0x2026)));
-        QVERIFY(keepsWords(shown, endless));
+        QVERIFY(keepsWords(shown, endless, cut.value(QStringLiteral("cellText")).toInt(),
+                           cut.value(QStringLiteral("cellWidth")).toDouble()));
         QVERIFY(advance(shown, cut.value(QStringLiteral("cellText")).toInt()) <=
                 cut.value(QStringLiteral("cellWidth")).toDouble() + 1);
     }
@@ -364,11 +365,13 @@ private Q_SLOTS:
             QStringList all = metrics.value(QStringLiteral("heads")).toStringList();
             const QVariantList cells = metrics.value(QStringLiteral("cells")).toList();
             QCOMPARE(cells.size(), 8);
+            const int text = metrics.value(QStringLiteral("cellText")).toInt();
+            const double cell = metrics.value(QStringLiteral("cellWidth")).toDouble();
             for (const QVariant &row : cells)
                 all += row.toStringList();
             QCOMPARE(all.size(), 4 + 8 * 5);
             for (const QString &shown : std::as_const(all)) {
-                QVERIFY2(keepsWords(shown, words), qPrintable(shown));
+                QVERIFY2(keepsWords(shown, words, text, cell), qPrintable(shown));
                 QVERIFY2(shown.startsWith(QStringLiteral("lorem")), qPrintable(shown));
                 QVERIFY(shown.count(QLatin1Char('\n')) < metrics.value(QStringLiteral("rowLines")).toInt());
             }
@@ -377,14 +380,44 @@ private Q_SLOTS:
         }
     }
 
-    // A number is written in full where it fits, else in the longest form that does; a unit may be cut.
-    void chartNumbersAreNeverCut_data() {
+    // A text of a comparison is not cut inside a word that has room, nor after a hyphen.
+    void wordsAreCutOnlyWithoutRoom() {
+        const QString love = QStringLiteral("War and love");
+        QVERIFY(keepsWords(QStringLiteral("War\u2026"), love, 20, 1000));
+        QVERIFY(!keepsWords(QStringLiteral("Wa\u2026"), love, 20, 1000));
+        QVERIFY(keepsWords(QStringLiteral("Wa\u2026"), love, 20, 10));
+        QVERIFY(!keepsWords(QStringLiteral("War a\u2026"), love, 20, 10));
+        QVERIFY(!keepsWords(QStringLiteral("Nosfer\u2026"), QStringLiteral("Nosferatu"), 20, 1000));
+
+        const QString genre = QStringLiteral("Sci-fi co-production ").repeated(3).trimmed();
+        QJsonArray rows;
+        for (int i = 0; i < 8; ++i)
+            rows.append(compared(QStringLiteral("Genre"), QStringList(4, genre)));
+        for (const double width : {0.28, 0.4, 0.45, 0.5, 0.6, 0.7}) {
+            ShowSpec spec = cardSpec(
+                cardJson(QStringLiteral("comparison"), rows,
+                         {{QStringLiteral("page_size"), 8},
+                          {QStringLiteral("columns"), QJsonArray::fromStringList(QStringList(4, genre))}}));
+            spec.width = width;
+            spec.aspect = QStringLiteral("16:9");
+            const QVariantMap metrics = cardProvider(spec)->property("metrics").toMap();
+            const QString shown = metrics.value(QStringLiteral("heads")).toStringList().value(0);
+            QVERIFY(shown.endsWith(QChar(0x2026)));
+            QVERIFY2(keepsWords(shown, genre, metrics.value(QStringLiteral("cellText")).toInt(),
+                                metrics.value(QStringLiteral("cellWidth")).toDouble()),
+                     qPrintable(shown));
+        }
+    }
+
+    // The whole unit stays: a number is written in the longest form that fits with it. Only without room
+    // for the shortest form and the unit is there an ellipsis in the place of all of the unit.
+    void chartKeepsDigitsAndUnit_data() {
         QTest::addColumn<double>("scale");
         for (const double scale : {0.8, 1.0, 1.5})
             QTest::addRow("text %g", scale) << scale;
     }
 
-    void chartNumbersAreNeverCut() {
+    void chartKeepsDigitsAndUnit() {
         QFETCH(double, scale);
         QTemporaryDir dir;
         QFile file(dir.path() + QStringLiteral("/settings.json"));
@@ -394,14 +427,17 @@ private Q_SLOTS:
         const SettingsStore settings(dir.path());
         ProviderContext context;
         context.settings = &settings;
-        const QList<double> numbers{-123456789012.345, 1234567.5, -1e308, -1.2345e-7, -999.125, 12};
+        const QList<double> numbers{-123456789012.345, 1234567.5, -1e308, -1.2345e-7, -999.126, 12};
         QList<QPair<QString, double>> rows;
         for (const double number : numbers)
             rows.append({QStringLiteral("A rather long label"), number});
-        for (const QString &unit : {QString(), QStringLiteral("kWh"), QString(16, QLatin1Char('m'))}) {
+        const QString dots = QStringLiteral(" \u2026");
+        for (const QString &unit :
+             {QString(), QStringLiteral("kWh"), QStringLiteral("MWh"), QString(16, QLatin1Char('m'))}) {
             QJsonObject extra;
             if (!unit.isEmpty())
                 extra.insert(QStringLiteral("unit"), unit);
+            const QString after = unit.isEmpty() ? QString() : QLatin1Char(' ') + unit;
             for (const Presentation presentation :
                  {Presentation::Passive, Presentation::Interactive, Presentation::Fullscreen}) {
                 const auto provider = cardProvider(
@@ -414,20 +450,19 @@ private Q_SLOTS:
                 for (qsizetype i = 0; i < cells.size(); ++i) {
                     const QString shown = cells.at(i).toStringList().value(0);
                     const QStringList forms = chartForms(numbers.at(i));
-                    QVERIFY2(forms.contains(shown), qPrintable(shown));
-                    const auto fits = [&](const QString &number) {
-                        const QString after = unit.isEmpty() ? QString() : QLatin1Char(' ') + unit;
-                        const QString cut = unit.isEmpty() ? QString() : QStringLiteral(" \u2026");
-                        return advance(number + after, text, true) <= room ||
-                               advance(number + cut, text, true) <= room;
-                    };
-                    QVERIFY2(fits(shown), qPrintable(shown));
-                    // Not shorter than it must be, but for the pixel that is kept free.
-                    const qsizetype form = forms.indexOf(shown);
-                    QVERIFY(form == 0 ||
-                            advance(forms.at(form - 1), text, true) + 2 +
-                                    (unit.isEmpty() ? 0 : advance(QStringLiteral(" \u2026"), text, true)) >
-                                room);
+                    QVERIFY2(advance(shown, text, true) <= room, qPrintable(shown));
+                    // What it is, and the first that fits, but for the pixels that are kept free.
+                    QString expected;
+                    for (const QString &end : {after, dots}) {
+                        for (const QString &form : forms) {
+                            if (expected.isEmpty() && std::ceil(advance(form + end, text, true)) + 1 <= room)
+                                expected = form + end;
+                        }
+                    }
+                    QCOMPARE(shown, expected);
+                    // An ordinary unit is always there at the usual size of the text.
+                    if (unit.size() == 3 && scale <= 1)
+                        QVERIFY2(shown.endsWith(after), qPrintable(shown));
                 }
                 const double all = metrics.value(QStringLiteral("labelWidth")).toDouble() +
                                    metrics.value(QStringLiteral("barWidth")).toDouble() + room;
@@ -438,6 +473,37 @@ private Q_SLOTS:
                             .contains(QStringLiteral(": -123456789012.345")));
             }
         }
+    }
+
+    // Different numbers do not look the same when more digits tell them apart and have room.
+    void chartTellsNumbersApart() {
+        const auto shown = [](const QList<double> &numbers, Presentation presentation, QVariantMap *metrics) {
+            QList<QPair<QString, double>> rows;
+            for (const double number : numbers)
+                rows.append({QStringLiteral("Row"), number});
+            *metrics = cardProvider(cardSpec(cardJson(QStringLiteral("chart"), bars(rows)), presentation))
+                           ->property("metrics")
+                           .toMap();
+            QStringList texts;
+            const QVariantList cells = metrics->value(QStringLiteral("cells")).toList();
+            for (const QVariant &cell : cells)
+                texts.append(cell.toStringList().value(0));
+            return texts;
+        };
+        QVariantMap metrics;
+        QCOMPARE(shown({1.23461e15, 1.23493e15}, Presentation::Fullscreen, &metrics),
+                 (QStringList{QStringLiteral("1.2346e+15"), QStringLiteral("1.2349e+15")}));
+        QCOMPARE(shown({1.23461e15, 1.23461e15}, Presentation::Fullscreen, &metrics),
+                 QStringList(2, QStringLiteral("1.235e+15")));
+        // Nothing tells these apart in any form; they stay as short as they were.
+        QCOMPARE(shown({0.12341, 0.12342}, Presentation::Fullscreen, &metrics),
+                 QStringList(2, QStringLiteral("0.123")));
+        // In the corner, where the digits have to go; whether one more fits depends on the font.
+        const QStringList corner = shown({123461234567, 123493456789}, Presentation::Passive, &metrics);
+        const double more =
+            advance(QStringLiteral("1.2346e+11"), metrics.value(QStringLiteral("text")).toInt(), true);
+        if (std::ceil(more) + 1 <= metrics.value(QStringLiteral("cellWidth")).toDouble())
+            QVERIFY2(corner.first() != corner.last(), qPrintable(corner.first()));
     }
 
     void chartBarsScaleToTheLargestMagnitude() {

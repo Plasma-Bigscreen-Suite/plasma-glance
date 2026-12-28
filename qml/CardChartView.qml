@@ -73,7 +73,7 @@ CardPage {
                     color: "#ffffff"
                     font.pixelSize: view.metrics.text
                     font.bold: true
-                    text: (view.metrics.cells?.[row.index]?.[0] ?? row.modelData.value) + (row.modelData.unit.length > 0 ? " " + row.modelData.unit : "")
+                    text: view.metrics.cells?.[row.index]?.[0] ?? row.modelData.value
 
                     Accessible.ignored: true
                 }

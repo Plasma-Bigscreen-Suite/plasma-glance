@@ -928,11 +928,16 @@ private Q_SLOTS:
             {999999.96, "999999.96 1000000 1e+06"},
             {-1.2346e308, "-1.235e+308 -1.23e+308 -1.2e+308 -1e+308"},
             {1.2346e-7, "1.235e-07 1.23e-07 1.2e-07 1e-07"},
-            {-999.125, "-999.125"},
+            {-999.126, "-999.126 -999.13 -999.1 -999"},
+            {12.346, "12.346 12.35 12.3"},
+            {1.236, "1.236 1.24"},
             {0.025, "0.025"},
             {0, "0"}};
         for (const auto &[number, forms] : written)
             QCOMPARE(glance::chartForms(number).join(QLatin1Char(' ')), QLatin1String(forms));
+        // From more digits on, for numbers that look alike.
+        QCOMPARE(glance::chartForms(1.23461e15, 5).first(2),
+                 (QStringList{QStringLiteral("1.2346e+15"), QStringLiteral("1.235e+15")}));
     }
 
     // Other content in the place of a card: the focus goes on where the same thing is now.

@@ -36,30 +36,50 @@ QString ellipsis() {
     return QStringLiteral("\u2026");
 }
 
+// Lays `text` out as a Text does, which measures by the design of the font and not by its pixels.
+void prepare(QTextLayout *layout, QTextOption::WrapMode mode) {
+    QTextOption option;
+    option.setWrapMode(mode);
+    option.setUseDesignMetrics(true);
+    layout->setTextOption(option);
+}
+
+double drawnWidth(const QString &text, int pixelSize) {
+    QTextLayout layout(text, fontOf(pixelSize));
+    prepare(&layout, QTextOption::NoWrap);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    line.setLineWidth(1e6); // more than any card has
+    layout.endLayout();
+    return line.naturalTextWidth();
+}
+
 // As much of `text`, which is too long for one line, as fits before an ellipsis: whole words, or a part
 // of the first one when that has no room by itself.
 QString cutLine(const QString &text, int pixelSize, double width) {
-    const QFontMetricsF metrics(fontOf(pixelSize));
     QString kept;
-    QTextBoundaryFinder words(QTextBoundaryFinder::Line, text);
-    for (qsizetype end = words.toNextBoundary(); end > 0; end = words.toNextBoundary()) {
-        const QString start = text.left(end).trimmed() + ellipsis();
-        if (metrics.horizontalAdvance(start) > width)
+    for (const auto part : {QTextBoundaryFinder::Line, QTextBoundaryFinder::Grapheme}) {
+        QTextBoundaryFinder ends(part, text);
+        for (qsizetype end = ends.toNextBoundary(); end > 0; end = ends.toNextBoundary()) {
+            // A line may end after the hyphen in "Sci-fi", but the word does not.
+            if (part == QTextBoundaryFinder::Line && end < text.size() && text.at(end - 1).isPunct())
+                continue;
+            const QString start = text.left(end).trimmed() + ellipsis();
+            if (drawnWidth(start, pixelSize) > width)
+                break;
+            kept = start;
+        }
+        if (!kept.isEmpty())
             break;
-        kept = start;
     }
-    return kept.isEmpty() ? metrics.elidedText(text, Qt::ElideRight, width) : kept;
+    return kept.isEmpty() ? ellipsis() : kept;
 }
 
 // `text` in lines of whole words, at most `most` of them.
 QStringList wordLines(const QString &text, int pixelSize, double width,
                       int most = std::numeric_limits<int>::max()) {
     QTextLayout layout(text, fontOf(pixelSize));
-    QTextOption option;
-    option.setWrapMode(QTextOption::WordWrap);
-    // As a Text measures.
-    option.setUseDesignMetrics(true);
-    layout.setTextOption(option);
+    prepare(&layout, QTextOption::WordWrap);
     QStringList lines;
     layout.beginLayout();
     while (lines.size() < most) {
@@ -120,35 +140,74 @@ ColumnFit fitComparison(const Card &card, double inner, int size, int gap, bool 
     return fit;
 }
 
-// What stands after a number: the unit, or the least that is left of it.
-QString unitText(const Card &card, bool cut) {
-    return card.unit.isEmpty() ? QString() : QLatin1Char(' ') + (cut ? ellipsis() : card.unit);
-}
-
-// Pixels a number needs so that none of its digits is cut.
-int numberWidth(const Card &card, const QString &number, int size) {
-    return qMin(widthOf(number + unitText(card, false), size, true),
-                widthOf(number + unitText(card, true), size, true));
-}
-
-ColumnFit fitChart(const Card &card, double inner, int size, int gap) {
+// The columns of a chart, where a number written as a power of ten has at most `digits` digits.
+ColumnFit fitChart(const Card &card, double inner, int size, int gap, int digits) {
     ColumnFit fit;
     fit.gap = gap;
+    const QFontMetricsF metrics(fontOf(size, true));
+    const auto width = [&metrics](const QString &text) {
+        return static_cast<int>(std::ceil(metrics.horizontalAdvance(text))) + 1;
+    };
+    // After a number stands its unit, or an ellipsis for all of it: a part could be another unit.
+    const QString unit = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + card.unit;
+    const QString noUnit = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + ellipsis();
+    QList<QStringList> forms;
     // Both as wide as their texts, within reason; the bars get the rest.
     int least = 0;
     for (const CardItem &item : card.items) {
+        forms.append(chartForms(item.number, digits));
         fit.label = qMax(fit.label, widthOf(item.label, size, false));
-        fit.cell = qMax(fit.cell, widthOf(chartNumber(item.number) + unitText(card, false), size, true));
-        int shortest = std::numeric_limits<int>::max();
-        const QStringList forms = chartForms(item.number);
-        for (const QString &form : forms)
-            shortest = qMin(shortest, numberWidth(card, form, size));
-        least = qMax(least, shortest);
+        fit.cell = qMax(fit.cell, width(forms.last().first() + unit));
+        // The least it needs with its unit, which may take half of the card, or else without.
+        const auto shortest = [&](const QString &after) {
+            int narrowest = std::numeric_limits<int>::max();
+            for (const QString &form : std::as_const(forms.last()))
+                narrowest = qMin(narrowest, width(form + after));
+            return narrowest;
+        };
+        const int whole = shortest(unit);
+        least = qMax(least, whole <= inner / 2 ? whole : shortest(noUnit));
     }
     fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
     fit.cell = qMax(least, qMin(fit.cell, static_cast<int>(0.36 * inner)));
     fit.bar = qMax(1, static_cast<int>(inner) - fit.label - fit.cell - 2 * gap);
+    // The longest form that fits with the unit; when there is none, the longest without.
+    for (const QStringList &all : std::as_const(forms)) {
+        const auto fits = [&](const QString &after) {
+            return std::find_if(all.cbegin(), all.cend(),
+                                [&](const QString &form) { return width(form + after) <= fit.cell; });
+        };
+        const auto whole = fits(unit);
+        fit.numbers.append(whole != all.cend() ? *whole + unit : *fits(noUnit) + noUnit);
+    }
     return fit;
+}
+
+// How many pairs of different numbers look the same.
+int alike(const Card &card, const QStringList &numbers) {
+    int pairs = 0;
+    for (qsizetype i = 0; i < numbers.size(); ++i) {
+        for (qsizetype j = 0; j < i; ++j)
+            pairs += numbers.at(i) == numbers.at(j) && card.items.at(i).number != card.items.at(j).number;
+    }
+    return pairs;
+}
+
+ColumnFit fitChart(const Card &card, double inner, int size, int gap) {
+    constexpr int usual = 4;
+    constexpr int most = 9;
+    ColumnFit best = fitChart(card, inner, size, gap, usual);
+    // More digits only where they tell numbers apart.
+    int pairs = alike(card, best.numbers);
+    for (int digits = usual + 1; pairs > 0 && digits <= most; ++digits) {
+        const ColumnFit fit = fitChart(card, inner, size, gap, digits);
+        const int left = alike(card, fit.numbers);
+        if (left < pairs) {
+            best = fit;
+            pairs = left;
+        }
+    }
+    return best;
 }
 
 ColumnFit fitColumns(const Card &card, const CardRoom &room, double unit, bool cut = false) {
@@ -339,12 +398,7 @@ void writeColumns(const Card &card, const QList<int> &items, CardFit *fit) {
                 row.append(lines(value, columns.cell));
             fit->cells.append(row);
         } else if (card.layout == CardLayout::Chart) {
-            // The longest that fits; the columns have room for the shortest.
-            const int size = qRound(cardsize::text * fit->textUnit);
-            const QStringList forms = chartForms(item.number);
-            fit->cells.append({*std::find_if(forms.cbegin(), forms.cend() - 1, [&](const QString &form) {
-                return numberWidth(card, form, size) <= columns.cell;
-            })});
+            fit->cells.append({columns.numbers.at(index)});
         }
     }
 }

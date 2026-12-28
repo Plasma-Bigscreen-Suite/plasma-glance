@@ -38,23 +38,32 @@ void checkWords(const QQuickItem *view, const QStringList &whole) {
         if (QTest::currentTestFailed())
             return;
         const QString shown = text->property("text").toString();
+        const int size = text->property("font").value<QFont>().pixelSize();
         QVERIFY2(std::any_of(whole.cbegin(), whole.cend(),
-                             [&shown](const QString &one) { return keepsWords(shown, one); }),
+                             [&](const QString &one) { return keepsWords(shown, one, size, text->width()); }),
                  qPrintable(shown));
     }
 }
 
-// The number beside every bar is all there: what is cut, if anything, is the unit.
-void checkNumbers(const QQuickItem *view, double number) {
+// The number beside every bar is all there, and so is its unit unless no form of the number has room
+// beside it; then an ellipsis stands for all of the unit.
+void checkNumbers(const QQuickItem *view, double number, const QString &unit) {
     const QList<QQuickItem *> texts = namedItems(view, QStringLiteral("number"));
     QVERIFY(!texts.isEmpty());
+    const QStringList forms = chartForms(number);
     for (const QQuickItem *text : texts) {
+        checkAsGiven(text);
+        if (QTest::currentTestFailed())
+            return;
         const QString shown = text->property("text").toString();
         const QString digits = shown.section(QLatin1Char(' '), 0, 0);
-        QVERIFY2(chartForms(number).contains(digits), qPrintable(shown));
+        const QString after = shown.section(QLatin1Char(' '), 1);
+        QVERIFY2(forms.contains(digits), qPrintable(shown));
         const int size = text->property("font").value<QFont>().pixelSize();
-        const QString least = digits + (shown == digits ? QString() : QStringLiteral(" \u2026"));
-        QVERIFY2(advance(least, size, true) <= text->width(), qPrintable(shown));
+        const bool room = std::any_of(forms.cbegin(), forms.cend(), [&](const QString &form) {
+            return advance(form + QLatin1Char(' ') + unit, size, true) <= text->width() - 2;
+        });
+        QVERIFY2(after == unit || (!room && after == QChar(0x2026)), qPrintable(shown));
     }
 }
 
@@ -144,6 +153,15 @@ private Q_SLOTS:
                       for (const QQuickItem *bar : none)
                           QVERIFY(!bar->isVisible());
                   });
+        // Numbers and a unit that have no room side by side in the corner.
+        QJsonObject large = unit;
+        large.insert(QStringLiteral("unit"), QStringLiteral("MWh"));
+        shootCard(
+            QStringLiteral("chart-long"), screen,
+            cardJson(QStringLiteral("chart"),
+                     bars(QList<QPair<QString, double>>(4, {QStringLiteral("Grid"), -123456789012.345})),
+                     large),
+            [](QQuickItem *view) { checkNumbers(view, -123456789012.345, QStringLiteral("MWh")); });
         shootCard(QStringLiteral("chart-pages"), screen, cardJson(QStringLiteral("chart"), bars(hours), unit),
                   {}, false, 1);
     }
@@ -171,7 +189,9 @@ private Q_SLOTS:
         QJsonObject chart = full;
         chart.insert(QStringLiteral("unit"), QString(16, QLatin1Char('m')));
         const auto cutWords = [&words](const QQuickItem *view) { checkWords(view, {words.left(64)}); };
-        const auto numbersWhole = [](const QQuickItem *view) { checkNumbers(view, -123456789012.345); };
+        const auto numbersWhole = [](const QQuickItem *view) {
+            checkNumbers(view, -123456789012.345, QString(16, QLatin1Char('m')));
+        };
         const auto narrow = [](ShowSpec *spec) { spec->width = 0.15; };
         shootCard(QStringLiteral("crowded-comparison"), screen,
                   cardJson(QStringLiteral("comparison"), rows, table), cutWords, true);

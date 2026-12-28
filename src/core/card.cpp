@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 namespace glance {
 
@@ -284,16 +285,20 @@ QString chartNumber(double number) {
     return withDecimals(number, 3);
 }
 
-QStringList chartForms(double number) {
+QStringList chartForms(double number, int digits) {
     const double size = std::abs(number);
-    QStringList forms{chartNumber(number)};
-    if (size >= 1e3 && size < 1e12) {
-        for (int decimals = 2; decimals >= 0; --decimals)
-            forms.append(withDecimals(number, decimals));
+    const bool power = size > 0 && (size < 1e-3 || size >= 1e12);
+    QStringList forms;
+    if (!power) {
+        forms.append(chartNumber(number));
+        for (const auto &[from, decimals] : {std::pair(1.0, 2), std::pair(10.0, 1), std::pair(100.0, 0)}) {
+            if (size >= from)
+                forms.append(withDecimals(number, decimals));
+        }
     }
-    if (size >= 1e3 || (size > 0 && size < 1e-3)) {
-        for (int digits = 4; digits > 0; --digits)
-            forms.append(QString::number(number, 'g', digits));
+    if (power || size >= 1e3) {
+        for (int left = digits; left > 0; --left)
+            forms.append(QString::number(number, 'g', left));
     }
     forms.removeDuplicates();
     return forms;

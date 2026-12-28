@@ -80,6 +80,8 @@ struct ColumnFit {
     int gap = 0;
     // The size of the text in a comparison.
     int text = 0;
+    // What stands beside the bar of every item on the card: its number and the unit, as they fit.
+    QStringList numbers;
 };
 
 struct CardFit {
@@ -102,7 +104,7 @@ struct CardFit {
     // Whether the footer has a line for the page or a sentence.
     bool statusLine = false;
     // What a comparison and a chart write in their columns, broken into lines and shortened so that it
-    // fits: the heads, and for every item on the page its label and its values, or its number alone.
+    // fits: the heads, and for every item on the page its label and its values, or its number with the unit.
     QStringList heads;
     QList<QStringList> cells;
 };
