@@ -1,4 +1,5 @@
 // The QML overlay window under the offscreen platform: nothing reaches a real display.
+#include "carddesk.h"
 #include "cardspecs.h"
 #include "overlaywindow.h"
 #include "provider.h"
@@ -137,6 +138,7 @@ private Q_SLOTS:
         QVERIFY(views.contains(QStringLiteral("Overlay.qml")));
         QVERIFY(views.contains(QStringLiteral("CardTextView.qml")));
         QVERIFY(views.contains(QStringLiteral("CardRowsView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardGridView.qml")));
         for (const QString &view : views) {
             QQmlComponent component(&engine, viewUrl(view));
             QVERIFY2(!component.isError(), qPrintable(component.errorString()));
@@ -332,6 +334,9 @@ private Q_SLOTS:
         QTest::newRow("list") << testing::cardJson(QStringLiteral("list"), testing::films(2), more)
                               << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
                                              QStringLiteral("row Film 2, 1922"), button};
+        QTest::newRow("grid") << testing::cardJson(QStringLiteral("poster_grid"), testing::films(2), more)
+                              << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
+                                             QStringLiteral("row Film 2, 1922"), button};
         const QJsonArray texts = testing::textItems({QStringLiteral("Boil"), QStringLiteral("Drain")});
         QTest::newRow("steps") << testing::cardJson(QStringLiteral("steps"), texts, more)
                                << QStringList{pane, QStringLiteral("row 1. Boil"),
@@ -352,6 +357,43 @@ private Q_SLOTS:
         const ShowSpec spec = testing::cardSpec(content, Presentation::Interactive);
         const auto provider = testing::cardProvider(spec);
         QCOMPARE(spokenBy(provider.get(), spec), spoken);
+    }
+
+    // A choice that was not delivered is said on the screen and to a screen reader, and nothing moves.
+    void undeliveredChoiceIsSaid() {
+        ProviderContext context;
+        context.cards = std::make_shared<CardDesk>();
+        context.cards->select = [](const QString &, const std::function<void()> &failed) { failed(); };
+        const ShowSpec spec =
+            testing::cardSpec(testing::cardJson(QStringLiteral("list"), testing::films(2),
+                                                {{QStringLiteral("expires"), 60},
+                                                 {QStringLiteral("actions"),
+                                                  QJsonArray{testing::cardAction(QStringLiteral("More"))}}}),
+                              Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec, context);
+        QuickOverlayWindow window;
+        window.view()->resize(540, provider->autoHeight());
+        window.setContent(provider.get(), spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        const auto item = [&window](const char *name) {
+            return window.view()->rootObject()->findChild<QQuickItem *>(QLatin1String(name));
+        };
+        QTRY_VERIFY(item("sentence") && item("actions"));
+        QTRY_COMPARE(window.view()->rootObject()->width(), 540.0);
+        QVERIFY(!item("sentence")->isVisible());
+        const double buttons = item("actions")->mapToScene(QPointF()).y();
+        QVERIFY(sendKey(window.view(), Qt::Key_Return));
+        QTRY_VERIFY(item("sentence")->isVisible());
+        QCOMPARE(item("sentence")->property("text").toString(),
+                 QStringLiteral("Home Assistant did not answer"));
+        QVERIFY(!item("sentence")->property("truncated").toBool());
+        QTest::qWait(50);
+        QCOMPARE(item("actions")->mapToScene(QPointF()).y(), buttons);
+        window.clearContent();
+        QCOMPARE(spokenBy(provider.get(), spec),
+                 (QStringList{QStringLiteral("pane Tonight"), QStringLiteral("row Film 1, 1921 (focus)"),
+                              QStringLiteral("row Film 2, 1922"), QStringLiteral("button More"),
+                              QStringLiteral("text Home Assistant did not answer")}));
     }
 
     // The same view, for a sensor overlay.

@@ -35,6 +35,15 @@ inline constexpr int summaryLines = 3;
 inline constexpr double sentenceText = 30;
 inline constexpr double sentenceLine = 41;
 inline constexpr double sentenceMargin = 32;
+// A tile of the poster grid: the room inside it, between its picture and its texts, how wide it is, and
+// how high its picture is. As tall as it likes, a card has pictures of `pictureWanted`; on a larger
+// surface they grow with their tiles, three high for two wide.
+inline constexpr double tileInset = 10;
+inline constexpr double tileGap = 8;
+inline constexpr double tileLeast = 130;
+inline constexpr double tileMost = 260;
+inline constexpr double pictureLeast = 60;
+inline constexpr double pictureWanted = 225;
 } // namespace cardsize
 
 // `size` of the sizes above in whole pixels. Down: what fits as a fraction still fits.
@@ -49,6 +58,18 @@ struct RowInset {
 };
 RowInset rowInset(CardLayout layout);
 
+// The tiles of a poster grid, in pixels. They are the same on every page of a card.
+struct GridFit {
+    int columns = 1;
+    int tileWidth = 0;
+    int tileHeight = 0;
+    // 0: no item has a picture.
+    int picture = 0;
+    // The most lines of a label under a picture, and in a tile without one.
+    int labelLines = 1;
+    int plainLines = 1;
+};
+
 struct CardFit {
     // Pixels for one unit of the sizes above, and for one of text.
     double unit = 1;
@@ -62,12 +83,25 @@ struct CardFit {
     int footer = 0;
     // The whole page with these lines.
     int height = 0;
+    // For poster_grid.
+    GridFit grid;
+    // Whether the footer has a line for the page or a sentence.
+    bool statusLine = false;
 };
 
-// `items`: the indexes of the items on the page. `width`, `height`: the surface in pixels; an
-// infinite height gives the height the page wants. `scale`: from the 1080p reference to the screen.
-CardFit fitCard(const Card &card, const QList<int> &items, double width, double height, double scale,
-                double textScale);
+struct CardRoom {
+    // The surface in pixels; an infinite height gives the height the page wants.
+    double width = 0;
+    double height = 0;
+    // From the 1080p reference to the screen.
+    double scale = 1;
+    double textScale = 1;
+    // The remote can choose something here, so there may be a sentence to show about that.
+    bool selectable = false;
+};
+
+// `items`: the indexes of the items on the page.
+CardFit fitCard(const Card &card, const QList<int> &items, const CardRoom &room);
 
 // How many lines `text` takes at `pixelSize` in `width` pixels.
 int linesOf(const QString &text, int pixelSize, double width);

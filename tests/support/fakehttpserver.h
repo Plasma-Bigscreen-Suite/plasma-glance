@@ -57,6 +57,8 @@ public:
     void route(const QString &path, const HttpResponse &response) { m_routes.insert(path, response); }
     // Paths requested, in order.
     QStringList requested;
+    // The request line and the headers of each.
+    QList<QByteArray> heads;
     // Connections the server still holds open.
     int open() const { return static_cast<int>(m_sockets.size()); }
 
@@ -78,6 +80,7 @@ private:
         if (!buffer.contains("\r\n\r\n"))
             return;
         const QList<QByteArray> words = buffer.left(buffer.indexOf("\r\n")).split(' ');
+        heads.append(buffer);
         m_buffers.remove(socket);
         const QString path = QString::fromUtf8(words.value(1));
         requested.append(path);

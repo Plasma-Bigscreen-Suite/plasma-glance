@@ -2,6 +2,7 @@
 // and the State property current (contracts, sections 1 and 2).
 #pragma once
 
+#include "carddesk.h"
 #include "engine.h"
 #include "events.h"
 #include "experiences.h"
@@ -45,6 +46,8 @@ struct ServiceDeps {
     QString version;
     QString idPrefix;
     int forwardGiveUpMs = kForwardGiveUpMs;
+    // The one the card providers use.
+    std::shared_ptr<CardDesk> cards = std::make_shared<CardDesk>();
 };
 
 class GlanceService : public QObject {
@@ -101,6 +104,8 @@ private:
     void giveUp(quint64 serial);
     void refreshSources(const QString &overlayId);
     void cameraRefused(const QString &origin);
+    // What CardDesk::select does.
+    void select(const QString &ref, const std::function<void()> &failed);
 
     ServiceDeps m_deps;
     ExperienceRegistry m_registry;

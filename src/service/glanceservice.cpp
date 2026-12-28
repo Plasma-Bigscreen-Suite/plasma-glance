@@ -11,6 +11,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QUuid>
 
 #include <algorithm>
 
@@ -65,6 +66,10 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
         changed(reason::locked);
     });
     m_engine.setLocked(m_deps.lock->locked());
+    m_deps.cards->overlayId = [this] { return m_engine.active() ? m_engine.active()->id : QString(); };
+    m_deps.cards->select = [this](const QString &ref, const std::function<void()> &failed) {
+        select(ref, failed);
+    };
     // An origin that became trusted (in the settings window or the file) is no longer waiting.
     connect(m_deps.settings, &SettingsStore::changed, this, [this] {
         if (m_deps.settings->settings().trustedOrigins.contains(m_pendingOrigin))
@@ -227,6 +232,36 @@ void GlanceService::forward(const ParseResult &parsed, Reply reply) {
                okReply(id, {{QStringLiteral("overlay_id"), QJsonValue::Null},
                             {QStringLiteral("forwarded"), true}}),
                reply);
+    });
+}
+
+void GlanceService::select(const QString &ref, const std::function<void()> &failed) {
+    const Visible shown = m_deps.presenter->applied();
+    // The time of a card can be over before the timer looked at the clock.
+    if (m_engine.expire())
+        changed(reason::timeout);
+    const auto stillThere = [this, shown] {
+        const Overlay *overlay = m_engine.find(shown.overlayId);
+        return overlay && overlay->revision == shown.revision;
+    };
+    // The card is gone, or stays on screen only until its new content is.
+    if (!stillThere())
+        return;
+    const QJsonObject arguments{{QStringLiteral("overlay_id"), shown.overlayId},
+                                {QStringLiteral("ref"), ref}};
+    const QJsonObject request{
+        {QStringLiteral("request_id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {QStringLiteral("command"), QStringLiteral("select")},
+        {QStringLiteral("arguments"), arguments}};
+    m_deps.bridge->forward(request, [this, shown, stillThere, failed](std::optional<Error> error) {
+        qCInfo(lcService) << "a choice on a card was"
+                          << (error ? errorCodeName(error->code) : QStringLiteral("delivered"));
+        if (error) {
+            failed();
+        } else if (stillThere()) {
+            m_engine.dismiss(shown.overlayId, false);
+            changed(reason::user);
+        }
     });
 }
 

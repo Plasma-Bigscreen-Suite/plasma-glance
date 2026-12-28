@@ -2,6 +2,7 @@
 // shows one page at a time and, once it has the keyboard, moves the focus and turns the pages.
 #pragma once
 
+#include "../carddesk.h"
 #include "../provider.h"
 #include "cardfit.h"
 
@@ -21,6 +22,10 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(QVariantList items READ items NOTIFY pageChanged)
     // {label, target}: the buttons under the items.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY pageChanged)
+    // What an Image shows for every item on the page; empty while there is no picture for it.
+    Q_PROPERTY(QStringList pictures READ pictures NOTIFY picturesChanged)
+    // Said beside the page when a choice was not delivered; empty otherwise.
+    Q_PROPERTY(QString footerText READ footerText NOTIFY footerTextChanged)
     // "2 / 3"; empty when there is one page.
     Q_PROPERTY(QString pageText READ pageText NOTIFY pageChanged)
     // The `target` in focus; -1: none.
@@ -46,7 +51,7 @@ public:
     QUrl view() const override;
     int autoHeight() const override { return m_autoHeight; }
     void start() override;
-    void stop() override {}
+    void stop() override;
     void setPresentation(Presentation presentation) override;
     void setScreen(const QSize &screen, double overscan) override;
     bool handleKey(int key) override;
@@ -55,6 +60,8 @@ public:
     QString summary() const;
     QVariantList items() const;
     QVariantList actions() const;
+    QStringList pictures() const;
+    QString footerText() const { return m_footerText; }
     QString pageText() const;
     int focusIndex() const { return m_cursor.focus; }
     QVariantMap metrics() const;
@@ -64,6 +71,8 @@ public:
 
 Q_SIGNALS:
     void pageChanged();
+    void picturesChanged();
+    void footerTextChanged();
     void focusChanged();
     void metricsChanged();
 
@@ -76,10 +85,20 @@ private:
     QSize surface() const;
     CardFit fit() const;
     void setCursor(const CardCursor &cursor);
+    void setFooterText(const QString &text);
+    // Hands `ref` back to Home Assistant, unless an earlier choice still waits for its answer.
+    void choose(const QString &ref);
+    // Fetches the pictures of the page.
+    void loadPictures();
 
     ShowSpec m_spec;
     Card m_card;
     CardCursor m_cursor;
+    std::shared_ptr<CardDesk> m_desk;
+    QString m_overlayId;
+    CardArtwork *m_artwork = nullptr;
+    QString m_footerText;
+    bool m_choosing = false;
     Presentation m_presentation = Presentation::Passive;
     QSize m_screen{1920, 1080};
     double m_overscan = 0;

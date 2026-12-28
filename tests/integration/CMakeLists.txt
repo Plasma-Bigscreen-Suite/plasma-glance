@@ -4,6 +4,11 @@ glance_test(integration integration_flow SOURCES tst_flow.cpp ${PROJECT_SOURCE_D
             LIBRARIES glance_test_support)
 add_dependencies(integration_flow plasma-glance plasma-glance-service)
 
+glance_test(integration integration_card_flow SOURCES tst_card_flow.cpp
+            ${PROJECT_SOURCE_DIR}/tests/support/serviceprocess.h
+            LIBRARIES glance_test_support)
+add_dependencies(integration_card_flow plasma-glance-service)
+
 # The layer-shell adapter under a private, headless KWin. Skipped (77) where KWin is not installed;
 # CI sets GLANCE_NO_KWIN_EXIT=1 so that a missing compositor fails there instead.
 glance_test(integration integration_layershell SOURCES tst_layershell.cpp

@@ -1,4 +1,5 @@
 // The timer, weather and card providers with an injected clock and real timers; nothing leaves Glance.
+#include "carddesk.h"
 #include "cardspecs.h"
 #include "providers/timerprovider.h"
 #include "providers/weatherprovider.h"
@@ -295,6 +296,108 @@ private Q_SLOTS:
         const ShowSpec spec = cardSpec(cardJson(
             QStringLiteral("text"), textItems({QStringLiteral("lorem ipsum ").repeated(30).trimmed()})));
         QVERIFY(cardProvider(spec, context)->autoHeight() > cardProvider(spec)->autoHeight());
+    }
+
+    // Even rows, the same on every page, and a picture only where one is named.
+    void gridOfPosters() {
+        const auto grid = [](const QJsonArray &items, const QJsonObject &extra = {}) {
+            QJsonObject more{{QStringLiteral("expires"), 60}};
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                more.insert(it.key(), it.value());
+            return cardProvider(cardSpec(cardJson(QStringLiteral("poster_grid"), items, more),
+                                         Presentation::Interactive, {QStringLiteral("http://127.0.0.1:80")}));
+        };
+        const auto metric = [](const ContentProvider &provider, const char *key) {
+            return provider.property("metrics").toMap().value(QLatin1String(key)).toInt();
+        };
+        const auto text = grid(films(6));
+        QCOMPARE(text->view().fileName(), QStringLiteral("CardGridView.qml"));
+        QCOMPARE(text->status(), QStringLiteral("ready"));
+        QCOMPARE(metric(*text, "tileColumns"), 3);
+        QCOMPARE(metric(*text, "pictureHeight"), 0);
+        QCOMPARE(column(*text, QStringLiteral("spoken")).first(), QStringLiteral("Film 1, 1921"));
+        QCOMPARE(text->property("pictures").toStringList(), QStringList(6));
+        // Four are two and two, not three and one.
+        QCOMPARE(metric(*grid(films(4)), "tileColumns"), 2);
+        const auto pictures = grid(posters(8, QStringLiteral("http://127.0.0.1")));
+        QVERIFY(metric(*pictures, "pictureHeight") > 100);
+        QVERIFY(pictures->autoHeight() > text->autoHeight() + 200);
+        const int tile = metric(*pictures, "tileHeight");
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(pictures->handleKey(Qt::Key_Down));
+        QCOMPARE(pictures->property("pageText").toString(), QStringLiteral("2 / 2"));
+        QCOMPARE(column(*pictures, QStringLiteral("label")).size(), 2);
+        QCOMPARE(metric(*pictures, "tileHeight"), tile);
+        // On the whole screen one row has the largest pictures.
+        pictures->setPresentation(Presentation::Fullscreen);
+        QCOMPARE(metric(*pictures, "tileColumns"), 6);
+        QVERIFY(metric(*pictures, "pictureHeight") > 200);
+        // Hardly any room: everything gets smaller.
+        ShowSpec low =
+            cardSpec(cardJson(QStringLiteral("poster_grid"), films(12),
+                              {{QStringLiteral("expires"), 60}, {QStringLiteral("page_size"), 8}}));
+        const double unit =
+            cardProvider(low)->property("metrics").toMap().value(QStringLiteral("unit")).toDouble();
+        low.aspect = QStringLiteral("16:9");
+        QVERIFY(cardProvider(low)->property("metrics").toMap().value(QStringLiteral("unit")).toDouble() <
+                unit);
+    }
+
+    void actionsAreFocusableAfterItems() {
+        const auto desk = std::make_shared<CardDesk>();
+        QStringList chosen;
+        desk->select = [&chosen](const QString &ref, const std::function<void()> &failed) {
+            chosen.append(ref.left(2));
+            failed();
+        };
+        ProviderContext context;
+        context.cards = desk;
+        QJsonArray items = films(3);
+        items[1] = QJsonObject{{QStringLiteral("label"), QStringLiteral("Not available")}};
+        const ShowSpec spec = cardSpec(
+            cardJson(QStringLiteral("poster_grid"), items,
+                     {{QStringLiteral("expires"), 60},
+                      {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("More"), 'x'),
+                                                             cardAction(QStringLiteral("None"), 'y')}}}),
+            Presentation::Interactive);
+        const auto provider = cardProvider(spec, context);
+        for (const int key : {Qt::Key_Return, Qt::Key_Enter, Qt::Key_Select, Qt::Key_Return}) {
+            QVERIFY(provider->handleKey(key));
+            QVERIFY(provider->handleKey(Qt::Key_Down));
+        }
+        QCOMPARE(chosen, QStringLiteral("BB DD xx yy").split(QLatin1Char(' ')));
+        QCOMPARE(provider->property("focusIndex").toInt(), 3);
+        QCOMPARE(provider->property("footerText").toString(),
+                 QStringLiteral("Home Assistant did not answer"));
+        // In the corner nothing can be chosen, and nothing is said about it.
+        provider->setPresentation(Presentation::Passive);
+        QCOMPARE(provider->property("footerText").toString(), QString());
+        QVERIFY(!provider->handleKey(Qt::Key_Return));
+        QCOMPARE(chosen.size(), 4);
+        // Nothing to choose: OK is not the card's.
+        const auto steps =
+            cardProvider(cardSpec(cardJson(QStringLiteral("steps"), textItems({QStringLiteral("Boil")})),
+                                  Presentation::Interactive),
+                         context);
+        QVERIFY(!steps->handleKey(Qt::Key_Return));
+        QCOMPARE(chosen.size(), 4);
+    }
+
+    void answerForACardThatIsGone() {
+        ProviderContext context;
+        context.cards = std::make_shared<CardDesk>();
+        std::function<void()> answer;
+        context.cards->select = [&answer](const QString &, const std::function<void()> &failed) {
+            answer = failed;
+        };
+        auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("list"), films(1), {{QStringLiteral("expires"), 60}}),
+                     Presentation::Interactive),
+            context);
+        QVERIFY(provider->handleKey(Qt::Key_Return));
+        QVERIFY(answer);
+        provider.reset();
+        answer();
     }
 
     // The rows with a reference, then the buttons; a row without one is passed over.

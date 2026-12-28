@@ -10,6 +10,7 @@ Item {
     property alias pixelSize: content.font.pixelSize
     property alias lineHeight: content.lineHeight
     property alias most: content.maximumLineCount
+    property alias align: content.horizontalAlignment
 
     height: content.lineCount * content.lineHeight
     visible: content.text.length > 0

@@ -5,6 +5,9 @@
 #include "harness.h"
 
 #include <QJsonArray>
+#include <QLoggingCategory>
+#include <QPointer>
+#include <QUuid>
 
 using namespace testing;
 
@@ -64,6 +67,55 @@ QJsonObject filmCard(const QString &id, const QJsonObject &extra = {}, int count
     request.insert(QStringLiteral("content"),
                    cardJson(QStringLiteral("list"), films(count), {{QStringLiteral("expires"), 60}}));
     return request;
+}
+
+// A card of posters with the keyboard, under the key "films"; `first` is the letter of its first
+// reference (films() begins with B).
+QJsonObject posterCard(const QString &id, int count = 3, char first = 'B', const QJsonObject &extra = {}) {
+    QJsonArray items = films(count);
+    for (int i = 0; i < count; ++i) {
+        QJsonObject item = items.at(i).toObject();
+        item.insert(QStringLiteral("ref"), QString(22, QLatin1Char(first + i)));
+        items[i] = item;
+    }
+    QJsonObject more{{QStringLiteral("key"), QStringLiteral("films")},
+                     {QStringLiteral("duration"), 0},
+                     {QStringLiteral("presentation"), QStringLiteral("interactive")}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        more.insert(it.key(), it.value());
+    QJsonObject request = command(id, QStringLiteral("show"), more);
+    request.insert(
+        QStringLiteral("content"),
+        cardJson(QStringLiteral("poster_grid"), items,
+                 {{QStringLiteral("expires"), 60},
+                  {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("More"), 'x')}}}));
+    return request;
+}
+
+QString footerOf(const Harness &h) {
+    return h.window.provider->property("footerText").toString();
+}
+
+const QString kNoAnswer = QStringLiteral("Home Assistant did not answer");
+
+// The first letter of the reference in every request the bridge got.
+QString refsSent(const FakeBridge &bridge) {
+    QString refs;
+    for (const QString &request : bridge.requests)
+        refs += QJsonDocument::fromJson(request.toUtf8())
+                    .object()
+                    .value(QStringLiteral("arguments"))
+                    .toObject()
+                    .value(QStringLiteral("ref"))
+                    .toString()
+                    .left(1);
+    return refs;
+}
+
+QStringList g_log;
+
+void capture(QtMsgType, const QMessageLogContext &, const QString &message) {
+    g_log.append(message);
 }
 
 } // namespace
@@ -823,7 +875,7 @@ private Q_SLOTS:
         QCOMPARE(state.value(QStringLiteral("card_schema")).toInt(), 1);
         QCOMPARE(state.value(QStringLiteral("card_layouts")).toArray(),
                  (QJsonArray{QStringLiteral("text"), QStringLiteral("key_value"), QStringLiteral("list"),
-                             QStringLiteral("steps")}));
+                             QStringLiteral("poster_grid"), QStringLiteral("steps")}));
         const QJsonArray features = state.value(QStringLiteral("features")).toArray();
         QVERIFY(!features.contains(QStringLiteral("cards")));
         QVERIFY(!features.contains(QStringLiteral("card_select")));
@@ -958,6 +1010,253 @@ private Q_SLOTS:
         QCOMPARE(h.service->state(), QStringLiteral("fullscreen"));
         QCOMPARE(h.window.provider->property("focusIndex").toInt(), 0);
         QCOMPARE(h.service->engine().msUntilExpiry(), 60000);
+    }
+
+    // Exactly what the bridge takes, once, also for a double press; nothing about it is told elsewhere.
+    void selectSendsOneRequest() {
+        FakeBridge bridge;
+        bridge.requestsReply = QStringLiteral("org.silent");
+        QVERIFY(bridge.start());
+        Harness h(300);
+        QVERIFY(h.meetBridge());
+        EventLog log(h.service.get());
+        QLoggingCategory::setFilterRules(QStringLiteral("glance.*.debug=true"));
+        g_log.clear();
+        const QtMessageHandler previous = qInstallMessageHandler(capture);
+        h.run(posterCard(QStringLiteral("a")));
+        const bool shown = QTest::qWaitFor([&] { return h.window.shown; });
+        h.window.provider->handleKey(Qt::Key_Down);
+        const bool taken = h.window.provider->handleKey(Qt::Key_Return);
+        const bool again = h.window.provider->handleKey(Qt::Key_Return);
+        const bool failed = QTest::qWaitFor([&] { return footerOf(h) == kNoAnswer; });
+        qInstallMessageHandler(previous);
+        QLoggingCategory::setFilterRules(QString());
+        QVERIFY(shown && taken && again && failed);
+        QCOMPARE(bridge.requests.size(), 1);
+        const QJsonObject request = QJsonDocument::fromJson(bridge.requests.first().toUtf8()).object();
+        QCOMPARE(request.keys(), (QStringList{QStringLiteral("arguments"), QStringLiteral("command"),
+                                              QStringLiteral("request_id")}));
+        QCOMPARE(request.value(QStringLiteral("command")).toString(), QStringLiteral("select"));
+        QCOMPARE(request.value(QStringLiteral("arguments")).toObject(),
+                 (QJsonObject{{QStringLiteral("overlay_id"), QStringLiteral("t-1")},
+                              {QStringLiteral("ref"), QString(22, QLatin1Char('C'))}}));
+        const QString first = request.value(QStringLiteral("request_id")).toString();
+        QCOMPARE(first.size(), 36);
+        QVERIFY(!QUuid(first).isNull());
+        // Another press is another choice.
+        h.window.provider->handleKey(Qt::Key_Return);
+        QTRY_COMPARE(bridge.requests.size(), 2);
+        const QString second = QJsonDocument::fromJson(bridge.requests.last().toUtf8())
+                                   .object()
+                                   .value(QStringLiteral("request_id"))
+                                   .toString();
+        QVERIFY(!QUuid(second).isNull() && second != first);
+        const QString secret(22, QLatin1Char('C'));
+        const QString said = g_log.join(QLatin1Char('\n'));
+        QVERIFY(said.contains(QStringLiteral("a choice on a card was \"timeout\"")));
+        QVERIFY(!said.contains(secret) && !said.contains(first));
+        QVERIFY(!QJsonDocument(h.service->stateJson()).toJson().contains(secret.toUtf8()));
+        for (const QJsonObject &event : std::as_const(log.all))
+            QVERIFY(!QJsonDocument(event).toJson().contains(secret.toUtf8()));
+    }
+
+    void deliveredDismissesWithReasonUser_data() {
+        QTest::addColumn<bool>("expanded");
+        QTest::newRow("interactive") << false;
+        QTest::newRow("expanded") << true;
+    }
+
+    void deliveredDismissesWithReasonUser() {
+        QFETCH(bool, expanded);
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        EventLog log(h.service.get());
+        h.run(posterCard(QStringLiteral("a"), 3, 'B',
+                         expanded ? QJsonObject{{QStringLiteral("presentation"), QStringLiteral("passive")}}
+                                  : QJsonObject()),
+              bridge.uniqueName());
+        if (expanded)
+            h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_VERIFY(h.window.shown && h.window.presentation != glance::Presentation::Passive);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QVERIFY(!h.window.shown);
+        QCOMPARE(refsSent(bridge), QStringLiteral("B"));
+        QCOMPARE(log.take().last(), QStringLiteral("dismissed:user t-1"));
+        QCOMPARE(h.service->stateJson()
+                     .value(QStringLiteral("last_dismissed"))
+                     .toObject()
+                     .value(QStringLiteral("reason"))
+                     .toString(),
+                 QStringLiteral("user"));
+    }
+
+    void undeliveredKeepsTheCardAndSaysSo_data() {
+        QTest::addColumn<QString>("answer");
+        const auto refusal = [](const char *code) {
+            return QStringLiteral(R"({"id":"","ok":false,"error":{"code":"%1","message":"no"}})")
+                .arg(QLatin1String(code));
+        };
+        QTest::newRow("unavailable") << refusal("unavailable");
+        QTest::newRow("unsupported") << refusal("unsupported");
+        // An older bridge.
+        QTest::newRow("invalid_request") << refusal("invalid_request");
+        QTest::newRow("not an envelope") << QStringLiteral("[]");
+        QTest::newRow("no answer") << QStringLiteral("org.silent");
+        QTest::newRow("D-Bus error") << QStringLiteral("org.freedesktop.DBus.Error.Failed");
+    }
+
+    void undeliveredKeepsTheCardAndSaysSo() {
+        QFETCH(QString, answer);
+        FakeBridge bridge;
+        const QString delivered = std::exchange(bridge.requestsReply, answer);
+        QVERIFY(bridge.start());
+        Harness h(300);
+        QVERIFY(h.meetBridge());
+        h.run(posterCard(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        h.window.provider->handleKey(Qt::Key_Down);
+        h.window.provider->handleKey(Qt::Key_Return);
+        QTRY_COMPARE(footerOf(h), kNoAnswer);
+        QCOMPARE(h.service->state(), QStringLiteral("interactive"));
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 1);
+        // Pressed again it is asked again, and what was said goes.
+        bridge.requestsReply = delivered;
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QCOMPARE(footerOf(h), QString());
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(refsSent(bridge), QStringLiteral("CC"));
+    }
+
+    void selectWithoutBridgeRequestsInterfaceSaysSo_data() {
+        QTest::addColumn<bool>("present");
+        QTest::newRow("a bridge without it") << true;
+        QTest::newRow("no bridge") << false;
+    }
+
+    void selectWithoutBridgeRequestsInterfaceSaysSo() {
+        QFETCH(bool, present);
+        BridgeInterfaces interfaces;
+        interfaces.requests = false;
+        FakeBridge bridge(interfaces);
+        if (present)
+            QVERIFY(bridge.start());
+        Harness h;
+        if (present)
+            QVERIFY(h.meetBridge());
+        h.run(posterCard(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QTRY_COMPARE(footerOf(h), kNoAnswer);
+        QCOMPARE(h.service->state(), QStringLiteral("interactive"));
+    }
+
+    // OK acts on what is on the screen: after a replace on the new content, never on the old.
+    void okAfterAReplace() {
+        FakeBridge bridge;
+        bridge.requestsReply = QStringLiteral("[]");
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        h.run(posterCard(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        h.window.provider->handleKey(Qt::Key_Down);
+        // Other films: the first is in focus.
+        h.run(posterCard(QStringLiteral("b"), 3, 'K'));
+        QTRY_VERIFY(h.window.shown && h.window.provider);
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 0);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QTRY_COMPARE(refsSent(bridge), QStringLiteral("K"));
+        QTRY_COMPARE(footerOf(h), kNoAnswer);
+        // The same films in another order: the one in focus stays in focus.
+        h.window.provider->handleKey(Qt::Key_Down);
+        h.run(posterCard(QStringLiteral("c"), 3, 'J'));
+        QTRY_VERIFY(h.window.shown && h.window.provider);
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 2);
+        QCOMPARE(footerOf(h), QString());
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QTRY_COMPARE(refsSent(bridge), QStringLiteral("KL"));
+        QTRY_COMPARE(footerOf(h), kNoAnswer);
+        // The button stays in focus too, with whatever it hands back now.
+        h.window.provider->handleKey(Qt::Key_Down);
+        h.run(posterCard(QStringLiteral("d"), 2, 'P'));
+        QTRY_VERIFY(h.window.shown && h.window.provider);
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 2);
+        // Another card has nothing to do with it.
+        h.run(command(QStringLiteral("e"), QStringLiteral("dismiss")));
+        h.run(posterCard(QStringLiteral("f"), 2, 'P'));
+        QTRY_VERIFY(h.window.shown && h.window.provider);
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 0);
+    }
+
+    // The new content waits for the bridge and the old is still on the screen: its references are void.
+    void okWhileNewContentWaits() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        h.run(posterCard(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        const QPointer<glance::ContentProvider> old = h.window.provider;
+        bridge.holdBegin = true;
+        h.run(posterCard(QStringLiteral("b"), 3, 'K',
+                         {{QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        QTRY_COMPARE(bridge.pending(), 1);
+        QVERIFY(h.window.provider == old && h.window.shown);
+        QVERIFY(old->handleKey(Qt::Key_Return));
+        QTest::qWait(100);
+        QVERIFY(bridge.requests.isEmpty());
+        bridge.release();
+        QTRY_VERIFY(h.window.presentation == glance::Presentation::Fullscreen);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        QTRY_COMPARE(refsSent(bridge), QStringLiteral("K"));
+    }
+
+    // The answer to a choice on the old content does not take the new one away.
+    void deliveredAfterAReplace() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        h.run(posterCard(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Return));
+        h.run(posterCard(QStringLiteral("b"), 3, 'K'));
+        QTRY_COMPARE(refsSent(bridge), QStringLiteral("B"));
+        QTest::qWait(200);
+        QCOMPARE(h.service->state(), QStringLiteral("interactive"));
+        QCOMPARE(footerOf(h), QString());
+    }
+
+    // Once its time is over nothing can be chosen on a card, also before the timer looked at the clock,
+    // and what comes after it is not chosen from either.
+    void okAfterExpiry() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        Harness h;
+        QVERIFY(h.meetBridge());
+        EventLog log(h.service.get());
+        h.run(posterCard(QStringLiteral("a")));
+        h.run(
+            posterCard(QStringLiteral("b"), 3, 'K',
+                       {{QStringLiteral("key"), QStringLiteral("next")}, {QStringLiteral("priority"), 10}}));
+        QTRY_VERIFY(h.window.shown);
+        h.now += 30000;
+        h.run(
+            posterCard(QStringLiteral("c"), 3, 'K',
+                       {{QStringLiteral("key"), QStringLiteral("next")}, {QStringLiteral("priority"), 10}}));
+        log.take();
+        const QPointer<glance::ContentProvider> old = h.window.provider;
+        h.now += 30000;
+        QVERIFY(old->handleKey(Qt::Key_Return));
+        QCOMPARE(log.take().first(), QStringLiteral("dismissed:timeout t-1"));
+        QTRY_VERIFY(h.window.shown && h.window.provider && h.window.provider != old);
+        QTest::qWait(100);
+        QVERIFY(bridge.requests.isEmpty());
+        QCOMPARE(h.service->state(), QStringLiteral("interactive"));
+        QCOMPARE(footerOf(h), QString());
     }
 };
 

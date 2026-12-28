@@ -293,6 +293,14 @@ QString Engine::idOfKey(const QString &key) const {
     return {};
 }
 
+const Overlay *Engine::find(const QString &id) const {
+    if (m_active && m_active->id == id)
+        return &*m_active;
+    const auto queued = std::find_if(m_queue.cbegin(), m_queue.cend(),
+                                     [&id](const Overlay &overlay) { return overlay.id == id; });
+    return queued == m_queue.cend() ? nullptr : &*queued;
+}
+
 bool Engine::expire() {
     const bool dropped = dropOverdue();
     if (msUntilExpiry() != 0)

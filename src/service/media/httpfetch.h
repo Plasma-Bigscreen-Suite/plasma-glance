@@ -1,6 +1,6 @@
 // HTTP GET for pictures and MJPEG streams (plan D11): redirects only to trusted origins, at most
-// three hops, a transfer timeout and a size limit. Failures are fixed reason words; URLs are only
-// ever logged redacted.
+// three hops or as many as the limits say, a transfer timeout and a size limit. Failures are fixed reason
+// words; URLs are only ever logged redacted.
 #pragma once
 
 #include <QByteArray>
@@ -23,6 +23,10 @@ struct FetchLimits {
     qint64 maxBytes = kMaxImageBytes;
     // For the whole transfer; 0: none (a stream watches its own stalls).
     int timeoutMs = kFetchTimeoutMs;
+    int maxRedirects = kMaxRedirects;
+    // Sends no cookie, no sign-in used before and not the language of this machine, and stores
+    // nothing. The body comes uncompressed, so `maxBytes` is what goes over the network.
+    bool anonymous = false;
 };
 
 class HttpFetch : public QObject {

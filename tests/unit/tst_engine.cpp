@@ -162,6 +162,9 @@ private Q_SLOTS:
         QCOMPARE(e.queue().at(0).id, second);
         QCOMPARE(e.queue().at(1).id, fourth);
         QCOMPARE(e.queue().at(2).id, third);
+        QCOMPARE(e.find(third), &e.queue().at(2));
+        QCOMPARE(e.find(e.active()->id), e.active());
+        QCOMPARE(e.find(QStringLiteral("none")), nullptr);
         QVERIFY(!e.dismiss(QString(), false).error);
         QCOMPARE(e.active()->id, second);
         QCOMPARE(e.msUntilExpiry(), 30000);

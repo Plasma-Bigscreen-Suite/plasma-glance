@@ -898,6 +898,36 @@ private Q_SLOTS:
         QCOMPARE((CardCursor{1, 1}.selectedRef(card)), refOf(3));
         QCOMPARE((CardCursor{1, 2}.selectedRef(card)), refOf(20));
     }
+
+    // Other content in the place of a card: the focus goes on where the same thing is now.
+    void follow() {
+        const Card card = cursorCard(4, {0, 2, 3}, 2, 2);
+        QCOMPARE(CardCursor::follow(card, {1, 1}, card), (CardCursor{1, 1}));
+        // The item is on another page, and has another place among those with a reference.
+        const Card moved = cursorCard(6, {1, 2, 3, 5}, 4);
+        QCOMPARE(CardCursor::follow(card, {1, 1}, moved), (CardCursor{0, 2}));
+        // It is gone, or can no longer be chosen: the first target.
+        QCOMPARE(CardCursor::follow(card, {1, 1}, cursorCard(4, {0, 2}, 2, 2)), (CardCursor{0, 0}));
+        QCOMPARE(CardCursor::follow(card, {1, 1}, cursorCard(1, {}, 2)), (CardCursor{0, -1}));
+        // A button: the same place and label, whatever its reference is.
+        Card buttons = cursorCard(4, {1, 2, 3}, 2, 2);
+        buttons.actions[1].ref = refOf(9);
+        QCOMPARE(CardCursor::follow(card, {1, 3}, buttons), (CardCursor{1, 3}));
+        QCOMPARE(CardCursor::follow(card, {1, 3}, cursorCard(1, {0}, 2, 2)), (CardCursor{0, 2}));
+        QCOMPARE(CardCursor::follow(card, {1, 3}, cursorCard(4, {0, 2, 3}, 2, 1)), (CardCursor{0, 0}));
+        buttons.actions[1].label = s("Other");
+        QCOMPARE(CardCursor::follow(card, {1, 3}, buttons), (CardCursor{0, 0}));
+        // Without anything to choose the page is what stays.
+        const Card pages = cursorCard(6, {}, 2);
+        QCOMPARE(CardCursor::follow(pages, {2, -1}, pages), (CardCursor{2, -1}));
+        QCOMPARE(CardCursor::follow(pages, {2, -1}, cursorCard(3, {}, 2)), (CardCursor{1, -1}));
+        QCOMPARE(CardCursor::follow(pages, {2, -1}, card), (CardCursor{0, 0}));
+        Card steps = pages;
+        steps.layout = CardLayout::Steps;
+        QCOMPARE(CardCursor::follow(pages, {2, -1}, steps), (CardCursor{0, -1}));
+        // It had no focus, as in the corner.
+        QCOMPARE(CardCursor::follow(card, {}, card), (CardCursor{0, 0}));
+    }
 };
 
 QTEST_GUILESS_MAIN(CardTest)

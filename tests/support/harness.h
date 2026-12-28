@@ -25,7 +25,8 @@ namespace testing {
 struct Harness {
     explicit Harness(int bridgeTimeoutMs = 1500, const QByteArray &settingsJson = QByteArray(),
                      int forwardGiveUpMs = glance::kForwardGiveUpMs,
-                     int takeTimeoutMs = glance::kTakeTimeoutMs) {
+                     int takeTimeoutMs = glance::kTakeTimeoutMs,
+                     glance::OverlayWindow *realWindow = nullptr) {
         if (!settingsJson.isEmpty())
             writeSettings(settingsJson);
         settings = std::make_unique<glance::SettingsStore>(dir.path());
@@ -37,7 +38,7 @@ struct Harness {
         glance::registerBuiltinProviders(providers, false);
         glance::PresenterDeps deps;
         deps.surface = &surface;
-        deps.window = &window;
+        deps.window = realWindow ? realWindow : &window;
         deps.bridge = bridge.get();
         deps.providers = &providers;
         deps.settings = settings.get();
@@ -47,11 +48,12 @@ struct Harness {
         deps.context.bridge = bridge.get();
         deps.context.controls = controls.get();
         deps.context.clock = [this] { return now; };
+        deps.context.cards = cards;
         deps.lostRetryMs = 50;
         presenter = std::make_unique<glance::Presenter>(deps);
         service = std::make_unique<glance::GlanceService>(glance::ServiceDeps{
             [this] { return now; }, settings.get(), lock.get(), bridge.get(), presenter.get(), false,
-            QStringLiteral("1.2.3"), QStringLiteral("t"), forwardGiveUpMs});
+            QStringLiteral("1.2.3"), QStringLiteral("t"), forwardGiveUpMs, cards});
     }
 
     void writeSettings(const QByteArray &json) {
@@ -91,6 +93,7 @@ struct Harness {
 
     qint64 now = 1'700'000'000'000;
     QTemporaryDir dir;
+    std::shared_ptr<glance::CardDesk> cards = std::make_shared<glance::CardDesk>();
     FakeSurface surface;
     FakeWindow window;
     glance::ProviderRegistry providers;

@@ -52,15 +52,27 @@ inline QJsonArray films(int count) {
     return items;
 }
 
+// The same films with a picture each: <origin>/poster/1 ...
+inline QJsonArray posters(int count, const QString &origin) {
+    QJsonArray items = films(count);
+    for (int i = 0; i < count; ++i) {
+        QJsonObject item = items.at(i).toObject();
+        item.insert(QStringLiteral("image"), QStringLiteral("%1/poster/%2").arg(origin).arg(i + 1));
+        items[i] = item;
+    }
+    return items;
+}
+
 // One of a card's buttons; every `mark` gives another reference.
 inline QJsonObject cardAction(const QString &label, char mark = 'a') {
     return {{QStringLiteral("label"), label}, {QStringLiteral("ref"), QString(22, QLatin1Char(mark))}};
 }
 
 inline glance::ShowSpec cardSpec(const QJsonObject &content,
-                                 glance::Presentation presentation = glance::Presentation::Passive) {
+                                 glance::Presentation presentation = glance::Presentation::Passive,
+                                 const QStringList &trustedOrigins = {}) {
     glance::ShowSpec spec;
-    const auto error = glance::parseCard(content, {}, &spec.content.card);
+    const auto error = glance::parseCard(content, trustedOrigins, &spec.content.card);
     if (error)
         qFatal("not a card: %s", qPrintable(error->message));
     spec.content.type = QStringLiteral("card");

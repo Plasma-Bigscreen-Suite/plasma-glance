@@ -11,12 +11,14 @@
 #include <QUrl>
 
 #include <functional>
+#include <memory>
 
 class QNetworkAccessManager;
 
 namespace glance {
 
 class BridgeClient;
+struct CardDesk;
 class ControlsBackend;
 class MediaBackend;
 class SettingsStore;
@@ -86,6 +88,8 @@ struct ProviderContext {
     Clock clock;
     // Runs a command as if a person had sent it (TV controls, the end of a video).
     std::function<void(const QJsonObject &request)> execute;
+    // What cards share with the service.
+    std::shared_ptr<CardDesk> cards;
 };
 
 using ProviderFactory =

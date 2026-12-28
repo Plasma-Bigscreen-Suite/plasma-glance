@@ -1,5 +1,5 @@
-// The bottom of a card: its buttons, then which page of how many this is. Nothing when it has
-// neither. The button in focus looks like the tile in focus of the quick menu.
+// The bottom of a card: its buttons, then a line with a sentence and which page of how many this is.
+// Nothing when it has none of these. The button in focus looks like the tile in focus of the quick menu.
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -11,7 +11,7 @@ Column {
     readonly property real unit: footer.metrics.unit ?? 1
     readonly property real gap: footer.metrics.spacing ?? 0
 
-    topPadding: buttons.visible || pageLine.visible ? footer.gap : 0
+    topPadding: buttons.visible || status.visible ? footer.gap : 0
     spacing: footer.gap
 
     Grid {
@@ -65,21 +65,49 @@ Column {
         }
     }
 
-    Text {
-        id: pageLine
-        objectName: "page"
+    // Also there while it is empty, so nothing moves when the sentence comes.
+    Item {
+        id: status
         width: parent.width
         height: footer.metrics.smallLine ?? 0
-        visible: text.length > 0
-        horizontalAlignment: Text.AlignRight
-        verticalAlignment: Text.AlignVCenter
-        textFormat: Text.PlainText
-        maximumLineCount: 1
-        color: "#c8ffffff"
-        font.pixelSize: footer.metrics.smallText ?? 1
-        text: footer.provider ? footer.provider.pageText : ""
+        visible: footer.metrics.statusLine ?? false
 
-        Accessible.role: Accessible.StaticText
-        Accessible.name: footer.provider ? footer.provider.spokenPage : ""
+        // Why nothing came of a choice.
+        Text {
+            objectName: "sentence"
+            width: parent.width - (pageLine.visible ? pageLine.implicitWidth + footer.gap : 0)
+            height: parent.height
+            visible: text.length > 0
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            maximumLineCount: 1
+            elide: Text.ElideRight
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.max(1, Math.round((footer.metrics.smallText ?? 1) * 0.6))
+            color: "#ffffff"
+            font.pixelSize: footer.metrics.smallText ?? 1
+            font.bold: true
+            text: footer.provider ? footer.provider.footerText : ""
+
+            Accessible.role: Accessible.StaticText
+            Accessible.name: footer.provider ? footer.provider.footerText : ""
+        }
+
+        Text {
+            id: pageLine
+            objectName: "page"
+            anchors.right: parent.right
+            height: parent.height
+            visible: text.length > 0
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            maximumLineCount: 1
+            color: "#c8ffffff"
+            font.pixelSize: footer.metrics.smallText ?? 1
+            text: footer.provider ? footer.provider.pageText : ""
+
+            Accessible.role: Accessible.StaticText
+            Accessible.name: footer.provider ? footer.provider.spokenPage : ""
+        }
     }
 }

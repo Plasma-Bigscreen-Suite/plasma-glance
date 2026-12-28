@@ -65,7 +65,8 @@ QStringList builtinViews(bool webEngine) {
                       QStringLiteral("CameraView.qml"),   QStringLiteral("CamerasView.qml"),
                       QStringLiteral("VideoView.qml"),    QStringLiteral("ControlsView.qml"),
                       QStringLiteral("TimerView.qml"),    QStringLiteral("WeatherView.qml"),
-                      QStringLiteral("CardTextView.qml"), QStringLiteral("CardRowsView.qml")};
+                      QStringLiteral("CardTextView.qml"), QStringLiteral("CardRowsView.qml"),
+                      QStringLiteral("CardGridView.qml")};
     if (webEngine)
         views.append(QStringLiteral("DashboardView.qml"));
     return views;

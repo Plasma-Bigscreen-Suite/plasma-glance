@@ -28,6 +28,7 @@ target_link_libraries(glance_cli PUBLIC glance_core Qt6::Core Qt6::DBus)
 add_library(glance_service_lib STATIC
     service/bridgeclient.cpp
     service/cardfit.cpp
+    service/cardimages.cpp
     service/controlsbackend.cpp
     service/dbusadaptor.cpp
     service/glanceservice.cpp

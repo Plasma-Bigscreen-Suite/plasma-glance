@@ -81,6 +81,9 @@ struct CardCursor {
     // An arrow key goes to the next or previous target and, past the edge of the page, to the next
     // or previous page; at the very ends nothing moves. False for any other key.
     bool move(const Card &card, int key);
+    // Where to go on when `now` takes the place of `before`: the same reference, wherever it is now, or
+    // the same button; without either the first target. A page without any is the same page.
+    static CardCursor follow(const Card &before, const CardCursor &was, const Card &now);
     // The ref of the target in focus; empty without one.
     QString selectedRef(const Card &card) const;
 

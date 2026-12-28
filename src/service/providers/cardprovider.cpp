@@ -3,8 +3,11 @@
 #include "geometry.h"
 #include "settingsstore.h"
 
+#include <QPointer>
+
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace glance {
 
@@ -13,20 +16,30 @@ namespace {
 // The most rows SensorView holds on the whole of a 720p screen, where it does not get smaller.
 constexpr int kSensorRows = 6;
 
+bool isOk(int key) {
+    return key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Select;
+}
+
 } // namespace
 
 CardProvider::CardProvider(const ShowSpec &spec, const ProviderContext &context, QObject *parent)
     : ContentProvider(parent), m_spec(spec), m_card(spec.content.card),
+      m_desk(context.cards ? context.cards : std::make_shared<CardDesk>()),
+      m_overlayId(m_desk->overlayId ? m_desk->overlayId() : QString()),
       m_textScale(context.settings ? context.settings->settings().textScale : 1) {
     // All rows at once, whatever the size of a page.
     if (plainRows())
         m_card.pageSize = kSensorRows;
     m_autoHeight = wantedHeight();
+    if (context.network && context.settings)
+        m_artwork = new CardArtwork(context.network, context.settings, m_desk->pictures, this);
+    if (m_artwork)
+        connect(m_artwork, &CardArtwork::loaded, this, &CardProvider::picturesChanged);
 }
 
 const QList<CardLayout> &CardProvider::layouts() {
     static const QList<CardLayout> layouts{CardLayout::Text, CardLayout::KeyValue, CardLayout::List,
-                                           CardLayout::Steps};
+                                           CardLayout::PosterGrid, CardLayout::Steps};
     return layouts;
 }
 
@@ -46,8 +59,10 @@ QUrl CardProvider::view() const {
     if (plainRows())
         return viewUrl(QStringLiteral("SensorView.qml"));
     // Without items the view shows the title and the buttons, around the sentence of ErrorState.
-    return viewUrl(ready() && m_card.layout != CardLayout::Text ? QStringLiteral("CardRowsView.qml")
-                                                                : QStringLiteral("CardTextView.qml"));
+    if (!ready() || m_card.layout == CardLayout::Text)
+        return viewUrl(QStringLiteral("CardTextView.qml"));
+    return viewUrl(m_card.layout == CardLayout::PosterGrid ? QStringLiteral("CardGridView.qml")
+                                                           : QStringLiteral("CardRowsView.qml"));
 }
 
 // The height at the 1080p reference before the presenter multiplies it by the text_scale setting.
@@ -65,8 +80,9 @@ int CardProvider::wantedHeight() const {
         // Every page: the card stays as it is while they turn. In the corner they do not.
         const int pages = m_spec.presentation == Presentation::Passive ? 1 : CardCursor::pages(m_card);
         for (CardCursor cursor; cursor.page < pages; ++cursor.page) {
-            const CardFit fit = fitCard(m_card, cursor.pageItems(m_card), width,
-                                        std::numeric_limits<double>::infinity(), scale, m_textScale);
+            const CardFit fit = fitCard(m_card, cursor.pageItems(m_card),
+                                        {width, std::numeric_limits<double>::infinity(), scale, m_textScale,
+                                         m_spec.presentation != Presentation::Passive});
             double height = fit.height;
             if (!ready()) {
                 const int lines = linesOf(m_card.summary, qRound(cardsize::sentenceText * scale),
@@ -85,6 +101,28 @@ void CardProvider::start() {
         setStatus(QStringLiteral("ready"));
     else
         setStatus(QStringLiteral("error"), m_card.summary);
+    loadPictures();
+}
+
+void CardProvider::stop() {
+    if (m_artwork)
+        m_artwork->stop();
+}
+
+void CardProvider::loadPictures() {
+    const QList<int> indexes = m_cursor.pageItems(m_card);
+    for (const int index : indexes) {
+        if (m_artwork)
+            m_artwork->load(index, m_card.items.at(index).image);
+    }
+}
+
+QStringList CardProvider::pictures() const {
+    QStringList sources;
+    const QList<int> indexes = m_cursor.pageItems(m_card);
+    for (const int index : indexes)
+        sources.append(m_artwork ? m_artwork->source(index) : QString());
+    return sources;
 }
 
 void CardProvider::setPresentation(Presentation presentation) {
@@ -92,10 +130,13 @@ void CardProvider::setPresentation(Presentation presentation) {
     m_presentation = presentation;
     if (presentation == Presentation::Passive) {
         setCursor(CardCursor());
+        setFooterText(QString());
     } else if (!focused) {
-        CardCursor cursor;
-        cursor.focus = cursor.targets(m_card) > 0 ? 0 : -1;
-        setCursor(cursor);
+        // Other content for the overlay whose card had the keyboard goes on where that was.
+        const CardDesk::Place &last = m_desk->last;
+        const bool same = !m_overlayId.isEmpty() && last.overlayId == m_overlayId;
+        setCursor(same ? CardCursor::follow(last.card, last.cursor, m_card)
+                       : CardCursor::follow(m_card, CardCursor(), m_card));
     }
     Q_EMIT metricsChanged();
 }
@@ -109,16 +150,44 @@ void CardProvider::setScreen(const QSize &screen, double overscan) {
 bool CardProvider::handleKey(int key) {
     if (m_presentation == Presentation::Passive)
         return false;
+    if (isOk(key)) {
+        const QString ref = m_cursor.selectedRef(m_card);
+        if (ref.isEmpty())
+            return false;
+        choose(ref);
+        return true;
+    }
     CardCursor cursor = m_cursor;
     const bool moved = cursor.move(m_card, key);
     setCursor(cursor);
     return moved;
 }
 
+void CardProvider::choose(const QString &ref) {
+    if (std::exchange(m_choosing, true))
+        return;
+    setFooterText(QString());
+    m_desk->select(ref, [card = QPointer<CardProvider>(this)] {
+        if (!card)
+            return;
+        card->m_choosing = false;
+        if (card->m_presentation != Presentation::Passive)
+            card->setFooterText(QStringLiteral("Home Assistant did not answer"));
+    });
+}
+
+void CardProvider::setFooterText(const QString &text) {
+    if (std::exchange(m_footerText, text) != text)
+        Q_EMIT footerTextChanged();
+}
+
 void CardProvider::setCursor(const CardCursor &cursor) {
     const CardCursor before = std::exchange(m_cursor, cursor);
+    m_desk->last = {m_overlayId, m_card, m_cursor};
     if (before.page != cursor.page) {
+        loadPictures();
         Q_EMIT pageChanged();
+        Q_EMIT picturesChanged();
         Q_EMIT metricsChanged();
     }
     if (before.focus != cursor.focus)
@@ -185,8 +254,9 @@ QSize CardProvider::surface() const {
 
 CardFit CardProvider::fit() const {
     const QSize size = surface();
-    return fitCard(m_card, m_cursor.pageItems(m_card), size.width(), size.height(), referenceScale(m_screen),
-                   m_textScale);
+    return fitCard(m_card, m_cursor.pageItems(m_card),
+                   {double(size.width()), double(size.height()), referenceScale(m_screen), m_textScale,
+                    m_presentation != Presentation::Passive});
 }
 
 QVariantMap CardProvider::sentence() const {
@@ -224,7 +294,16 @@ QVariantMap CardProvider::metrics() const {
             {QStringLiteral("action"), pixels(cardsize::action, fit.textUnit)},
             {QStringLiteral("summaryLines"), fit.summaryLines},
             {QStringLiteral("rowLines"), fit.rowLines},
-            {QStringLiteral("actionColumns"), fit.actionColumns}};
+            {QStringLiteral("actionColumns"), fit.actionColumns},
+            {QStringLiteral("statusLine"), fit.statusLine},
+            {QStringLiteral("tileColumns"), fit.grid.columns},
+            {QStringLiteral("tileWidth"), fit.grid.tileWidth},
+            {QStringLiteral("tileHeight"), fit.grid.tileHeight},
+            {QStringLiteral("tileInset"), pixels(cardsize::tileInset, fit.unit)},
+            {QStringLiteral("tileGap"), pixels(cardsize::tileGap, fit.unit)},
+            {QStringLiteral("pictureHeight"), fit.grid.picture},
+            {QStringLiteral("labelLines"), fit.grid.labelLines},
+            {QStringLiteral("plainLines"), fit.grid.plainLines}};
 }
 
 } // namespace glance

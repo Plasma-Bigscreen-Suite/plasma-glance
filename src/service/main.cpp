@@ -1,5 +1,6 @@
 // plasma-glance-service: owns org.bigscreen.Glance on the session bus and shows the overlays.
 #include "bridgeclient.h"
+#include "carddesk.h"
 #include "controlsbackend.h"
 #include "dbusadaptor.h"
 #include "glanceservice.h"
@@ -19,6 +20,8 @@
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
+#include <QQmlEngine>
+#include <QQuickView>
 #include <QRandomGenerator>
 #include <QStandardPaths>
 
@@ -88,6 +91,9 @@ int main(int argc, char **argv) {
     context.clock = clock;
     context.media = [](QObject *parent) -> MediaBackend * { return new QtMediaBackend(parent); };
     GlanceService *service = nullptr;
+    context.cards = std::make_shared<CardDesk>();
+    window.view()->engine()->addImageProvider(QStringLiteral("card"),
+                                              new CardImages(context.cards->pictures));
     context.execute = [&service](const QJsonObject &request) { service->runOwn(request); };
     PresenterDeps presenterDeps;
     presenterDeps.surface = surface.get();
@@ -99,7 +105,8 @@ int main(int argc, char **argv) {
     Presenter presenter(presenterDeps);
     GlanceService glance({clock, &settings, &lock, &bridge, &presenter, kWebEngine,
                           QStringLiteral(GLANCE_VERSION),
-                          QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16)});
+                          QString::number(QRandomGenerator::global()->bounded(0x1000, 0xffff), 16),
+                          kForwardGiveUpMs, context.cards});
     service = &glance;
     QObject::connect(&signals_, &UnixSignals::quitRequested, &presenter,
                      [&presenter] { presenter.shutdown(&QCoreApplication::quit); });

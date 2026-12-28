@@ -113,6 +113,38 @@ private Q_SLOTS:
         QCOMPARE(fetch(server.url(QStringLiteral("/r0"))), QStringLiteral("!redirect"));
     }
 
+    void noRedirectWhereNoneIsAllowed() {
+        server.route(QStringLiteral("/target"), body("there"));
+        server.route(QStringLiteral("/once"), redirect(QStringLiteral("/target")));
+        server.requested.clear();
+        FetchLimits limits;
+        limits.maxRedirects = 0;
+        QCOMPARE(fetch(server.url(QStringLiteral("/once")), limits), QStringLiteral("!redirect"));
+        QCOMPARE(server.requested, QStringList{QStringLiteral("/once")});
+    }
+
+    // Neither what this machine is nor what the server said before; an ordinary fetch sends the cookie.
+    void anonymousSaysNothing() {
+        HttpResponse response = body("hello");
+        response.headers.emplaceBack("Set-Cookie", "who=me");
+        server.route(QStringLiteral("/cookie"), response);
+        const auto head = [&](const FetchLimits &limits) {
+            server.heads.clear();
+            fetch(server.url(QStringLiteral("/cookie")), limits);
+            return server.heads.value(0).toLower();
+        };
+        FetchLimits anonymous;
+        anonymous.anonymous = true;
+        head(anonymous);
+        QVERIFY(!head({}).contains("cookie:"));
+        QVERIFY(head({}).contains("cookie: who=me"));
+        const QByteArray sent = head(anonymous);
+        for (const char *name : {"cookie:", "authorization:", "referer:", "glance"})
+            QVERIFY2(!sent.contains(name), sent.constData());
+        QVERIFY2(sent.contains("accept-language: *\r\n"), sent.constData());
+        QVERIFY2(sent.contains("accept-encoding: identity\r\n"), sent.constData());
+    }
+
     void streamDeliversChunks() {
         HttpResponse response = body("one", "multipart/x-mixed-replace;boundary=b");
         response.chunks.append("two");

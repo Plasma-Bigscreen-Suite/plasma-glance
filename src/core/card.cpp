@@ -412,4 +412,32 @@ QString CardCursor::selectedRef(const Card &card) const {
     return card.actions.at(focus - items.size()).ref;
 }
 
+CardCursor CardCursor::follow(const Card &before, const CardCursor &was, const Card &now) {
+    CardCursor first;
+    first.focus = first.targets(now) > 0 ? 0 : -1;
+    CardCursor same;
+    same.page = qMin(was.page, pages(now) - 1);
+    const int onPage = static_cast<int>(refItems(was, before).size());
+    if (was.focus < 0) {
+        const bool plain = was.targets(before) == 0 && same.targets(now) == 0;
+        return plain && before.layout == now.layout ? same : first;
+    }
+    if (was.focus < onPage) {
+        const QString ref = was.selectedRef(before);
+        const auto item = std::find_if(now.items.cbegin(), now.items.cend(),
+                                       [&ref](const CardItem &other) { return other.ref == ref; });
+        if (item == now.items.cend())
+            return first;
+        const int index = static_cast<int>(item - now.items.cbegin());
+        same.page = index / now.pageSize;
+        same.focus = static_cast<int>(refItems(same, now).indexOf(index));
+        return same;
+    }
+    const int action = was.focus - onPage;
+    if (action >= now.actions.size() || now.actions.at(action).label != before.actions.at(action).label)
+        return first;
+    same.focus = static_cast<int>(refItems(same, now).size()) + action;
+    return same;
+}
+
 } // namespace glance
