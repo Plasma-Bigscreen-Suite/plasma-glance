@@ -433,6 +433,9 @@ void Presenter::unload() {
         m_provider->deleteLater();
     }
     m_provider = nullptr;
+    // Nothing of what was shown is kept.
+    m_placedFor = nullptr;
+    m_placedSpec = ShowSpec();
 }
 
 void Presenter::clear() {

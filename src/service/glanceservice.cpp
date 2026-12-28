@@ -46,6 +46,8 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
     connect(m_deps.presenter, &Presenter::bridgeAnswered, this, [this] {
         m_engine.setCounting(!m_deps.presenter->waitsForBridge());
+        // A card that was still on screen took keys until now.
+        forgetCard();
         schedule();
         announce();
     });
@@ -372,13 +374,16 @@ void GlanceService::changed(const QString &reason) {
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();
     m_deps.presenter->reconcile();
-    // The desk forgets a card that is gone. Only the desk: the presenter keeps the last request it
-    // placed, and the window its title, until the next one. And only now, as the view of the card takes
-    // keys until the presenter took it off.
-    if (!m_engine.find(m_deps.cards->last.overlayId))
-        m_deps.cards->last = {};
+    // Only now: the view of a card takes keys until the presenter took it off.
+    forgetCard();
     schedule();
     announce();
+}
+
+void GlanceService::forgetCard() {
+    const Overlay *overlay = m_engine.find(m_deps.cards->last.overlayId);
+    if (!overlay || overlay->spec.content.type != QLatin1String("card"))
+        m_deps.cards->last = {};
 }
 
 void GlanceService::schedule() {

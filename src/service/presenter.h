@@ -63,6 +63,8 @@ public:
     void shutdown(std::function<void()> done);
     const Visible &applied() const { return m_applied; }
     ContentProvider *provider() const { return m_provider; }
+    // The request the surface was last placed for; empty once its content is unloaded.
+    const ShowSpec &placed() const { return m_placedSpec; }
 
 Q_SIGNALS:
     void interruptionChanged();

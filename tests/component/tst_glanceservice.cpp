@@ -1263,7 +1263,8 @@ private Q_SLOTS:
     // Nothing of a card stays behind once its overlay is gone, whichever way it went.
     void goneCardIsForgotten_data() {
         QTest::addColumn<QString>("end");
-        for (const char *end : {"dismissed", "back", "chosen", "expired", "locked", "expired below"})
+        for (const char *end : {"dismissed", "back", "chosen", "expired", "locked", "expired below",
+                                "replaced", "replaced, after the bridge answered"})
             QTest::newRow(end) << QString::fromLatin1(end);
     }
 
@@ -1281,7 +1282,28 @@ private Q_SLOTS:
         QVERIFY(h.window.provider->handleKey(Qt::Key_Down));
         QCOMPARE(h.cards->last.overlayId, QStringLiteral("t-1"));
         QCOMPARE(h.cards->last.card.items.size(), 3);
-        if (end == QLatin1String("dismissed")) {
+        QCOMPARE(h.presenter->placed().content.title, QStringLiteral("Tonight"));
+        QCOMPARE(h.presenter->placed().content.card.items.size(), 3);
+        const bool replaced = end.startsWith(QLatin1String("replaced"));
+        if (replaced) {
+            // The same overlay goes on with something else. Full screen, that waits for the bridge, and
+            // the card takes keys meanwhile.
+            const bool waits = end != QLatin1String("replaced");
+            bridge.holdBegin = waits;
+            h.run(notify(QStringLiteral("n"),
+                         {{QStringLiteral("key"), QStringLiteral("films")},
+                          {QStringLiteral("presentation"),
+                           waits ? QStringLiteral("fullscreen") : QStringLiteral("interactive")}}),
+                  bridge.uniqueName());
+            if (waits) {
+                QTRY_COMPARE(bridge.pending(), 1);
+                QVERIFY(h.window.provider->handleKey(Qt::Key_Down));
+                QCOMPARE(h.cards->last.overlayId, QStringLiteral("t-1"));
+                bridge.release();
+            }
+            QTRY_COMPARE(h.presenter->placed().content.title, QStringLiteral("Hello"));
+            QVERIFY(h.service->engine().find(QStringLiteral("t-1")));
+        } else if (end == QLatin1String("dismissed")) {
             h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
         } else if (end == QLatin1String("back")) {
             h.window.pressBack();
@@ -1302,7 +1324,13 @@ private Q_SLOTS:
             }
             h.now += 60000;
         }
-        QTRY_VERIFY(!h.service->engine().find(QStringLiteral("t-1")));
+        if (!replaced) {
+            QTRY_VERIFY(!h.service->engine().find(QStringLiteral("t-1")));
+            QCOMPARE(h.presenter->placed().content.type, QString());
+            QCOMPARE(h.presenter->placed().content.title, QString());
+            QCOMPARE(h.presenter->placed().key, QString());
+        }
+        QVERIFY(h.presenter->placed().content.card == glance::Card());
         QVERIFY(h.cards->last.overlayId.isEmpty());
         QVERIFY(h.cards->last.card == glance::Card());
         QVERIFY(h.cards->last.cursor == glance::CardCursor());

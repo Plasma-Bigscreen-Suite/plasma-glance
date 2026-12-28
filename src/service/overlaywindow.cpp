@@ -53,6 +53,11 @@ void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int
     Q_EMIT changed();
 }
 
+void PresentationModel::clearTitle() {
+    m_title.clear();
+    Q_EMIT changed();
+}
+
 QuickOverlayWindow::QuickOverlayWindow(QObject *parent)
     : OverlayWindow(parent), m_view(new QQuickView), m_model(new PresentationModel(this)) {
     m_view->setColor(Qt::transparent);
@@ -97,6 +102,7 @@ void QuickOverlayWindow::setContent(ContentProvider *provider, const ShowSpec &s
 void QuickOverlayWindow::clearContent() {
     m_provider = nullptr;
     m_view->rootObject()->setProperty("provider", QVariant::fromValue<QObject *>(nullptr));
+    m_model->clearTitle();
 }
 
 void QuickOverlayWindow::show() {

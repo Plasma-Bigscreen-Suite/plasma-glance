@@ -164,6 +164,51 @@ private Q_SLOTS:
         QTRY_COMPARE(bridge.requests.size(), sent + 1);
     }
 
+    // Once a card is gone or replaced, neither the presenter nor the real window has its texts any more.
+    void goneCardLeavesNoText_data() {
+        QTest::addColumn<QString>("end");
+        for (const char *end : {"dismissed", "expired", "replaced"})
+            QTest::newRow(end) << QString::fromLatin1(end);
+    }
+
+    void goneCardLeavesNoText() {
+        QFETCH(QString, end);
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        glance::QuickOverlayWindow window;
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, glance::kTakeTimeoutMs, &window);
+        window.view()->resize(960, 900);
+        QVERIFY(h.meetBridge());
+        h.run({{QStringLiteral("id"), QStringLiteral("a")},
+               {QStringLiteral("command"), QStringLiteral("show")},
+               {QStringLiteral("key"), QStringLiteral("films")},
+               {QStringLiteral("presentation"), QStringLiteral("interactive")},
+               {QStringLiteral("duration"), 0},
+               {QStringLiteral("content"),
+                cardJson(QStringLiteral("list"), films(2), {{QStringLiteral("expires"), 60}})}},
+              bridge.uniqueName());
+        QTRY_VERIFY(window.view()->isVisible());
+        QCOMPARE(window.model()->title(), QStringLiteral("Tonight"));
+        QCOMPARE(h.presenter->placed().content.card.items.size(), 2);
+        QString left;
+        if (end == QLatin1String("dismissed")) {
+            h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        } else if (end == QLatin1String("expired")) {
+            h.now += 60000;
+        } else {
+            h.run(notify(QStringLiteral("n"),
+                         {{QStringLiteral("key"), QStringLiteral("films")}, {QStringLiteral("duration"), 0}}),
+                  bridge.uniqueName());
+            left = QStringLiteral("Hello");
+        }
+        QTRY_COMPARE(window.model()->title(), left);
+        QCOMPARE(window.view()->isVisible(), !left.isEmpty());
+        QCOMPARE(window.view()->title(), QStringLiteral("Plasma Glance"));
+        QCOMPARE(h.presenter->placed().content.title, left);
+        QVERIFY(h.presenter->placed().content.card == glance::Card());
+        QVERIFY(h.cards->last.card == glance::Card());
+    }
+
     // The service itself fetches the posters and shows them without a complaint.
     void serviceFetchesPosters() {
         FakeBridge bridge;

@@ -119,8 +119,10 @@ private Q_SLOTS:
         // The loader created the notification view and handed it the provider.
         QTRY_VERIFY(root->findChild<QQuickItem *>(QString(), Qt::FindChildrenRecursively));
         QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
+        QCOMPARE(window.model()->title(), QStringLiteral("Door"));
         window.clearContent();
         QCOMPARE(root->property("provider").value<QObject *>(), nullptr);
+        QCOMPARE(window.model()->title(), QString());
 
         Content sensor;
         sensor.type = QStringLiteral("sensor");
