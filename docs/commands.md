@@ -259,7 +259,8 @@ name or password. A malformed one is `invalid_request`. One that is well formed 
 in `trusted_origins`, or whose picture does not come, leaves a tile with the texts alone; the card is
 shown all the same, and nothing on it says why.
 
-Glance fetches the pictures of the page that is shown, each once, at most four at a time. A picture is
+Glance fetches the pictures of a page when it is shown, each once, at most four at a time. Those that still
+wait when the page is turned are fetched all the same, before the ones of the next page. A picture is
 JPEG, PNG or WebP (WebP where Qt has the plugin for it; of an animation the first frame), at most 256 KiB
 and 4096 pixels on a side and 8000000 pixels in all, and has to arrive within 2 seconds. Redirects are not
 followed, not even to a trusted origin. See [security.md](security.md#pictures-on-cards).
@@ -275,7 +276,9 @@ which one this is ("2 / 3"). Back works as on every overlay: it shrinks an expan
 that was shown interactive or fullscreen.
 
 A `show` with the card's `key` keeps the focus on the item with the same `ref`, wherever it is now, or on
-the button with the same place and label; otherwise the focus starts at the first.
+the button with the same place and label; otherwise it starts on the first page, at the first thing that can
+be chosen there. When the page itself had the focus, the new card has the same layout and nothing can be
+chosen on that page of it either, it stays on that page (or on its last one, when it has fewer).
 
 For a screen reader every item is one row that says all its texts: in a comparison each value with the name
 of its column, in a chart the number with its sign and unit. The title, the page, the buttons, the focus and
@@ -339,7 +342,7 @@ overlay that another one interrupts stays on screen until the other is ready to 
 `get_state` and the overlay events name the other from the moment it is accepted: `dismiss` without an
 id closes that one, also while it is not on screen yet. Back closes what is on screen. The
 `duration` of an overlay that has to wait starts when it is on screen; until then its `expires_at` is
-`null`.
+`null`, or for a card with `expires` ([Cards](#how-long-a-card-stays)) the time at which that is over.
 
 `get_state` has `interruption` (whether the bridge holds something for Glance) and `sound`: `free`,
 `busy` (a player did not confirm that it let go) or `unknown` (a player or the bridge cannot tell)
@@ -349,9 +352,10 @@ while the sound was taken, otherwise `null`.
 
 A `show` with `presentation` `fullscreen` and a higher `priority` than the full-screen overlay on
 screen interrupts it, also one a person opened: a doorbell over a card someone reads. The interrupted
-overlay waits below it (`hidden`, `preempted`), and comes back as it was, with the time it had left,
-when the one above is closed with Back, runs out or is dismissed (a card whose `expires` passes
-meanwhile is dismissed where it waits). At most four wait like this; a fifth interruption queues
+overlay waits below it (`hidden`, `preempted`), and comes back with the time it had left when the one
+above is closed with Back, runs out or is dismissed. A card comes back on the page and with the focus it
+had, but at its beginning when another card was shown meanwhile; its `expires` goes on while it waits, and
+when that passes it is dismissed where it waits. At most four wait like this; a fifth interruption queues
 instead. An equal or lower `priority`, and anything that is not full screen, waits until a person
 closes what they opened. What was playing stays paused for as long as the overlay on screen or a
 full-screen one below it pauses it, also below a passive overlay. The TV controls, an overlay with

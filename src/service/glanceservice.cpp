@@ -372,8 +372,9 @@ void GlanceService::changed(const QString &reason) {
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();
     m_deps.presenter->reconcile();
-    // A card that is gone leaves no texts and references behind. Only now, as its view takes keys until
-    // the presenter took it off.
+    // The desk forgets a card that is gone. Only the desk: the presenter keeps the last request it
+    // placed, and the window its title, until the next one. And only now, as the view of the card takes
+    // keys until the presenter took it off.
     if (!m_engine.find(m_deps.cards->last.overlayId))
         m_deps.cards->last = {};
     schedule();

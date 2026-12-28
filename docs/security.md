@@ -74,7 +74,8 @@ blocked" card and no row in the settings window offers the origin.
 - No redirect is followed, not even to a trusted origin.
 - The request carries no cookie, no stored sign-in, no referrer and no language.
 - At most 256 KiB, counted as it comes, and at most 2 seconds from the request to the last byte.
-- At most four at a time, and only those of the page that is shown.
+- At most four at a time, and only those of pages that were shown. The ones that still wait when a page is
+  turned are fetched all the same; when the card leaves the screen, all that is under way or waits is dropped.
 - Only JPEG, PNG and WebP, told by their first bytes and not by what the server calls them; no SVG. A picture
   of more than 4096 pixels on a side or 8000000 in all is not decoded.
 - Pictures are kept in memory only, and until the card leaves the screen.
