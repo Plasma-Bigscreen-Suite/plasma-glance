@@ -160,6 +160,10 @@ bool CardProvider::handleKey(int key) {
     return moved;
 }
 
+bool CardProvider::handleRepeat(int key) {
+    return isOk(key) || handleKey(key);
+}
+
 void CardProvider::choose(const QString &ref) {
     if (std::exchange(m_choosing, true))
         return;

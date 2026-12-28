@@ -54,6 +54,8 @@ public:
     void setPresentation(Presentation presentation) override;
     void setScreen(const QSize &screen, double overscan) override;
     bool handleKey(int key) override;
+    // One press of OK is one choice, however long it is held.
+    bool handleRepeat(int key) override;
 
     QString title() const { return m_card.title; }
     QString summary() const;

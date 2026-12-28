@@ -112,8 +112,9 @@ void QuickOverlayWindow::hide() {
 bool QuickOverlayWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() != QEvent::KeyPress)
         return OverlayWindow::eventFilter(watched, event);
-    const int key = static_cast<QKeyEvent *>(event)->key();
-    if (m_provider && m_provider->handleKey(key))
+    const auto *press = static_cast<QKeyEvent *>(event);
+    const int key = press->key();
+    if (m_provider && (press->isAutoRepeat() ? m_provider->handleRepeat(key) : m_provider->handleKey(key)))
         return true;
     if (isBackKey(key)) {
         Q_EMIT backRequested();

@@ -24,7 +24,11 @@ namespace {
 class KeyProvider : public TextProvider {
 public:
     using TextProvider::TextProvider;
-    bool handleKey(int key) override { return key == Qt::Key_Return; }
+    bool handleKey(int key) override {
+        ++presses;
+        return key == Qt::Key_Return;
+    }
+    int presses = 0;
 };
 
 Content notification(const QString &icon = QString()) {
@@ -36,8 +40,8 @@ Content notification(const QString &icon = QString()) {
     return content;
 }
 
-bool sendKey(QWindow *window, int key) {
-    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+bool sendKey(QWindow *window, int key, bool repeat = false) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, QString(), repeat);
     QCoreApplication::sendEvent(window, &event);
     return event.isAccepted();
 }
@@ -247,6 +251,10 @@ private Q_SLOTS:
         // The provider consumes Return; back keys go one step back; anything else passes.
         QVERIFY(sendKey(window.view(), Qt::Key_Return));
         QCOMPARE(back.size(), 0);
+        // Also while it is held: Louder in the quick menu goes on.
+        const int presses = provider.presses;
+        QVERIFY(sendKey(window.view(), Qt::Key_Return, true));
+        QCOMPARE(provider.presses, presses + 1);
         sendKey(window.view(), Qt::Key_Escape);
         sendKey(window.view(), Qt::Key_Back);
         QCOMPARE(back.size(), 2);

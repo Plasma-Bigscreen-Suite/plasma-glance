@@ -54,6 +54,8 @@ public:
         Q_UNUSED(key);
         return false;
     }
+    // The same key again while it is held down.
+    virtual bool handleRepeat(int key) { return handleKey(key); }
 
     // "loading", "ready" or "error".
     QString status() const { return m_status; }

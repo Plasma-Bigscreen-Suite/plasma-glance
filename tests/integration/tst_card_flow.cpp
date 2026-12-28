@@ -9,6 +9,8 @@
 
 #include <QBuffer>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -89,6 +91,77 @@ private Q_SLOTS:
                  (QJsonObject{{QStringLiteral("overlay_id"), QStringLiteral("t-1")},
                               {QStringLiteral("ref"), QString(22, QLatin1Char('C'))}}));
         QCOMPARE(h.cards->pictures->size(), 0);
+    }
+
+    void heldOkSendsOneRequest_data() {
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<int>("key");
+        QTest::addColumn<bool>("button");
+        QTest::addColumn<int>("heldMs");
+        QTest::addColumn<int>("sent");
+        const QString refused =
+            QStringLiteral(R"({"id":"","ok":false,"error":{"code":"unavailable","message":"no client"}})");
+        QTest::newRow("refused") << refused << int(Qt::Key_Return) << false << 1000 << 1;
+        QTest::newRow("refused, a button") << refused << int(Qt::Key_Select) << true << 1000 << 1;
+        // Across the 1.5 s the bridge has to answer.
+        QTest::newRow("silent") << QStringLiteral("org.silent") << int(Qt::Key_Enter) << false << 2500 << 1;
+        QTest::newRow("held since before the card came")
+            << refused << int(Qt::Key_Return) << false << 200 << 0;
+    }
+
+    // A key that is held is one press, also when the choice failed meanwhile.
+    void heldOkSendsOneRequest() {
+        QFETCH(QString, answer);
+        QFETCH(int, key);
+        QFETCH(bool, button);
+        QFETCH(int, heldMs);
+        QFETCH(int, sent);
+        FakeBridge bridge;
+        bridge.requestsReply = answer;
+        QVERIFY(bridge.start());
+        glance::QuickOverlayWindow window;
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, glance::kTakeTimeoutMs, &window);
+        window.view()->resize(960, 900);
+        QVERIFY(h.meetBridge());
+        const QJsonObject content =
+            cardJson(QStringLiteral("list"), films(2),
+                     {{QStringLiteral("expires"), 60},
+                      {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("More"), 'x')}}});
+        h.run({{QStringLiteral("id"), QStringLiteral("a")},
+               {QStringLiteral("command"), QStringLiteral("show")},
+               {QStringLiteral("presentation"), QStringLiteral("interactive")},
+               {QStringLiteral("duration"), 0},
+               {QStringLiteral("content"), content}},
+              bridge.uniqueName());
+        QTRY_VERIFY(window.view()->isVisible());
+        const auto send = [&window](int code, bool repeat) {
+            QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, QString(), repeat);
+            QCoreApplication::sendEvent(window.view(), &press);
+        };
+        const auto shown = [&window](const char *name) {
+            return window.view()->rootObject()->property("provider").value<QObject *>()->property(name);
+        };
+        // An arrow that is held goes on.
+        if (button) {
+            send(Qt::Key_Down, false);
+            send(Qt::Key_Down, true);
+        }
+        QCOMPARE(shown("focusIndex").toInt(), button ? 2 : 0);
+        if (sent > 0)
+            send(key, false);
+        QElapsedTimer held;
+        held.start();
+        while (held.elapsed() < heldMs) {
+            QTest::qWait(30);
+            send(key, true);
+        }
+        QCOMPARE(bridge.requests.size(), sent);
+        // What was said about it stays.
+        QCOMPARE(shown("footerText").toString(),
+                 sent > 0 ? QStringLiteral("Home Assistant did not answer") : QString());
+        // Let go and pressed again, it is another choice.
+        send(key, false);
+        QTRY_COMPARE(bridge.requests.size(), sent + 1);
     }
 
     // The service itself fetches the posters and shows them without a complaint.
