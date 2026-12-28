@@ -209,6 +209,70 @@ private Q_SLOTS:
         QVERIFY(h.cards->last.card == glance::Card());
     }
 
+    // Numbers and names too long for the corner, from the request to the texts in the real window.
+    void longTextsStayReadable() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        glance::QuickOverlayWindow window;
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, glance::kTakeTimeoutMs, &window);
+        window.view()->resize(538, 700);
+        QVERIFY(h.meetBridge());
+        const auto show = [&](const QString &id, const QJsonObject &card) {
+            return h
+                .run({{QStringLiteral("id"), id},
+                      {QStringLiteral("command"), QStringLiteral("show")},
+                      {QStringLiteral("key"), QStringLiteral("facts")},
+                      {QStringLiteral("duration"), 0},
+                      {QStringLiteral("content"), card}},
+                     bridge.uniqueName())
+                .value(QStringLiteral("ok"))
+                .toBool();
+        };
+        // The texts of the rows on the screen, and whether a Text had to cut or break one itself.
+        bool changed = false;
+        const auto texts = [&] {
+            QStringList shown;
+            changed = false;
+            const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
+            QList<QQuickItem *> below = rows ? rows->childItems() : QList<QQuickItem *>();
+            while (!below.isEmpty()) {
+                const QQuickItem *item = below.takeFirst();
+                below = item->childItems() + below;
+                const QString text = item->property("text").toString();
+                if (!item->inherits("QQuickText") || text.isEmpty())
+                    continue;
+                shown.append(text);
+                changed = changed || item->property("truncated").toBool() ||
+                          item->property("lineCount").toInt() != text.count(QLatin1Char('\n')) + 1;
+            }
+            return shown;
+        };
+        QVERIFY(show(QStringLiteral("a"),
+                     cardJson(QStringLiteral("chart"), bars({{QStringLiteral("Far"), -123456789012.345},
+                                                             {QStringLiteral("Near"), 12.5}}))));
+        QTRY_COMPARE(texts().size(), 4);
+        QCOMPARE(texts().at(1), QStringLiteral("-1.235e+11"));
+        QCOMPARE(texts().at(3), QStringLiteral("12.5"));
+        QVERIFY(!changed);
+
+        const QString endless(40, QLatin1Char('m'));
+        QVERIFY(show(
+            QStringLiteral("b"),
+            cardJson(QStringLiteral("comparison"),
+                     {compared(QStringLiteral("Genre"), {QStringLiteral("War and love"),
+                                                         QStringLiteral("Horror"), QString(), QString()})},
+                     {{QStringLiteral("columns"),
+                       QJsonArray{endless, QStringLiteral("Sunrise"), QStringLiteral("Faust"),
+                                  QStringLiteral("Wings")}}})));
+        QTRY_VERIFY2(texts().size() == 7, qPrintable(texts().join(QLatin1Char('|'))));
+        QVERIFY(!changed);
+        QVERIFY(keepsWords(texts().first(), endless));
+        QCOMPARE(texts().mid(1, 4), (QStringList{QStringLiteral("Sunrise"), QStringLiteral("Faust"),
+                                                 QStringLiteral("Wings"), QStringLiteral("Genre")}));
+        QVERIFY(keepsWords(texts().at(5), QStringLiteral("War and love")));
+        QCOMPARE(texts().at(6), QStringLiteral("Horror"));
+    }
+
     // The service itself fetches the posters and shows them without a complaint.
     void serviceFetchesPosters() {
         FakeBridge bridge;

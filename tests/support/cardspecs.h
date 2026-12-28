@@ -6,8 +6,11 @@
 #include "provider.h"
 #include "request.h"
 
+#include <QFont>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTest>
 
 #include <memory>
@@ -113,6 +116,31 @@ inline QStringList column(const glance::ContentProvider &provider, const QString
     for (const QVariant &row : rows)
         values.append(row.toMap().value(key).toString());
     return values;
+}
+
+// Whether `shown`, in one or more lines, is all of `text` or, with an ellipsis, a part of it that ends
+// with a whole word. A first word that has no room by itself may be cut.
+inline bool keepsWords(const QString &shown, const QString &text) {
+    const auto words = [](QString of) {
+        return of.replace(QChar::LineSeparator, QLatin1Char(' '))
+            .split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    };
+    const QStringList all = words(text);
+    QStringList kept = words(shown);
+    if (!shown.endsWith(QChar(0x2026)))
+        return kept == all;
+    if (kept.size() == 1)
+        return text.startsWith(kept.first().chopped(1));
+    kept.last().chop(1);
+    return kept.size() <= all.size() && kept == all.first(kept.size());
+}
+
+// Pixels `text` takes on one line.
+inline double advance(const QString &text, int pixelSize, bool bold = false) {
+    QFont font;
+    font.setPixelSize(pixelSize);
+    font.setBold(bold);
+    return QFontMetricsF(font).horizontalAdvance(text);
 }
 
 } // namespace testing

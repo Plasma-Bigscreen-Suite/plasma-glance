@@ -7,6 +7,7 @@
 #include "card.h"
 
 #include <QList>
+#include <QStringList>
 
 namespace glance {
 
@@ -100,6 +101,10 @@ struct CardFit {
     ColumnFit columns;
     // Whether the footer has a line for the page or a sentence.
     bool statusLine = false;
+    // What a comparison and a chart write in their columns, broken into lines and shortened so that it
+    // fits: the heads, and for every item on the page its label and its values, or its number alone.
+    QStringList heads;
+    QList<QStringList> cells;
 };
 
 struct CardRoom {

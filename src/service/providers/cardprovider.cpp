@@ -295,6 +295,9 @@ QVariantMap CardProvider::metrics() const {
     const bool paragraphs = view().fileName() == QLatin1String("CardTextView.qml");
     const double title = paragraphs ? cardsize::titleTextLarge : cardsize::titleText;
     const RowInset inset = rowInset(m_card.layout);
+    QVariantList cells;
+    for (const QStringList &row : fit.cells)
+        cells.append(row);
     return {{QStringLiteral("unit"), fit.unit},
             {QStringLiteral("margin"), pixels(cardsize::margin, fit.unit)},
             {QStringLiteral("spacing"), pixels(cardsize::spacing, fit.unit)},
@@ -317,6 +320,8 @@ QVariantMap CardProvider::metrics() const {
             {QStringLiteral("cellGap"), fit.columns.gap},
             {QStringLiteral("cellText"), fit.columns.text},
             {QStringLiteral("barWidth"), fit.columns.bar},
+            {QStringLiteral("heads"), fit.heads},
+            {QStringLiteral("cells"), cells},
             {QStringLiteral("tileColumns"), fit.grid.columns},
             {QStringLiteral("tileWidth"), fit.grid.tileWidth},
             {QStringLiteral("tileHeight"), fit.grid.tileHeight},

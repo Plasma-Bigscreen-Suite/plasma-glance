@@ -306,6 +306,140 @@ private Q_SLOTS:
         QCOMPARE(size(endless, "cellText"), std::floor(0.75 * size(endless, "smallText")));
     }
 
+    // In the corner, where there is the least room: a name that fits only beside labels no wider than they
+    // are drawn, and one that fits nowhere.
+    void comparisonInTheCorner() {
+        const auto metrics = [](const QString &head, const QString &value) {
+            const QStringList heads{head, QStringLiteral("Sunrise"), QStringLiteral("Faust"),
+                                    QStringLiteral("Wings")};
+            const QJsonArray rows{compared(QStringLiteral("Length"), QStringList(4, value))};
+            return cardProvider(
+                       cardSpec(cardJson(QStringLiteral("comparison"), rows,
+                                         {{QStringLiteral("columns"), QJsonArray::fromStringList(heads)}})))
+                ->property("metrics")
+                .toMap();
+        };
+        const QString name = QStringLiteral("Nosferatu");
+        const QVariantMap film = metrics(name, QStringLiteral("War and love"));
+        const int text = film.value(QStringLiteral("cellText")).toInt();
+        const double cell = film.value(QStringLiteral("cellWidth")).toDouble();
+        QVERIFY(film.value(QStringLiteral("labelWidth")).toDouble() <=
+                std::ceil(advance(QStringLiteral("Length"), text)) + 1);
+        const QStringList heads = film.value(QStringLiteral("heads")).toStringList();
+        QCOMPARE(heads.size(), 4);
+        // Whether it fits depends on the font.
+        if (std::ceil(advance(name, text)) < cell)
+            QCOMPARE(heads.first(), name);
+        QVERIFY(keepsWords(heads.first(), name));
+        QCOMPARE(heads.mid(1),
+                 (QStringList{QStringLiteral("Sunrise"), QStringLiteral("Faust"), QStringLiteral("Wings")}));
+        const QStringList row = film.value(QStringLiteral("cells")).toList().value(0).toStringList();
+        QCOMPARE(row.size(), 5);
+        QCOMPARE(row.first(), QStringLiteral("Length"));
+        QVERIFY(row.last().contains(QLatin1Char('\n')));
+        QVERIFY(keepsWords(row.last(), QStringLiteral("War and love")));
+
+        const QString endless(60, QLatin1Char('m'));
+        const QVariantMap cut = metrics(endless, QStringLiteral("no"));
+        const QString shown = cut.value(QStringLiteral("heads")).toStringList().value(0);
+        QVERIFY(shown.size() > 2 && shown.endsWith(QChar(0x2026)));
+        QVERIFY(keepsWords(shown, endless));
+        QVERIFY(advance(shown, cut.value(QStringLiteral("cellText")).toInt()) <=
+                cut.value(QStringLiteral("cellWidth")).toDouble() + 1);
+    }
+
+    // Texts of several words that are cut end with a whole one, and so does a cut label.
+    void crowdedComparisonEndsWithWholeWords() {
+        const QString words = QStringLiteral("lorem ipsum dolor ").repeated(4).left(64);
+        QJsonArray rows;
+        for (int i = 0; i < 8; ++i)
+            rows.append(compared(words, QStringList(4, words)));
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Fullscreen}) {
+            const auto provider = cardProvider(cardSpec(
+                cardJson(QStringLiteral("comparison"), rows,
+                         {{QStringLiteral("page_size"), 8},
+                          {QStringLiteral("columns"), QJsonArray::fromStringList(QStringList(4, words))}}),
+                presentation));
+            const QVariantMap metrics = provider->property("metrics").toMap();
+            QStringList all = metrics.value(QStringLiteral("heads")).toStringList();
+            const QVariantList cells = metrics.value(QStringLiteral("cells")).toList();
+            QCOMPARE(cells.size(), 8);
+            for (const QVariant &row : cells)
+                all += row.toStringList();
+            QCOMPARE(all.size(), 4 + 8 * 5);
+            for (const QString &shown : std::as_const(all)) {
+                QVERIFY2(keepsWords(shown, words), qPrintable(shown));
+                QVERIFY2(shown.startsWith(QStringLiteral("lorem")), qPrintable(shown));
+                QVERIFY(shown.count(QLatin1Char('\n')) < metrics.value(QStringLiteral("rowLines")).toInt());
+            }
+            // The rows themselves, and what is said about them, have all of it.
+            QVERIFY(column(*provider, QStringLiteral("spoken")).first().contains(words));
+        }
+    }
+
+    // A number is written in full where it fits, else in the longest form that does; a unit may be cut.
+    void chartNumbersAreNeverCut_data() {
+        QTest::addColumn<double>("scale");
+        for (const double scale : {0.8, 1.0, 1.5})
+            QTest::addRow("text %g", scale) << scale;
+    }
+
+    void chartNumbersAreNeverCut() {
+        QFETCH(double, scale);
+        QTemporaryDir dir;
+        QFile file(dir.path() + QStringLiteral("/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(R"({"text_scale": )") + QByteArray::number(scale) + '}');
+        file.close();
+        const SettingsStore settings(dir.path());
+        ProviderContext context;
+        context.settings = &settings;
+        const QList<double> numbers{-123456789012.345, 1234567.5, -1e308, -1.2345e-7, -999.125, 12};
+        QList<QPair<QString, double>> rows;
+        for (const double number : numbers)
+            rows.append({QStringLiteral("A rather long label"), number});
+        for (const QString &unit : {QString(), QStringLiteral("kWh"), QString(16, QLatin1Char('m'))}) {
+            QJsonObject extra;
+            if (!unit.isEmpty())
+                extra.insert(QStringLiteral("unit"), unit);
+            for (const Presentation presentation :
+                 {Presentation::Passive, Presentation::Interactive, Presentation::Fullscreen}) {
+                const auto provider = cardProvider(
+                    cardSpec(cardJson(QStringLiteral("chart"), bars(rows), extra), presentation), context);
+                const QVariantMap metrics = provider->property("metrics").toMap();
+                const QVariantList cells = metrics.value(QStringLiteral("cells")).toList();
+                QCOMPARE(cells.size(), numbers.size());
+                const int text = metrics.value(QStringLiteral("text")).toInt();
+                const double room = metrics.value(QStringLiteral("cellWidth")).toDouble();
+                for (qsizetype i = 0; i < cells.size(); ++i) {
+                    const QString shown = cells.at(i).toStringList().value(0);
+                    const QStringList forms = chartForms(numbers.at(i));
+                    QVERIFY2(forms.contains(shown), qPrintable(shown));
+                    const auto fits = [&](const QString &number) {
+                        const QString after = unit.isEmpty() ? QString() : QLatin1Char(' ') + unit;
+                        const QString cut = unit.isEmpty() ? QString() : QStringLiteral(" \u2026");
+                        return advance(number + after, text, true) <= room ||
+                               advance(number + cut, text, true) <= room;
+                    };
+                    QVERIFY2(fits(shown), qPrintable(shown));
+                    // Not shorter than it must be, but for the pixel that is kept free.
+                    const qsizetype form = forms.indexOf(shown);
+                    QVERIFY(form == 0 ||
+                            advance(forms.at(form - 1), text, true) + 2 +
+                                    (unit.isEmpty() ? 0 : advance(QStringLiteral(" \u2026"), text, true)) >
+                                room);
+                }
+                const double all = metrics.value(QStringLiteral("labelWidth")).toDouble() +
+                                   metrics.value(QStringLiteral("barWidth")).toDouble() + room;
+                QVERIFY(metrics.value(QStringLiteral("barWidth")).toDouble() > 0.1 * all);
+                // Said in full.
+                QVERIFY(column(*provider, QStringLiteral("spoken"))
+                            .first()
+                            .contains(QStringLiteral(": -123456789012.345")));
+            }
+        }
+    }
+
     void chartBarsScaleToTheLargestMagnitude() {
         const auto provider = cardProvider(cardSpec(
             cardJson(QStringLiteral("chart"),

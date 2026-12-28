@@ -225,8 +225,13 @@ A `ref` is 22 characters of `A-Z a-z 0-9 _ -`.
   has pages like the other layouts.
 - The bars of a chart are as long as their numbers are large, compared with the largest on the whole card,
   whatever its sign; negative ones have another colour. The numbers are written with at most three
-  decimals, very small and very large ones as `1.5e-07` and `1.5e+20`.
-- Texts that do not fit are cut with an ellipsis.
+  decimals, very small and very large ones as `1.5e-07` and `1.5e+20`. No digit is ever cut off: a number
+  that is too long for its card is written with fewer decimals, then with fewer digits as `-1.235e+11`; a
+  unit that does not fit after it is cut.
+- The text of a comparison gets somewhat smaller before a word does not fit in its column, and is broken
+  only between words.
+- Texts that do not fit are cut with an ellipsis, in a comparison after a whole word unless even the first
+  has no room.
 
 Cards are checked strictly. First `schema` and `layout`, then the size, then everything else; what is
 wrong is `invalid_request`, but for the two cases of `unsupported` above:

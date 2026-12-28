@@ -260,17 +260,43 @@ QStringList cardLayoutNames() {
     return names;
 }
 
-QString chartNumber(double number) {
-    const double size = std::abs(number);
-    if (size > 0 && (size < 1e-3 || size >= 1e12))
-        return QString::number(number, 'g', 4);
+namespace {
+
+// With at most `decimals` decimals, and none that says nothing.
+QString withDecimals(double number, int decimals) {
     // Adding 0 takes the sign off a negative zero.
-    QString text = QString::number(number + 0.0, 'f', 3);
+    QString text = QString::number(number + 0.0, 'f', decimals);
+    if (!text.contains(QLatin1Char('.')))
+        return text;
     while (text.endsWith(QLatin1Char('0')))
         text.chop(1);
     if (text.endsWith(QLatin1Char('.')))
         text.chop(1);
     return text;
+}
+
+} // namespace
+
+QString chartNumber(double number) {
+    const double size = std::abs(number);
+    if (size > 0 && (size < 1e-3 || size >= 1e12))
+        return QString::number(number, 'g', 4);
+    return withDecimals(number, 3);
+}
+
+QStringList chartForms(double number) {
+    const double size = std::abs(number);
+    QStringList forms{chartNumber(number)};
+    if (size >= 1e3 && size < 1e12) {
+        for (int decimals = 2; decimals >= 0; --decimals)
+            forms.append(withDecimals(number, decimals));
+    }
+    if (size >= 1e3 || (size > 0 && size < 1e-3)) {
+        for (int digits = 4; digits > 0; --digits)
+            forms.append(QString::number(number, 'g', digits));
+    }
+    forms.removeDuplicates();
+    return forms;
 }
 
 double chartFraction(const Card &card, const CardItem &item) {

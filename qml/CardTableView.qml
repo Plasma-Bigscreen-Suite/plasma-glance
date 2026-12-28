@@ -15,7 +15,7 @@ CardPage {
             width: parent.width
             visible: rows.count > 0
             metrics: view.metrics
-            values: view.provider ? view.provider.columns : []
+            values: view.metrics.heads ?? []
             // The rows below say it with every value.
             Accessible.ignored: true
         }
@@ -25,12 +25,17 @@ CardPage {
             model: view.provider ? view.provider.items : []
 
             delegate: CardTableRow {
+                id: row
+
                 required property var modelData
+                required property int index
+                // The label and the values, as they fit.
+                readonly property var cells: view.metrics.cells?.[row.index] ?? [row.modelData.label, ...row.modelData.values]
 
                 width: parent.width
                 metrics: view.metrics
-                label: modelData.label
-                values: modelData.values
+                label: row.cells[0]
+                values: row.cells.slice(1)
                 filled: true
 
                 Accessible.role: Accessible.ListItem

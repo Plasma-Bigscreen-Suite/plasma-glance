@@ -18,6 +18,7 @@ CardPage {
                 id: row
 
                 required property var modelData
+                required property int index
 
                 width: parent.width
                 height: view.metrics.textLine + 2 * view.metrics.rowInsetY
@@ -60,6 +61,7 @@ CardPage {
                 }
 
                 Text {
+                    objectName: "number"
                     anchors.right: parent.right
                     width: view.metrics.cellWidth
                     height: parent.height
@@ -71,7 +73,7 @@ CardPage {
                     color: "#ffffff"
                     font.pixelSize: view.metrics.text
                     font.bold: true
-                    text: row.modelData.value + (row.modelData.unit.length > 0 ? " " + row.modelData.unit : "")
+                    text: (view.metrics.cells?.[row.index]?.[0] ?? row.modelData.value) + (row.modelData.unit.length > 0 ? " " + row.modelData.unit : "")
 
                     Accessible.ignored: true
                 }

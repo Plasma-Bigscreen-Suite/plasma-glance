@@ -63,6 +63,9 @@ QStringList cardLayoutNames();
 // A number of a chart as it is written: with its sign, to at most three decimals; very large and very
 // small ones as 1.5e+20.
 QString chartNumber(double number);
+// The same number as chartNumber() writes it and then ever shorter, for where that has no room: from a
+// thousand on with fewer decimals, then, as very small ones, as a power of ten with fewer digits.
+QStringList chartForms(double number);
 // The length of its bar, 0..1: its magnitude in terms of the largest on the card, on any page.
 double chartFraction(const Card &card, const CardItem &item);
 

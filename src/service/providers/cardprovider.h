@@ -36,7 +36,8 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(int focusIndex READ focusIndex NOTIFY focusChanged)
     // The page itself has the focus: the remote turns it, and nothing on it can be chosen.
     Q_PROPERTY(bool pageFocused READ pageFocused NOTIFY focusChanged)
-    // Sizes in pixels and numbers of lines (cardfit.h).
+    // Sizes in pixels and numbers of lines (cardfit.h), and what fits in the columns of a comparison and a
+    // chart: `heads`, and `cells` with a list for every item on the page.
     Q_PROPERTY(QVariantMap metrics READ metrics NOTIFY metricsChanged)
     // For ErrorState, in a card that is not ready: {text, line, lines, top, bottom}: the size of the
     // sentence, the height of a line, the most lines, and the pixels it stays away from the top and the

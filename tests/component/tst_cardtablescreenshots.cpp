@@ -6,6 +6,60 @@
 
 using namespace testing;
 
+namespace {
+
+// The texts a view shows below `item`.
+QList<QQuickItem *> textsOf(const QQuickItem *item) {
+    QList<QQuickItem *> found;
+    const QList<QQuickItem *> children = item->childItems();
+    for (QQuickItem *child : children) {
+        if (child->inherits("QQuickText") && child->isVisible())
+            found.append(child);
+        found += textsOf(child);
+    }
+    return found;
+}
+
+// What a Text shows is what it was given, in the lines it was given: it neither cuts nor breaks it again.
+void checkAsGiven(const QQuickItem *text) {
+    const QString shown = text->property("text").toString();
+    QVERIFY2(!text->property("truncated").toBool(), qPrintable(shown));
+    QVERIFY2(text->property("lineCount").toInt() == shown.count(QLatin1Char('\n')) + 1, qPrintable(shown));
+}
+
+// Every text of a comparison is one of `whole`, or ends with a whole word of it and an ellipsis.
+void checkWords(const QQuickItem *view, const QStringList &whole) {
+    const auto *rows = view->findChild<QQuickItem *>(QStringLiteral("rows"));
+    QVERIFY(rows);
+    const QList<QQuickItem *> texts = textsOf(rows);
+    QVERIFY(!texts.isEmpty());
+    for (const QQuickItem *text : texts) {
+        checkAsGiven(text);
+        if (QTest::currentTestFailed())
+            return;
+        const QString shown = text->property("text").toString();
+        QVERIFY2(std::any_of(whole.cbegin(), whole.cend(),
+                             [&shown](const QString &one) { return keepsWords(shown, one); }),
+                 qPrintable(shown));
+    }
+}
+
+// The number beside every bar is all there: what is cut, if anything, is the unit.
+void checkNumbers(const QQuickItem *view, double number) {
+    const QList<QQuickItem *> texts = namedItems(view, QStringLiteral("number"));
+    QVERIFY(!texts.isEmpty());
+    for (const QQuickItem *text : texts) {
+        const QString shown = text->property("text").toString();
+        const QString digits = shown.section(QLatin1Char(' '), 0, 0);
+        QVERIFY2(chartForms(number).contains(digits), qPrintable(shown));
+        const int size = text->property("font").value<QFont>().pixelSize();
+        const QString least = digits + (shown == digits ? QString() : QStringLiteral(" \u2026"));
+        QVERIFY2(advance(least, size, true) <= text->width(), qPrintable(shown));
+    }
+}
+
+} // namespace
+
 class CardTableScreenshotsTest : public Shots {
     Q_OBJECT
 
@@ -38,14 +92,18 @@ private Q_SLOTS:
              QStringLiteral("Fantasy"), QStringLiteral("War and love")},
             {QStringLiteral("Seen"), QString(), QStringLiteral("Last May"), QString(),
              QStringLiteral("Twice")}};
-        shootCard(QStringLiteral("comparison-2"), screen, table(films.first(2), rows));
-        shootCard(QStringLiteral("comparison-4"), screen, table(films, rows));
+        QStringList whole = films;
+        for (const QStringList &row : rows)
+            whole += row;
+        const auto words = [&whole](const QQuickItem *view) { checkWords(view, whole); };
+        shootCard(QStringLiteral("comparison-2"), screen, table(films.first(2), rows), words);
+        shootCard(QStringLiteral("comparison-4"), screen, table(films, rows), words);
         shootCard(QStringLiteral("comparison-pages"), screen,
                   table(films.first(3), rows + rows,
                         {{QStringLiteral("summary"), QStringLiteral("Silent films in the library")},
                          {QStringLiteral("expires"), 60},
                          {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("Another"))}}}),
-                  {}, false, 1);
+                  words, false, 1);
     }
 
     void cardChart_data() { screens(); }
@@ -112,15 +170,17 @@ private Q_SLOTS:
         table.insert(QStringLiteral("columns"), QJsonArray::fromStringList(QStringList(4, words.left(64))));
         QJsonObject chart = full;
         chart.insert(QStringLiteral("unit"), QString(16, QLatin1Char('m')));
+        const auto cutWords = [&words](const QQuickItem *view) { checkWords(view, {words.left(64)}); };
+        const auto numbersWhole = [](const QQuickItem *view) { checkNumbers(view, -123456789012.345); };
         const auto narrow = [](ShowSpec *spec) { spec->width = 0.15; };
         shootCard(QStringLiteral("crowded-comparison"), screen,
-                  cardJson(QStringLiteral("comparison"), rows, table), {}, true);
+                  cardJson(QStringLiteral("comparison"), rows, table), cutWords, true);
         shootCard(QStringLiteral("crowded-comparison-narrow"), screen,
-                  cardJson(QStringLiteral("comparison"), rows, table), {}, true, 0, narrow);
+                  cardJson(QStringLiteral("comparison"), rows, table), cutWords, true, 0, narrow);
         shootCard(QStringLiteral("crowded-chart"), screen, cardJson(QStringLiteral("chart"), numbers, chart),
-                  {}, true);
+                  numbersWhole, true);
         shootCard(QStringLiteral("crowded-chart-narrow"), screen,
-                  cardJson(QStringLiteral("chart"), numbers, chart), {}, true, 0, narrow);
+                  cardJson(QStringLiteral("chart"), numbers, chart), numbersWhole, true, 0, narrow);
     }
 };
 

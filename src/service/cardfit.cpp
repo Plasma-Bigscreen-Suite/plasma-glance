@@ -2,11 +2,13 @@
 
 #include <QFont>
 #include <QFontMetricsF>
+#include <QTextBoundaryFinder>
 #include <QTextLayout>
 #include <QTextOption>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace glance {
@@ -18,55 +20,146 @@ bool hasRef(const Card &card) {
                                                   [](const CardItem &item) { return !item.ref.isEmpty(); });
 }
 
-// Pixels a text takes on one line.
-int widthOf(const QString &text, int pixelSize, bool bold) {
+QFont fontOf(int pixelSize, bool bold = false) {
     QFont font;
     font.setPixelSize(qMax(1, pixelSize));
     font.setBold(bold);
-    return static_cast<int>(std::ceil(QFontMetricsF(font).horizontalAdvance(text))) + 1;
+    return font;
 }
 
-ColumnFit fitColumns(const Card &card, const CardRoom &room, double unit) {
-    ColumnFit fit;
-    fit.gap = pixels(cardsize::spacing, unit);
-    const RowInset inset = rowInset(card.layout);
-    const double inner = room.width - 2 * (cardsize::margin + inset.x) * unit;
-    if (card.layout == CardLayout::Comparison) {
-        // The labels as wide as they are, but not much wider than the values, which get the rest.
-        constexpr double wider = 1.4;
-        const int size = qRound(cardsize::smallText * unit * room.textScale);
-        const auto count = static_cast<int>(card.columns.size());
-        const double share = (inner - count * fit.gap) / (count + wider);
-        int word = 1;
-        const auto measure = [&word, size](const QStringList &texts) {
-            for (const QString &text : texts) {
-                const QStringList words = text.split(QLatin1Char(' '));
-                for (const QString &one : words)
-                    word = qMax(word, widthOf(one, size, false));
-            }
-        };
-        measure(card.columns);
-        for (const CardItem &item : card.items) {
-            fit.label = qMax(fit.label, widthOf(item.label, size, false));
-            measure(item.values);
-        }
-        fit.label = qBound(1, fit.label, qMax(1, static_cast<int>(share * wider)));
-        fit.cell = qMax(1, static_cast<int>((inner - fit.label) / count) - fit.gap);
-        // Somewhat smaller before a word is broken.
-        fit.text = qMax(1, static_cast<int>(size * qBound(0.75, double(fit.cell) / word, 1.0)));
-    } else if (card.layout == CardLayout::Chart) {
-        // Both as wide as their texts, within reason; the bars get the rest.
-        const int size = qRound(cardsize::text * unit * room.textScale);
-        for (const CardItem &item : card.items) {
-            const QString unitText = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + card.unit;
-            fit.label = qMax(fit.label, widthOf(item.label, size, false));
-            fit.cell = qMax(fit.cell, widthOf(chartNumber(item.number) + unitText, size, true));
-        }
-        fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
-        fit.cell = qMin(fit.cell, static_cast<int>(0.36 * inner));
-        fit.bar = qMax(1, static_cast<int>(inner) - fit.label - fit.cell - 2 * fit.gap);
+// Pixels a text takes on one line.
+int widthOf(const QString &text, int pixelSize, bool bold) {
+    return static_cast<int>(std::ceil(QFontMetricsF(fontOf(pixelSize, bold)).horizontalAdvance(text))) + 1;
+}
+
+QString ellipsis() {
+    return QStringLiteral("\u2026");
+}
+
+// As much of `text`, which is too long for one line, as fits before an ellipsis: whole words, or a part
+// of the first one when that has no room by itself.
+QString cutLine(const QString &text, int pixelSize, double width) {
+    const QFontMetricsF metrics(fontOf(pixelSize));
+    QString kept;
+    QTextBoundaryFinder words(QTextBoundaryFinder::Line, text);
+    for (qsizetype end = words.toNextBoundary(); end > 0; end = words.toNextBoundary()) {
+        const QString start = text.left(end).trimmed() + ellipsis();
+        if (metrics.horizontalAdvance(start) > width)
+            break;
+        kept = start;
     }
+    return kept.isEmpty() ? metrics.elidedText(text, Qt::ElideRight, width) : kept;
+}
+
+// `text` in lines of whole words, at most `most` of them.
+QStringList wordLines(const QString &text, int pixelSize, double width,
+                      int most = std::numeric_limits<int>::max()) {
+    QTextLayout layout(text, fontOf(pixelSize));
+    QTextOption option;
+    option.setWrapMode(QTextOption::WordWrap);
+    // As a Text measures.
+    option.setUseDesignMetrics(true);
+    layout.setTextOption(option);
+    QStringList lines;
+    layout.beginLayout();
+    while (lines.size() < most) {
+        QTextLine line = layout.createLine();
+        if (!line.isValid())
+            break;
+        line.setLineWidth(qMax(1.0, width));
+        const bool cut = lines.size() + 1 == most && line.textStart() + line.textLength() < text.size();
+        const QString part = text.mid(line.textStart(), cut ? -1 : line.textLength()).trimmed();
+        lines.append(cut || line.naturalTextWidth() > width ? cutLine(part, pixelSize, width) : part);
+    }
+    layout.endLayout();
+    return lines;
+}
+
+// The widest word; with `cut` also with an ellipsis after it, which a text of several words may get.
+int widestWord(const QString &text, int pixelSize, bool cut) {
+    int widest = 1;
+    const QStringList words = text.split(QLatin1Char(' '));
+    for (const QString &word : words)
+        widest = qMax(widest, widthOf(cut && words.size() > 1 ? word + ellipsis() : word, pixelSize, false));
+    return widest;
+}
+
+// `cut`: some texts get an ellipsis.
+ColumnFit fitComparison(const Card &card, double inner, int size, int gap, bool cut) {
+    // The labels as wide as they are, but not much wider than the values, which get the rest.
+    constexpr double wider = 1.4;
+    // The text gets smaller only so far.
+    constexpr double least = 0.75;
+    ColumnFit fit;
+    fit.gap = gap;
+    const auto count = static_cast<int>(card.columns.size());
+    const int most = qMax(1, static_cast<int>((inner - count * gap) / (count + wider) * wider));
+    int word = 1;
+    int labelWord = 1;
+    for (const QString &head : card.columns)
+        word = qMax(word, widestWord(head, size, cut));
+    for (const CardItem &item : card.items) {
+        labelWord = qMax(labelWord, widestWord(item.label, size, cut));
+        for (const QString &value : item.values)
+            word = qMax(word, widestWord(value, size, cut));
+    }
+    const auto share = [&](int pixelSize) {
+        int label = 1;
+        for (const CardItem &item : card.items)
+            label = qMax(label, widthOf(item.label, pixelSize, false));
+        fit.label = qMin(label, most);
+        fit.cell = qMax(1, static_cast<int>((inner - fit.label) / count) - gap);
+    };
+    share(size);
+    // Somewhat smaller before a word is cut.
+    const double fits = qMin(double(fit.cell) / word, double(fit.label) / labelWord);
+    fit.text = qMax(1, static_cast<int>(size * qBound(least, fits, 1.0)));
+    // Then the labels give what they do not need at that size.
+    if (fits < least)
+        share(fit.text);
     return fit;
+}
+
+// What stands after a number: the unit, or the least that is left of it.
+QString unitText(const Card &card, bool cut) {
+    return card.unit.isEmpty() ? QString() : QLatin1Char(' ') + (cut ? ellipsis() : card.unit);
+}
+
+// Pixels a number needs so that none of its digits is cut.
+int numberWidth(const Card &card, const QString &number, int size) {
+    return qMin(widthOf(number + unitText(card, false), size, true),
+                widthOf(number + unitText(card, true), size, true));
+}
+
+ColumnFit fitChart(const Card &card, double inner, int size, int gap) {
+    ColumnFit fit;
+    fit.gap = gap;
+    // Both as wide as their texts, within reason; the bars get the rest.
+    int least = 0;
+    for (const CardItem &item : card.items) {
+        fit.label = qMax(fit.label, widthOf(item.label, size, false));
+        fit.cell = qMax(fit.cell, widthOf(chartNumber(item.number) + unitText(card, false), size, true));
+        int shortest = std::numeric_limits<int>::max();
+        const QStringList forms = chartForms(item.number);
+        for (const QString &form : forms)
+            shortest = qMin(shortest, numberWidth(card, form, size));
+        least = qMax(least, shortest);
+    }
+    fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
+    fit.cell = qMax(least, qMin(fit.cell, static_cast<int>(0.36 * inner)));
+    fit.bar = qMax(1, static_cast<int>(inner) - fit.label - fit.cell - 2 * gap);
+    return fit;
+}
+
+ColumnFit fitColumns(const Card &card, const CardRoom &room, double unit, bool cut = false) {
+    const double inner = room.width - 2 * (cardsize::margin + rowInset(card.layout).x) * unit;
+    const int gap = pixels(cardsize::spacing, unit);
+    const double textUnit = unit * room.textScale;
+    if (card.layout == CardLayout::Comparison)
+        return fitComparison(card, inner, qRound(cardsize::smallText * textUnit), gap, cut);
+    if (card.layout == CardLayout::Chart)
+        return fitChart(card, inner, qRound(cardsize::text * textUnit), gap);
+    return {};
 }
 
 // A page at one scale, with the lines its texts would like. Heights are in pixels.
@@ -82,10 +175,10 @@ public:
         const double text = inner - (2 * inset.x + inset.number) * unit;
         const ColumnFit columns = fitColumns(card, room, unit);
         const auto across = [&](const QString &label, const QStringList &values) {
-            int most = linesOf(label, columns.text, columns.label);
+            qsizetype most = wordLines(label, columns.text, columns.label).size();
             for (const QString &value : values)
-                most = qMax(most, linesOf(value, columns.text, columns.cell));
-            return most;
+                most = qMax(most, wordLines(value, columns.text, columns.cell).size());
+            return static_cast<int>(most);
         };
         if (card.layout == CardLayout::Comparison && !items.isEmpty())
             m_rows.append({0, across(QString(), card.columns)});
@@ -230,6 +323,32 @@ std::optional<GridFit> fitGrid(const Card &card, const CardRoom &room, double bo
     return std::nullopt;
 }
 
+// Writes the columns of the items on the page.
+void writeColumns(const Card &card, const QList<int> &items, CardFit *fit) {
+    const ColumnFit &columns = fit->columns;
+    const auto lines = [&](const QString &text, int width) {
+        return wordLines(text, columns.text, width, fit->rowLines).join(QLatin1Char('\n'));
+    };
+    for (const QString &head : card.columns)
+        fit->heads.append(lines(head, columns.cell));
+    for (const int index : items) {
+        const CardItem &item = card.items.at(index);
+        if (card.layout == CardLayout::Comparison) {
+            QStringList row{lines(item.label, columns.label)};
+            for (const QString &value : item.values)
+                row.append(lines(value, columns.cell));
+            fit->cells.append(row);
+        } else if (card.layout == CardLayout::Chart) {
+            // The longest that fits; the columns have room for the shortest.
+            const int size = qRound(cardsize::text * fit->textUnit);
+            const QStringList forms = chartForms(item.number);
+            fit->cells.append({*std::find_if(forms.cbegin(), forms.cend() - 1, [&](const QString &form) {
+                return numberWidth(card, form, size) <= columns.cell;
+            })});
+        }
+    }
+}
+
 int gridHeight(const Card &card, const GridFit &grid, int gap) {
     const int count = qMin(card.pageSize, static_cast<int>(card.items.size()));
     const int rows = (count + grid.columns - 1) / grid.columns;
@@ -259,9 +378,7 @@ RowInset rowInset(CardLayout layout) {
 }
 
 int linesOf(const QString &text, int pixelSize, double width) {
-    QFont font;
-    font.setPixelSize(qMax(1, pixelSize));
-    QTextLayout layout(text, font);
+    QTextLayout layout(text, fontOf(pixelSize));
     QTextOption option;
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     layout.setTextOption(option);
@@ -304,7 +421,8 @@ CardFit fitCard(const Card &card, const QList<int> &items, const CardRoom &room)
     fit.header = page.header();
     fit.footer = page.footer();
     fit.statusLine = page.statusLine();
-    fit.columns = fitColumns(card, room, fit.unit);
+    fit.columns = fitColumns(card, room, fit.unit, page.mostLines() > fit.rowLines);
+    writeColumns(card, items, &fit);
     return fit;
 }
 

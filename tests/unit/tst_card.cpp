@@ -918,6 +918,23 @@ private Q_SLOTS:
             QCOMPARE(chartNumber(number), QLatin1String(text));
     }
 
+    // The same number, shorter and shorter: a long one loses its decimals first and then becomes a power
+    // of ten; a small one is never rounded away.
+    void chartForms() {
+        const QList<QPair<double, const char *>> written{
+            {-123456789012.345, "-123456789012.345 -123456789012.35 -123456789012.3 -123456789012 "
+                                "-1.235e+11 -1.23e+11 -1.2e+11 -1e+11"},
+            {1500, "1500 1.5e+03 2e+03"},
+            {999999.96, "999999.96 1000000 1e+06"},
+            {-1.2346e308, "-1.235e+308 -1.23e+308 -1.2e+308 -1e+308"},
+            {1.2346e-7, "1.235e-07 1.23e-07 1.2e-07 1e-07"},
+            {-999.125, "-999.125"},
+            {0.025, "0.025"},
+            {0, "0"}};
+        for (const auto &[number, forms] : written)
+            QCOMPARE(glance::chartForms(number).join(QLatin1Char(' ')), QLatin1String(forms));
+    }
+
     // Other content in the place of a card: the focus goes on where the same thing is now.
     void follow() {
         const Card card = cursorCard(4, {0, 2, 3}, 2, 2);
