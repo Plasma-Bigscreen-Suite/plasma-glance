@@ -139,6 +139,8 @@ private Q_SLOTS:
         QVERIFY(views.contains(QStringLiteral("CardTextView.qml")));
         QVERIFY(views.contains(QStringLiteral("CardRowsView.qml")));
         QVERIFY(views.contains(QStringLiteral("CardGridView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardTableView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardChartView.qml")));
         for (const QString &view : views) {
             QQmlComponent component(&engine, viewUrl(view));
             QVERIFY2(!component.isError(), qPrintable(component.errorString()));
@@ -337,6 +339,19 @@ private Q_SLOTS:
         QTest::newRow("grid") << testing::cardJson(QStringLiteral("poster_grid"), testing::films(2), more)
                               << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
                                              QStringLiteral("row Film 2, 1922"), button};
+        QJsonObject table = more;
+        table.insert(QStringLiteral("columns"), QJsonArray{QStringLiteral("A"), QStringLiteral("B")});
+        QTest::newRow("comparison") << testing::cardJson(QStringLiteral("comparison"),
+                                                         {testing::compared(QStringLiteral("Year"),
+                                                                            {QStringLiteral("1922"),
+                                                                             QStringLiteral("1927")})},
+                                                         table)
+                                    << QStringList{pane, QStringLiteral("row Year: A 1922, B 1927"),
+                                                   button + QStringLiteral(" (focus)")};
+        QTest::newRow("chart") << testing::cardJson(QStringLiteral("chart"),
+                                                    testing::bars({{QStringLiteral("Mon"), -3}}), more)
+                               << QStringList{pane, QStringLiteral("row Mon: -3"),
+                                              button + QStringLiteral(" (focus)")};
         const QJsonArray texts = testing::textItems({QStringLiteral("Boil"), QStringLiteral("Drain")});
         QTest::newRow("steps") << testing::cardJson(QStringLiteral("steps"), texts, more)
                                << QStringList{pane, QStringLiteral("row 1. Boil"),

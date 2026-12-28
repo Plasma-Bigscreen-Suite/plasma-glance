@@ -146,7 +146,8 @@ private Q_SLOTS:
         QCOMPARE(state.value(QStringLiteral("interruption")).toBool(), false);
         QCOMPARE(state.value(QStringLiteral("features")).toArray(),
                  (QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
-                             QStringLiteral("sound_takeover")}));
+                             QStringLiteral("sound_takeover"), QStringLiteral("cards"),
+                             QStringLiteral("card_select")}));
         QVERIFY(state.contains(QStringLiteral("sound")) && state.value(QStringLiteral("sound")).isNull());
         QVERIFY(state.value(QStringLiteral("last_dismissed")).isNull());
         QCOMPARE(h.service->stateJson(), state);
@@ -867,18 +868,18 @@ private Q_SLOTS:
         QVERIFY(log.take().isEmpty());
     }
 
-    // What get_state says about cards: the layouts this build draws. `cards` and `card_select` promise
-    // all seven and a selection, so they are not there before both work.
+    // What get_state says about cards: all seven layouts, and that a choice on them comes back.
     void cardStateAdvertised() {
         Harness h;
         const QJsonObject state = h.service->stateJson();
         QCOMPARE(state.value(QStringLiteral("card_schema")).toInt(), 1);
         QCOMPARE(state.value(QStringLiteral("card_layouts")).toArray(),
                  (QJsonArray{QStringLiteral("text"), QStringLiteral("key_value"), QStringLiteral("list"),
-                             QStringLiteral("poster_grid"), QStringLiteral("steps")}));
+                             QStringLiteral("poster_grid"), QStringLiteral("chart"),
+                             QStringLiteral("comparison"), QStringLiteral("steps")}));
         const QJsonArray features = state.value(QStringLiteral("features")).toArray();
-        QVERIFY(!features.contains(QStringLiteral("cards")));
-        QVERIFY(!features.contains(QStringLiteral("card_select")));
+        QVERIFY(features.contains(QStringLiteral("cards")));
+        QVERIFY(features.contains(QStringLiteral("card_select")));
     }
 
     void cardRefusedWhileLocked() {

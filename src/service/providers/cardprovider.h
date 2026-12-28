@@ -17,9 +17,13 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(QString title READ title CONSTANT)
     // Under the title; empty in a card that is not ready, whose summary is errorText.
     Q_PROPERTY(QString summary READ summary CONSTANT)
-    // {label, value, unit, detail, number, target, spoken} for every item on the page, empty where the
-    // layout has none. `target` is -1 for a row the remote passes over. `items` is SensorView's name.
+    // {label, value, unit, detail, number, values, fraction, negative, target, spoken} for every item on
+    // the page, empty where the layout has none. `values`: one for each of `columns`. `fraction`: the
+    // length of a chart's bar, 0..1. `target` is -1 for a row the remote passes over. `items` is SensorView's
+    // name.
     Q_PROPERTY(QVariantList items READ items NOTIFY pageChanged)
+    // The heads of a comparison.
+    Q_PROPERTY(QStringList columns READ columns CONSTANT)
     // {label, target}: the buttons under the items.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY pageChanged)
     // What an Image shows for every item on the page; empty while there is no picture for it.
@@ -43,11 +47,6 @@ class CardProvider : public ContentProvider {
 public:
     CardProvider(const ShowSpec &spec, const ProviderContext &context, QObject *parent = nullptr);
 
-    // The layouts there is a view for, in the order of CardLayout.
-    static const QList<CardLayout> &layouts();
-    // Their names, for get_state.
-    static QStringList layoutNames();
-
     QUrl view() const override;
     int autoHeight() const override { return m_autoHeight; }
     void start() override;
@@ -59,6 +58,7 @@ public:
     QString title() const { return m_card.title; }
     QString summary() const;
     QVariantList items() const;
+    QStringList columns() const { return m_card.columns; }
     QVariantList actions() const;
     QStringList pictures() const;
     QString footerText() const { return m_footerText; }

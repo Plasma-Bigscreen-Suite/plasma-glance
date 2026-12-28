@@ -260,6 +260,26 @@ QStringList cardLayoutNames() {
     return names;
 }
 
+QString chartNumber(double number) {
+    const double size = std::abs(number);
+    if (size > 0 && (size < 1e-3 || size >= 1e12))
+        return QString::number(number, 'g', 4);
+    // Adding 0 takes the sign off a negative zero.
+    QString text = QString::number(number + 0.0, 'f', 3);
+    while (text.endsWith(QLatin1Char('0')))
+        text.chop(1);
+    if (text.endsWith(QLatin1Char('.')))
+        text.chop(1);
+    return text;
+}
+
+double chartFraction(const Card &card, const CardItem &item) {
+    double largest = 0;
+    for (const CardItem &other : card.items)
+        largest = std::max(largest, std::abs(other.number));
+    return largest > 0 ? std::abs(item.number) / largest : 0;
+}
+
 std::optional<qsizetype> cardSize(const QJsonValue &value) {
     qsizetype size = 0;
     const auto text = [&size](const QString &part) {

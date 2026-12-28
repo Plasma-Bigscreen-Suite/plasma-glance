@@ -33,6 +33,9 @@ qt_add_qml_module(glance_views
         CardLines.qml
         CardGridView.qml
         CardTile.qml
+        CardTableView.qml
+        CardTableRow.qml
+        CardChartView.qml
         Settings.qml
         ${_glance_optional_views}
 )

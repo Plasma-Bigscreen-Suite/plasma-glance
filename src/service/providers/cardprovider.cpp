@@ -37,19 +37,6 @@ CardProvider::CardProvider(const ShowSpec &spec, const ProviderContext &context,
         connect(m_artwork, &CardArtwork::loaded, this, &CardProvider::picturesChanged);
 }
 
-const QList<CardLayout> &CardProvider::layouts() {
-    static const QList<CardLayout> layouts{CardLayout::Text, CardLayout::KeyValue, CardLayout::List,
-                                           CardLayout::PosterGrid, CardLayout::Steps};
-    return layouts;
-}
-
-QStringList CardProvider::layoutNames() {
-    QStringList names;
-    for (const CardLayout layout : layouts())
-        names.append(cardLayoutNames().at(static_cast<int>(layout)));
-    return names;
-}
-
 bool CardProvider::plainRows() const {
     return m_card.layout == CardLayout::KeyValue && ready() && m_card.items.size() <= kSensorRows &&
            m_card.summary.isEmpty() && m_card.actions.isEmpty();
@@ -59,10 +46,20 @@ QUrl CardProvider::view() const {
     if (plainRows())
         return viewUrl(QStringLiteral("SensorView.qml"));
     // Without items the view shows the title and the buttons, around the sentence of ErrorState.
-    if (!ready() || m_card.layout == CardLayout::Text)
+    if (!ready())
         return viewUrl(QStringLiteral("CardTextView.qml"));
-    return viewUrl(m_card.layout == CardLayout::PosterGrid ? QStringLiteral("CardGridView.qml")
-                                                           : QStringLiteral("CardRowsView.qml"));
+    switch (m_card.layout) {
+    case CardLayout::Text:
+        return viewUrl(QStringLiteral("CardTextView.qml"));
+    case CardLayout::PosterGrid:
+        return viewUrl(QStringLiteral("CardGridView.qml"));
+    case CardLayout::Comparison:
+        return viewUrl(QStringLiteral("CardTableView.qml"));
+    case CardLayout::Chart:
+        return viewUrl(QStringLiteral("CardChartView.qml"));
+    default:
+        return viewUrl(QStringLiteral("CardRowsView.qml"));
+    }
 }
 
 // The height at the 1080p reference before the presenter multiplies it by the text_scale setting.
@@ -205,18 +202,32 @@ QVariantList CardProvider::items() const {
     for (const int index : indexes) {
         const CardItem &item = m_card.items.at(index);
         const QString number = m_card.layout == CardLayout::Steps ? QString::number(index + 1) : QString();
+        const bool chart = m_card.layout == CardLayout::Chart;
+        const QString value = chart ? chartNumber(item.number) : item.value;
+        const QString unit = chart ? m_card.unit : item.unit;
         QString spoken = number.isEmpty() ? item.label : number + QStringLiteral(". ") + item.label;
-        if (!item.value.isEmpty())
-            spoken += QStringLiteral(": ") + item.value;
-        if (!item.unit.isEmpty())
-            spoken += QLatin1Char(' ') + item.unit;
+        if (!value.isEmpty())
+            spoken += QStringLiteral(": ") + value;
+        if (!unit.isEmpty())
+            spoken += QLatin1Char(' ') + unit;
+        // "Length: Nosferatu 94 min, Sunrise 94 min".
+        QStringList cells;
+        for (qsizetype i = 0; i < item.values.size(); ++i) {
+            if (!item.values.at(i).isEmpty())
+                cells.append(m_card.columns.at(i) + QLatin1Char(' ') + item.values.at(i));
+        }
+        if (!cells.isEmpty())
+            spoken += QStringLiteral(": ") + cells.join(QStringLiteral(", "));
         if (!item.detail.isEmpty())
             spoken += QStringLiteral(", ") + item.detail;
         rows.append(QVariantMap{{QStringLiteral("label"), item.label},
-                                {QStringLiteral("value"), item.value},
-                                {QStringLiteral("unit"), item.unit},
+                                {QStringLiteral("value"), value},
+                                {QStringLiteral("unit"), unit},
                                 {QStringLiteral("detail"), item.detail},
                                 {QStringLiteral("number"), number},
+                                {QStringLiteral("values"), item.values},
+                                {QStringLiteral("fraction"), chartFraction(m_card, item)},
+                                {QStringLiteral("negative"), item.number < 0},
                                 {QStringLiteral("target"), item.ref.isEmpty() ? -1 : target++},
                                 {QStringLiteral("spoken"), spoken}});
     }
@@ -296,6 +307,11 @@ QVariantMap CardProvider::metrics() const {
             {QStringLiteral("rowLines"), fit.rowLines},
             {QStringLiteral("actionColumns"), fit.actionColumns},
             {QStringLiteral("statusLine"), fit.statusLine},
+            {QStringLiteral("labelWidth"), fit.columns.label},
+            {QStringLiteral("cellWidth"), fit.columns.cell},
+            {QStringLiteral("cellGap"), fit.columns.gap},
+            {QStringLiteral("cellText"), fit.columns.text},
+            {QStringLiteral("barWidth"), fit.columns.bar},
             {QStringLiteral("tileColumns"), fit.grid.columns},
             {QStringLiteral("tileWidth"), fit.grid.tileWidth},
             {QStringLiteral("tileHeight"), fit.grid.tileHeight},

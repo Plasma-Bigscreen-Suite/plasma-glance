@@ -70,6 +70,17 @@ struct GridFit {
     int plainLines = 1;
 };
 
+// The columns of a row in a comparison (a label and one cell for each value) and in a chart (a label, a
+// bar and a value), in pixels.
+struct ColumnFit {
+    int label = 0;
+    int bar = 0;
+    int cell = 0;
+    int gap = 0;
+    // The size of the text in a comparison.
+    int text = 0;
+};
+
 struct CardFit {
     // Pixels for one unit of the sizes above, and for one of text.
     double unit = 1;
@@ -85,6 +96,8 @@ struct CardFit {
     int height = 0;
     // For poster_grid.
     GridFit grid;
+    // For comparison and chart.
+    ColumnFit columns;
     // Whether the footer has a line for the page or a sentence.
     bool statusLine = false;
 };

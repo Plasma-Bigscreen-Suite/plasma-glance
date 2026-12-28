@@ -63,6 +63,19 @@ inline QJsonArray posters(int count, const QString &origin) {
     return items;
 }
 
+// {label, value} for a chart.
+inline QJsonArray bars(const QList<QPair<QString, double>> &numbers) {
+    QJsonArray items;
+    for (const auto &[label, value] : numbers)
+        items.append(QJsonObject{{QStringLiteral("label"), label}, {QStringLiteral("value"), value}});
+    return items;
+}
+
+// A row of a comparison.
+inline QJsonObject compared(const QString &label, const QStringList &values) {
+    return {{QStringLiteral("label"), label}, {QStringLiteral("values"), QJsonArray::fromStringList(values)}};
+}
+
 // One of a card's buttons; every `mark` gives another reference.
 inline QJsonObject cardAction(const QString &label, char mark = 'a') {
     return {{QStringLiteral("label"), label}, {QStringLiteral("ref"), QString(22, QLatin1Char(mark))}};

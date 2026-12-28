@@ -4,7 +4,6 @@
 #include "lockmonitor.h"
 #include "logging.h"
 #include "presenter.h"
-#include "providers/cardprovider.h"
 #include "request.h"
 #include "settingsstore.h"
 #include "urls.h"
@@ -90,15 +89,14 @@ QJsonObject GlanceService::stateJson() const {
     const QString sound = m_deps.presenter->sound();
     state.insert(QStringLiteral("sound"), sound.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(sound));
     // What this build adds within protocol 1: `key` on expand, minimize and dismiss, the
-    // OverlayEvent signal with `last_dismissed`, and taking the sound output before a fullscreen
-    // overlay, with `sound`.
+    // OverlayEvent signal with `last_dismissed`, taking the sound output before a fullscreen overlay,
+    // with `sound`, and cards in all seven layouts, whose choices go back to Home Assistant.
     state.insert(QStringLiteral("features"),
                  QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
-                            QStringLiteral("sound_takeover")});
-    // The cards this build draws. `cards` and `card_select` promise clients all seven layouts and a
-    // selection, so they join the features when both are there.
+                            QStringLiteral("sound_takeover"), QStringLiteral("cards"),
+                            QStringLiteral("card_select")});
     state.insert(QStringLiteral("card_schema"), 1);
-    state.insert(QStringLiteral("card_layouts"), QJsonArray::fromStringList(CardProvider::layoutNames()));
+    state.insert(QStringLiteral("card_layouts"), QJsonArray::fromStringList(cardLayoutNames()));
     state.insert(QStringLiteral("last_dismissed"), m_lastDismissed);
     return state;
 }

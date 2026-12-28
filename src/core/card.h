@@ -60,6 +60,12 @@ inline constexpr int kMaxCardBytes = 12000;
 // The layouts Glance shows, as a request names them.
 QStringList cardLayoutNames();
 
+// A number of a chart as it is written: with its sign, to at most three decimals; very large and very
+// small ones as 1.5e+20.
+QString chartNumber(double number);
+// The length of its bar, 0..1: its magnitude in terms of the largest on the card, on any page.
+double chartFraction(const Card &card, const CardItem &item);
+
 // The bytes that count towards kMaxCardBytes: compact UTF-8 JSON in which a number counts by its
 // value, not by its spelling. Nothing for text that has no UTF-8 form.
 std::optional<qsizetype> cardSize(const QJsonValue &value);

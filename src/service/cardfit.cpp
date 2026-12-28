@@ -1,6 +1,7 @@
 #include "cardfit.h"
 
 #include <QFont>
+#include <QFontMetricsF>
 #include <QTextLayout>
 #include <QTextOption>
 
@@ -17,6 +18,57 @@ bool hasRef(const Card &card) {
                                                   [](const CardItem &item) { return !item.ref.isEmpty(); });
 }
 
+// Pixels a text takes on one line.
+int widthOf(const QString &text, int pixelSize, bool bold) {
+    QFont font;
+    font.setPixelSize(qMax(1, pixelSize));
+    font.setBold(bold);
+    return static_cast<int>(std::ceil(QFontMetricsF(font).horizontalAdvance(text))) + 1;
+}
+
+ColumnFit fitColumns(const Card &card, const CardRoom &room, double unit) {
+    ColumnFit fit;
+    fit.gap = pixels(cardsize::spacing, unit);
+    const RowInset inset = rowInset(card.layout);
+    const double inner = room.width - 2 * (cardsize::margin + inset.x) * unit;
+    if (card.layout == CardLayout::Comparison) {
+        // The labels as wide as they are, but not much wider than the values, which get the rest.
+        constexpr double wider = 1.4;
+        const int size = qRound(cardsize::smallText * unit * room.textScale);
+        const auto count = static_cast<int>(card.columns.size());
+        const double share = (inner - count * fit.gap) / (count + wider);
+        int word = 1;
+        const auto measure = [&word, size](const QStringList &texts) {
+            for (const QString &text : texts) {
+                const QStringList words = text.split(QLatin1Char(' '));
+                for (const QString &one : words)
+                    word = qMax(word, widthOf(one, size, false));
+            }
+        };
+        measure(card.columns);
+        for (const CardItem &item : card.items) {
+            fit.label = qMax(fit.label, widthOf(item.label, size, false));
+            measure(item.values);
+        }
+        fit.label = qBound(1, fit.label, qMax(1, static_cast<int>(share * wider)));
+        fit.cell = qMax(1, static_cast<int>((inner - fit.label) / count) - fit.gap);
+        // Somewhat smaller before a word is broken.
+        fit.text = qMax(1, static_cast<int>(size * qBound(0.75, double(fit.cell) / word, 1.0)));
+    } else if (card.layout == CardLayout::Chart) {
+        // Both as wide as their texts, within reason; the bars get the rest.
+        const int size = qRound(cardsize::text * unit * room.textScale);
+        for (const CardItem &item : card.items) {
+            const QString unitText = card.unit.isEmpty() ? QString() : QLatin1Char(' ') + card.unit;
+            fit.label = qMax(fit.label, widthOf(item.label, size, false));
+            fit.cell = qMax(fit.cell, widthOf(chartNumber(item.number) + unitText, size, true));
+        }
+        fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
+        fit.cell = qMin(fit.cell, static_cast<int>(0.36 * inner));
+        fit.bar = qMax(1, static_cast<int>(inner) - fit.label - fit.cell - 2 * fit.gap);
+    }
+    return fit;
+}
+
 // A page at one scale, with the lines its texts would like. Heights are in pixels.
 class Page {
 public:
@@ -28,10 +80,23 @@ public:
             m_summary = qMin(cardsize::summaryLines, lines(card.summary, cardsize::text, inner));
         const RowInset inset = rowInset(card.layout);
         const double text = inner - (2 * inset.x + inset.number) * unit;
+        const ColumnFit columns = fitColumns(card, room, unit);
+        const auto across = [&](const QString &label, const QStringList &values) {
+            int most = linesOf(label, columns.text, columns.label);
+            for (const QString &value : values)
+                most = qMax(most, linesOf(value, columns.text, columns.cell));
+            return most;
+        };
+        if (card.layout == CardLayout::Comparison && !items.isEmpty())
+            m_rows.append({0, across(QString(), card.columns)});
         for (const int index : items) {
             const CardItem &item = card.items.at(index);
+            if (card.layout == CardLayout::Comparison) {
+                m_rows.append({0, across(item.label, item.values)});
+                continue;
+            }
             // A label beside its value is cut to one line.
-            const bool paired = card.layout == CardLayout::KeyValue;
+            const bool paired = card.layout == CardLayout::KeyValue || card.layout == CardLayout::Chart;
             m_rows.append({paired ? 1 : lines(item.label, cardsize::text, text),
                            item.detail.isEmpty() ? 0 : lines(item.detail, cardsize::smallText, text)});
         }
@@ -180,11 +245,14 @@ int pixels(double size, double unit) {
 RowInset rowInset(CardLayout layout) {
     switch (layout) {
     case CardLayout::KeyValue:
+    case CardLayout::Chart:
         return {0, 4, 0}; // 44 high in all, as in SensorView
     case CardLayout::List:
         return {20, 10, 0};
     case CardLayout::Steps:
         return {0, 0, 48};
+    case CardLayout::Comparison:
+        return {14, 6, 0};
     default:
         return {};
     }
@@ -236,6 +304,7 @@ CardFit fitCard(const Card &card, const QList<int> &items, const CardRoom &room)
     fit.header = page.header();
     fit.footer = page.footer();
     fit.statusLine = page.statusLine();
+    fit.columns = fitColumns(card, room, fit.unit);
     return fit;
 }
 

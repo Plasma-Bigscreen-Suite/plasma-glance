@@ -899,6 +899,25 @@ private Q_SLOTS:
         QCOMPARE((CardCursor{1, 2}.selectedRef(card)), refOf(20));
     }
 
+    void chartNumbers() {
+        const QList<QPair<double, const char *>> written{{0, "0"},
+                                                         {-0.0, "0"},
+                                                         {12, "12"},
+                                                         {-3, "-3"},
+                                                         {100, "100"},
+                                                         {21.46, "21.46"},
+                                                         {1.0 / 3, "0.333"},
+                                                         {-0.001, "-0.001"},
+                                                         {2.9996, "3"},
+                                                         {0.0004, "0.0004"},
+                                                         {-2.5e-7, "-2.5e-07"},
+                                                         {999999999, "999999999"},
+                                                         {1.5e20, "1.5e+20"},
+                                                         {-1e308, "-1e+308"}};
+        for (const auto &[number, text] : written)
+            QCOMPARE(chartNumber(number), QLatin1String(text));
+    }
+
     // Other content in the place of a card: the focus goes on where the same thing is now.
     void follow() {
         const Card card = cursorCard(4, {0, 2, 3}, 2, 2);

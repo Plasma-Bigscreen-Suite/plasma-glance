@@ -6,9 +6,13 @@
 #include "settingsstore.h"
 
 #include <QFile>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <cmath>
 
 using namespace glance;
 using namespace testing;
@@ -238,12 +242,114 @@ private Q_SLOTS:
         }
     }
 
-    // A layout this build does not draw yet is accepted and says so.
-    void layoutWithoutAView() {
-        const QJsonArray bars{
-            QJsonObject{{QStringLiteral("label"), QStringLiteral("Mon")}, {QStringLiteral("value"), 3}}};
-        const auto provider = cardProvider(cardSpec(cardJson(QStringLiteral("chart"), bars)));
-        QCOMPARE(provider->errorText(), QStringLiteral("This content is not available"));
+    void comparisonColumnsAndRows() {
+        const QStringList films{QStringLiteral("Nosferatu"), QStringLiteral("Sunrise")};
+        QJsonArray rows{compared(QStringLiteral("Year"), {QStringLiteral("1922"), QStringLiteral("1927")}),
+                        compared(QStringLiteral("Colour"), {QString(), QStringLiteral("no")}),
+                        compared(QStringLiteral("Seen"), {QString(), QString()})};
+        const QJsonObject columns{{QStringLiteral("columns"), QJsonArray::fromStringList(films)},
+                                  {QStringLiteral("page_size"), 2}};
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("comparison"), rows, columns), Presentation::Interactive));
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardTableView.qml"));
+        QCOMPARE(provider->status(), QStringLiteral("ready"));
+        QCOMPARE(provider->property("columns").toStringList(), films);
+        QCOMPARE(column(*provider, QStringLiteral("label")),
+                 (QStringList{QStringLiteral("Year"), QStringLiteral("Colour")}));
+        const QVariantMap first = provider->property("items").toList().first().toMap();
+        QCOMPARE(first.value(QStringLiteral("values")).toStringList(),
+                 (QStringList{QStringLiteral("1922"), QStringLiteral("1927")}));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")),
+                 (QStringList{QStringLiteral("Year: Nosferatu 1922, Sunrise 1927"),
+                              QStringLiteral("Colour: Sunrise no")}));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("1 / 2"));
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")), QStringList{QStringLiteral("Seen")});
+        // The heads stay.
+        QCOMPARE(provider->property("columns").toStringList(), films);
+        // The columns fill the card.
+        const QVariantMap metrics = provider->property("metrics").toMap();
+        const auto metric = [&metrics](const char *key) {
+            return metrics.value(QLatin1String(key)).toDouble();
+        };
+        // The labels are short, so the values have the room.
+        QVERIFY(metric("labelWidth") < metric("cellWidth"));
+        QCOMPARE(metric("cellText"), metric("smallText"));
+        const double all = metric("labelWidth") + 2 * (metric("cellWidth") + metric("cellGap")) +
+                           2 * (metric("margin") + metric("rowInsetX"));
+        QVERIFY2(qAbs(all - 538) < 4, qPrintable(QString::number(all)));
+    }
+
+    // With many columns the text is somewhat smaller, so that no word is broken; there is an end to it.
+    void comparisonKeepsWordsWhole() {
+        const auto metrics = [](const QString &head) {
+            const QStringList heads{head, QStringLiteral("Sunrise"), QStringLiteral("Faust"),
+                                    QStringLiteral("Wings")};
+            const QJsonArray rows{compared(QStringLiteral("Year"), QStringList(4, QStringLiteral("1922")))};
+            return cardProvider(
+                       cardSpec(cardJson(QStringLiteral("comparison"), rows,
+                                         {{QStringLiteral("columns"), QJsonArray::fromStringList(heads)}}),
+                                Presentation::Interactive))
+                ->property("metrics")
+                .toMap();
+        };
+        const auto size = [](const QVariantMap &map, const char *key) {
+            return map.value(QLatin1String(key)).toDouble();
+        };
+        const QVariantMap film = metrics(QStringLiteral("Nosferatu"));
+        QVERIFY(size(film, "cellText") < size(film, "smallText"));
+        QFont font;
+        font.setPixelSize(static_cast<int>(size(film, "cellText")));
+        QVERIFY(QFontMetricsF(font).horizontalAdvance(QStringLiteral("Nosferatu")) <=
+                size(film, "cellWidth"));
+        const QVariantMap endless = metrics(QString(60, QLatin1Char('m')));
+        QCOMPARE(size(endless, "cellText"), std::floor(0.75 * size(endless, "smallText")));
+    }
+
+    void chartBarsScaleToTheLargestMagnitude() {
+        const auto provider = cardProvider(cardSpec(
+            cardJson(QStringLiteral("chart"),
+                     bars({{QStringLiteral("Mon"), 3},
+                           {QStringLiteral("Tue"), -12},
+                           {QStringLiteral("Wed"), 0},
+                           {QStringLiteral("Thu"), 6.125},
+                           {QStringLiteral("Fri"), 0.1 + 0.2}}),
+                     {{QStringLiteral("unit"), QStringLiteral("kWh")}, {QStringLiteral("page_size"), 4}}),
+            Presentation::Interactive));
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardChartView.qml"));
+        const auto fractions = [&] {
+            QList<double> all;
+            const QVariantList rows = provider->property("items").toList();
+            for (const QVariant &row : rows)
+                all.append(row.toMap().value(QStringLiteral("fraction")).toDouble());
+            return all;
+        };
+        QCOMPARE(fractions(), (QList<double>{0.25, 1, 0, 6.125 / 12}));
+        QCOMPARE(column(*provider, QStringLiteral("value")),
+                 QStringLiteral("3 -12 0 6.125").split(QLatin1Char(' ')));
+        QCOMPARE(column(*provider, QStringLiteral("negative")),
+                 QStringLiteral("false true false false").split(QLatin1Char(' ')));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")).at(1), QStringLiteral("Tue: -12 kWh"));
+        // In terms of the largest on the whole card, also on a page without it.
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*provider, QStringLiteral("value")), QStringList{QStringLiteral("0.3")});
+        QCOMPARE(fractions(), QList<double>{(0.1 + 0.2) / 12});
+        // The largest numbers a card may have do not overflow.
+        const auto huge = cardProvider(cardSpec(cardJson(
+            QStringLiteral("chart"), bars({{QStringLiteral("a"), 1e308}, {QStringLiteral("b"), -1e308}}))));
+        const QVariantMap last = huge->property("items").toList().last().toMap();
+        QCOMPARE(last.value(QStringLiteral("fraction")).toDouble(), 1.0);
+        QCOMPARE(last.value(QStringLiteral("value")).toString(), QStringLiteral("-1e+308"));
+    }
+
+    void chartAllZeroDrawsNoBar() {
+        const auto provider = cardProvider(cardSpec(cardJson(
+            QStringLiteral("chart"), bars({{QStringLiteral("a"), 0}, {QStringLiteral("b"), -0.0}}))));
+        QCOMPARE(column(*provider, QStringLiteral("fraction")),
+                 (QStringList{QStringLiteral("0"), QStringLiteral("0")}));
+        QCOMPARE(column(*provider, QStringLiteral("value")),
+                 (QStringList{QStringLiteral("0"), QStringLiteral("0")}));
+        QCOMPARE(column(*provider, QStringLiteral("negative")).last(), QStringLiteral("false"));
     }
 
     // What does not fit on the screen gets smaller first, then shorter; a card as tall as it wants

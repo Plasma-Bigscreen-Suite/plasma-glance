@@ -66,7 +66,8 @@ QStringList builtinViews(bool webEngine) {
                       QStringLiteral("VideoView.qml"),    QStringLiteral("ControlsView.qml"),
                       QStringLiteral("TimerView.qml"),    QStringLiteral("WeatherView.qml"),
                       QStringLiteral("CardTextView.qml"), QStringLiteral("CardRowsView.qml"),
-                      QStringLiteral("CardGridView.qml")};
+                      QStringLiteral("CardGridView.qml"), QStringLiteral("CardTableView.qml"),
+                      QStringLiteral("CardChartView.qml")};
     if (webEngine)
         views.append(QStringLiteral("DashboardView.qml"));
     return views;
@@ -110,10 +111,7 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new WeatherProvider(spec.content, parent);
     };
     registry.add(QStringLiteral("weather"), weather);
-    const ProviderFactory card = [](const ShowSpec &spec, const ProviderContext &context,
-                                    QObject *parent) -> ContentProvider * {
-        if (!CardProvider::layouts().contains(spec.content.card.layout))
-            return new UnavailableProvider(parent);
+    const ProviderFactory card = [](const ShowSpec &spec, const ProviderContext &context, QObject *parent) {
         return new CardProvider(spec, context, parent);
     };
     registry.add(QStringLiteral("card"), card);
