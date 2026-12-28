@@ -254,16 +254,18 @@ starts both anew, with the values of the new request.
 
 #### Pictures
 
-The `image` of a `poster_grid` item is an `http` or `https` URL of at most 1024 characters, without a user
-name or password. A malformed one is `invalid_request`. One that is well formed but not from an origin
-in `trusted_origins`, or whose picture does not come, leaves a tile with the texts alone; the card is
-shown all the same, and nothing on it says why.
+The `image` of a `poster_grid` item is an `http` or `https` URL of at most 1024 ASCII characters (any other
+character has to be percent-encoded), without a user name or password. A malformed one is
+`invalid_request`. One that is well formed but not from an origin in `trusted_origins`, or whose picture
+does not come, leaves a tile with the texts alone; the card is shown all the same, and nothing on it says
+why.
 
 Glance fetches the pictures of a page when it is shown, each once, at most four at a time. Those that still
 wait when the page is turned are fetched all the same, before the ones of the next page. A picture is
 JPEG, PNG or WebP (WebP where Qt has the plugin for it; of an animation the first frame), at most 256 KiB
-and 4096 pixels on a side and 8000000 pixels in all, and has to arrive within 2 seconds. Redirects are not
-followed, not even to a trusted origin. See [security.md](security.md#pictures-on-cards).
+and 4096 pixels on a side and 8000000 pixels in all, as a JPEG of at most 32 scans (a usual progressive one
+has about ten), and has to arrive within 2 seconds. Redirects are not followed, not even to a trusted
+origin. See [security.md](security.md#pictures-on-cards).
 
 #### Keys on a card
 
@@ -282,7 +284,7 @@ chosen on that page of it either, it stays on that page (or on its last one, whe
 
 For a screen reader every item is one row that says all its texts: in a comparison each value with the name
 of its column, in a chart the number with its sign and unit. The title, the page, the buttons, the focus and
-the sentence about a choice that was not delivered are there too.
+the sentence about a choice that the bridge did not accept are there too.
 
 #### Choosing
 
@@ -296,8 +298,9 @@ OK on an item or a button hands its `ref` to the bridge (`Glance` on
 
 - One press is one request, however long OK is held, and further presses do nothing until the first is
   answered.
-- When the bridge answers `delivered`, the card is dismissed with the reason `user`. Delivered means that
-  the choice was handed on, not that anything came of it.
+- When the bridge answers `delivered`, the card is dismissed with the reason `user`. All that
+  Glance knows then is that the bridge accepted the choice, not that Home Assistant received it or that
+  anything came of it.
 - On any other answer, without a bridge, or when no answer comes within 1.5 seconds, the card and the focus
   stay, and the bottom of the card says "Home Assistant did not answer" until the next press. That press
   is a new choice with a new `request_id`.
@@ -383,7 +386,7 @@ themselves, but what was already paused then stays paused until they close too.
 | `dismissed` | it is gone, from the screen or from the queue |
 
 `reason` (only for `dismissed` and `hidden`, otherwise `null`): `timeout` (its duration or its
-`expires` ran out), `user` (Back, a choice on a card that was delivered, or a command from a person:
+`expires` ran out), `user` (Back, a choice on a card that the bridge accepted, or a command from a person:
 the remote, voice, the command line, the quick menu, the end of a video), `command` (a command from an
 automation through Bigscreen Bridge), `locked` (the session was locked), `error` (its camera gave up),
 `preempted`. Every field is always present, `null` when it does not apply; `presentation` is the one

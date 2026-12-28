@@ -15,9 +15,9 @@ path or code, and nothing private (tokens, signed URLs, the references of a card
 A card ([commands.md](commands.md#cards)) is text, numbers and the addresses of pictures. It cannot run
 anything: it has no commands, no links and no markup, and every text is shown as plain text. An item or a
 button that can be chosen holds a `ref`, 22 characters that mean nothing to Glance. OK sends it, with the
-id of the overlay, to Bigscreen Bridge and to nobody else, for Home Assistant. Glance sends it only for the card on screen, once for each press, and not after the card's
-`expires`; a card with a `ref` must have one. A `ref` is never logged and never in `get_state` or an
-overlay event.
+id of the overlay, to Bigscreen Bridge and to nobody else, for Home Assistant. Glance sends it only for
+the card on screen, once for each press, and not after the card's `expires`; a card with a `ref` must have
+one. A `ref` is never logged and never in `get_state` or an overlay event.
 
 Everything a card may hold has a bound, and the whole of it is at most 12000 bytes; a card that breaks a
 rule is refused as a whole.
@@ -72,12 +72,15 @@ that is not trusted does not refuse the card: nothing is fetched, the tile shows
 blocked" card and no row in the settings window offers the origin.
 
 - No redirect is followed, not even to a trusted origin.
-- The request carries no cookie, no stored sign-in, no referrer and no language.
+- The request carries no cookie, no stored sign-in and no referrer, and does not tell the language of the
+  television: it says `Accept-Language: *` (any), because Qt sends the language of the system when a request
+  names none.
 - At most 256 KiB, counted as it comes, and at most 2 seconds from the request to the last byte.
 - At most four at a time, and only those of pages that were shown. The ones that still wait when a page is
   turned are fetched all the same; when the card leaves the screen, all that is under way or waits is dropped.
 - Only JPEG, PNG and WebP, told by their first bytes and not by what the server calls them; no SVG. A picture
-  of more than 4096 pixels on a side or 8000000 in all is not decoded.
+  of more than 4096 pixels on a side or 8000000 in all is not decoded, nor is a JPEG of more than 32 scans
+  (passes over its pixels), which could keep the decoder busy for minutes with a few bytes each.
 - Pictures are kept in memory only, and until the card leaves the screen.
 
 A picture that breaks one of these rules leaves the tile with its text.
@@ -100,8 +103,8 @@ notifications with text are refused with `locked`.
 
 The service logs to the user journal (`journalctl --user -u plasma-glance`). At the default level
 it writes what happens (started, session locked, which kind of camera source is in use, why a
-source failed, whether a choice on a card was delivered) and never a URL, a token, a `ref`, an entity
-name, a title or a message. Debug logging adds fetched addresses reduced to their origin and plain
+source failed, what the bridge answered to a choice on a card) and never a URL, a token, a `ref`, an
+entity name, a title or a message. Debug logging adds fetched addresses reduced to their origin and plain
 lower-case path words: no query, fragment, user name, token, entity or file name.
 
 ## Links

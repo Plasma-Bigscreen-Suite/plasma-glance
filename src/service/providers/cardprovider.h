@@ -28,7 +28,7 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(QVariantList actions READ actions NOTIFY pageChanged)
     // What an Image shows for every item on the page; empty while there is no picture for it.
     Q_PROPERTY(QStringList pictures READ pictures NOTIFY picturesChanged)
-    // Said beside the page when a choice was not delivered; empty otherwise.
+    // Said beside the page when the bridge did not accept a choice; empty otherwise.
     Q_PROPERTY(QString footerText READ footerText NOTIFY footerTextChanged)
     // "2 / 3"; empty when there is one page.
     Q_PROPERTY(QString pageText READ pageText NOTIFY pageChanged)

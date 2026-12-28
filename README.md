@@ -191,8 +191,10 @@ the card's own video item reports.
 - The quick menu needs Bigscreen Bridge for playback, volume and applications, Home Assistant
   through the bridge for cameras, and Plasma Ambient for the screensaver; what is missing is shown
   as disabled, with the reason.
-- Choosing on a card needs Bigscreen Bridge with its `Requests` interface, and Home Assistant connected to
-  it. Without them the card says that Home Assistant did not answer.
+- Choosing on a card needs Bigscreen Bridge with its `Requests` interface, and for anything to come of it
+  Home Assistant connected to the bridge. Glance knows only whether the bridge accepted the choice. If so,
+  the card closes, whether or not Home Assistant received it; if not, or without a bridge, the card says
+  that Home Assistant did not answer.
 - The `dashboard` experience (a Home Assistant dashboard in a web view) exists only in a build
   with `-DGLANCE_WEBENGINE=ON`. That build has never been compiled or run: no machine used for
   testing has the Qt WebEngine development files. Release builds leave it out, and
