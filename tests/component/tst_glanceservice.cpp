@@ -1,3 +1,4 @@
+#include "cardspecs.h"
 #include "fakebridge.h"
 #include "fakescreensaver.h"
 #include "geometry.h"
@@ -803,6 +804,40 @@ private Q_SLOTS:
                  (QStringList{QStringLiteral("shown t-1"), QStringLiteral("dismissed:error t-1")}));
         QCOMPARE(log.all.last().value(QStringLiteral("camera")).toString(), QStringLiteral("camera.door"));
         Q_EMIT h.presenter->contentGaveUp(QStringLiteral("t-1"));
+        QVERIFY(log.take().isEmpty());
+    }
+
+    // What get_state says about cards: the layouts this build draws. `cards` and `card_select` promise
+    // all seven and a selection, so they are not there before both work.
+    void cardStateAdvertised() {
+        Harness h;
+        const QJsonObject state = h.service->stateJson();
+        QCOMPARE(state.value(QStringLiteral("card_schema")).toInt(), 1);
+        QCOMPARE(state.value(QStringLiteral("card_layouts")).toArray(),
+                 (QJsonArray{QStringLiteral("text"), QStringLiteral("key_value")}));
+        const QJsonArray features = state.value(QStringLiteral("features")).toArray();
+        QVERIFY(!features.contains(QStringLiteral("cards")));
+        QVERIFY(!features.contains(QStringLiteral("card_select")));
+    }
+
+    void cardRefusedWhileLocked() {
+        FakeScreenSaver saver;
+        QVERIFY(saver.start());
+        Harness h;
+        EventLog log(h.service.get());
+        const auto show = [&h](const QString &id) {
+            return h.run(command(id, QStringLiteral("show"),
+                                 {{QStringLiteral("content"),
+                                   cardJson(QStringLiteral("text"), textItems({QStringLiteral("Hi")}))}}));
+        };
+        QVERIFY(show(QStringLiteral("a")).value(QStringLiteral("ok")).toBool());
+        QTRY_VERIFY(h.window.provider);
+        QCOMPARE(h.window.provider->view().fileName(), QStringLiteral("CardTextView.qml"));
+        saver.setActive(true);
+        QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+        QCOMPARE(log.take(),
+                 (QStringList{QStringLiteral("shown t-1"), QStringLiteral("dismissed:locked t-1")}));
+        QCOMPARE(codeOf(show(QStringLiteral("b"))), QStringLiteral("locked"));
         QVERIFY(log.take().isEmpty());
     }
 };

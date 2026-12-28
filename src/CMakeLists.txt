@@ -27,6 +27,7 @@ target_link_libraries(glance_cli PUBLIC glance_core Qt6::Core Qt6::DBus)
 # The service: D-Bus endpoint, window, network and system adapters.
 add_library(glance_service_lib STATIC
     service/bridgeclient.cpp
+    service/cardfit.cpp
     service/controlsbackend.cpp
     service/dbusadaptor.cpp
     service/glanceservice.cpp
@@ -45,6 +46,7 @@ add_library(glance_service_lib STATIC
     service/provider.cpp
     service/providers/cameraprovider.cpp
     service/providers/camerasprovider.cpp
+    service/providers/cardprovider.cpp
     service/providers/controlsprovider.cpp
     service/providers/pictureprovider.cpp
     service/providers/textprovider.cpp

@@ -1,6 +1,7 @@
 # The service's parts on a private session bus, with fakes for the bridge, the screen saver, the
 # surface backend and (except tst_overlaywindow) the overlay window.
 add_library(glance_test_support STATIC
+    ${PROJECT_SOURCE_DIR}/tests/support/cardspecs.h
     ${PROJECT_SOURCE_DIR}/tests/support/fakebridge.cpp
     ${PROJECT_SOURCE_DIR}/tests/support/fakebridge.h
     ${PROJECT_SOURCE_DIR}/tests/support/fakehttpserver.h

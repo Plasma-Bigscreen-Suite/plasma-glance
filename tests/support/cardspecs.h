@@ -1,0 +1,83 @@
+// Card contents for tests, read by the real parser as a request would be, and the provider the
+// service would make for them.
+#pragma once
+
+#include "card.h"
+#include "provider.h"
+#include "request.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTest>
+
+#include <memory>
+
+namespace testing {
+
+inline QJsonObject cardJson(const QString &layout, const QJsonArray &items, const QJsonObject &extra = {}) {
+    QJsonObject card{{QStringLiteral("type"), QStringLiteral("card")},
+                     {QStringLiteral("schema"), 1},
+                     {QStringLiteral("layout"), layout},
+                     {QStringLiteral("title"), QStringLiteral("Tonight")},
+                     {QStringLiteral("items"), items}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        card.insert(it.key(), it.value());
+    return card;
+}
+
+inline QJsonArray textItems(const QStringList &texts) {
+    QJsonArray items;
+    for (const QString &text : texts)
+        items.append(QJsonObject{{QStringLiteral("text"), text}});
+    return items;
+}
+
+// "Reading 1" ... with the values 1 °C, 2 °C ...
+inline QJsonArray readings(int count) {
+    QJsonArray items;
+    for (int i = 1; i <= count; ++i)
+        items.append(QJsonObject{{QStringLiteral("label"), QStringLiteral("Reading %1").arg(i)},
+                                 {QStringLiteral("value"), QString::number(i)},
+                                 {QStringLiteral("unit"), QStringLiteral("°C")}});
+    return items;
+}
+
+// One of a card's buttons; every `mark` gives another reference.
+inline QJsonObject cardAction(const QString &label, char mark = 'a') {
+    return {{QStringLiteral("label"), label}, {QStringLiteral("ref"), QString(22, QLatin1Char(mark))}};
+}
+
+inline glance::ShowSpec cardSpec(const QJsonObject &content,
+                                 glance::Presentation presentation = glance::Presentation::Passive) {
+    glance::ShowSpec spec;
+    const auto error = glance::parseCard(content, {}, &spec.content.card);
+    if (error)
+        qFatal("not a card: %s", qPrintable(error->message));
+    spec.content.type = QStringLiteral("card");
+    spec.content.title = spec.content.card.title;
+    spec.aspect = QStringLiteral("auto");
+    spec.presentation = presentation;
+    return spec;
+}
+
+// As the presenter does it, up to the moment the card is placed.
+inline std::unique_ptr<glance::ContentProvider> cardProvider(const glance::ShowSpec &spec,
+                                                             const glance::ProviderContext &context = {}) {
+    glance::ProviderRegistry registry;
+    glance::registerBuiltinProviders(registry, false);
+    std::unique_ptr<glance::ContentProvider> provider(registry.create(spec, context, nullptr));
+    provider->setPresentation(spec.presentation);
+    provider->start();
+    return provider;
+}
+
+// `key` of every row a card provider shows.
+inline QStringList column(const glance::ContentProvider &provider, const QString &key) {
+    QStringList values;
+    const QVariantList rows = provider.property("items").toList();
+    for (const QVariant &row : rows)
+        values.append(row.toMap().value(key).toString());
+    return values;
+}
+
+} // namespace testing

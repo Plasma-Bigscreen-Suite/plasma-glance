@@ -132,6 +132,8 @@ private Q_SLOTS:
         QQmlEngine engine;
         const QStringList views = builtinViews(false);
         QVERIFY(views.contains(QStringLiteral("Overlay.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardTextView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardRowsView.qml")));
         for (const QString &view : views) {
             QQmlComponent component(&engine, viewUrl(view));
             QVERIFY2(!component.isError(), qPrintable(component.errorString()));
@@ -156,7 +158,8 @@ private Q_SLOTS:
             {QStringLiteral("video"), QStringLiteral("VideoView.qml")},
             {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")},
             {QStringLiteral("timer"), QStringLiteral("TimerView.qml")},
-            {QStringLiteral("weather"), QStringLiteral("WeatherView.qml")}};
+            {QStringLiteral("weather"), QStringLiteral("WeatherView.qml")},
+            {QStringLiteral("card"), QStringLiteral("CardTextView.qml")}};
         for (const auto &[type, view] : types) {
             ShowSpec spec;
             spec.content.type = type;

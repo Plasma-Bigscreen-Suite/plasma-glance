@@ -4,6 +4,7 @@
 #include "lockmonitor.h"
 #include "logging.h"
 #include "presenter.h"
+#include "providers/cardprovider.h"
 #include "request.h"
 #include "settingsstore.h"
 #include "urls.h"
@@ -85,6 +86,10 @@ QJsonObject GlanceService::stateJson() const {
     state.insert(QStringLiteral("features"),
                  QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
                             QStringLiteral("sound_takeover")});
+    // The cards this build draws. `cards` and `card_select` promise clients all seven layouts and a
+    // selection, so they join the features when both are there.
+    state.insert(QStringLiteral("card_schema"), 1);
+    state.insert(QStringLiteral("card_layouts"), QJsonArray::fromStringList(CardProvider::layoutNames()));
     state.insert(QStringLiteral("last_dismissed"), m_lastDismissed);
     return state;
 }

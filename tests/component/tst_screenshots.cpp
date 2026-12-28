@@ -1,9 +1,11 @@
-// The quick menu, the timer and the weather card, and camera cards, in the real overlay window
-// (offscreen), at 1280x720 and 1920x1080: the views load without errors, every tile is inside the
+// The quick menu, the timer and the weather card, camera cards and the cards Home Assistant composes,
+// in the real overlay window (offscreen), at 1280x720 and 1920x1080, the last ones also at 3840x2160:
+// the views load without errors, every tile is inside the
 // panel and nothing is clipped, a camera's whole picture is shown, and each is drawn over a
 // stand-in for the programme as the television would show it.
 // The pictures go to $GLANCE_SHOTS_DIR when it is set, else to a temporary folder.
 #include "bridgeclient.h"
+#include "cardspecs.h"
 #include "controlsbackend.h"
 #include "fakebridge.h"
 #include "fakemedia.h"
@@ -22,6 +24,7 @@
 #include <QJsonArray>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTemporaryDir>
@@ -163,6 +166,24 @@ void checkText(QQuickItem *item, const QString &where) {
     }
 }
 
+// The sentence of a card that is not ready is clear of the title above it and the buttons below.
+void checkSentence(QQuickItem *view) {
+    // The view is in a loader; ErrorState is beside that.
+    QQuickItem *sentence = nullptr;
+    const QList<QQuickItem *> beside = view->parentItem()->parentItem()->childItems();
+    for (QQuickItem *item : beside) {
+        if (QByteArray(item->metaObject()->className()).startsWith("ErrorState"))
+            sentence = findItem(item, "QQuickText");
+    }
+    QVERIFY(sentence && sentence->isVisible());
+    const QRectF rect = sentence->mapRectToScene(QRectF(0, 0, sentence->width(), sentence->height()));
+    QQuickItem *title = findItem(view, "QQuickText");
+    QVERIFY(title->mapRectToScene(QRectF(0, 0, title->width(), title->height())).bottom() <= rect.top());
+    const auto *buttons = view->findChild<QQuickItem *>(QStringLiteral("actions"));
+    QVERIFY(buttons && buttons->isVisible());
+    QVERIFY(buttons->mapToScene(QPointF(0, 0)).y() >= rect.bottom());
+}
+
 // The view the overlay's loader made for `provider`.
 QQuickItem *viewOf(QQuickItem *item, QObject *provider) {
     for (QQuickItem *child : item->childItems()) {
@@ -189,10 +210,16 @@ class ScreenshotsTest : public QObject {
     // own VideoOutput says it shows it (its contentRect): the geometry is the view's, not the test's.
     void shoot(const QString &name, const QSize &screen, ContentProvider *provider, const ShowSpec &spec,
                Presentation presentation, const std::function<void(QQuickItem *view)> &check = {},
-               const QImage &video = QImage()) {
-        const QRect rect =
-            rectOf(screen, place(screen, spec, presentation, 0.05, 0, provider->pictureSize()));
+               const QImage &video = QImage(), bool mayElide = false) {
+        const QRect rect = rectOf(
+            screen, place(screen, spec, presentation, 0.05, provider->autoHeight(), provider->pictureSize()));
         QuickOverlayWindow window;
+        QStringList warnings;
+        connect(window.view()->engine(), &QQmlEngine::warnings, &window,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const QQmlError &error : errors)
+                        warnings.append(error.toString());
+                });
         window.view()->resize(rect.size());
         provider->setScreen(screen, 0.05);
         provider->setPresentation(presentation);
@@ -201,10 +228,12 @@ class ScreenshotsTest : public QObject {
         QVERIFY(QTest::qWaitForWindowExposed(window.view()));
         QTest::qWait(300);
         QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
         QQuickItem *view = viewOf(window.view()->rootObject(), provider);
         QVERIFY(view);
         checkInside(view, QRectF(QPointF(0, 0), rect.size()), name);
-        checkText(view, name);
+        if (!mayElide)
+            checkText(view, name);
         if (check)
             check(view);
         QImage surface = window.view()->grabWindow();
@@ -230,6 +259,32 @@ class ScreenshotsTest : public QObject {
         painter.end();
         QVERIFY(image.save(m_shots + QLatin1Char('/') + name + QStringLiteral(".png")));
         window.clearContent();
+    }
+
+    void screens() {
+        QTest::addColumn<QSize>("screen");
+        QTest::newRow("720p") << QSize(1280, 720);
+        QTest::newRow("1080p") << QSize(1920, 1080);
+        QTest::newRow("2160p") << QSize(3840, 2160);
+    }
+
+    // `content` as a card in the corner, in the middle and on the whole screen: card-<name>...png.
+    void shootCard(const QString &name, const QSize &screen, const QJsonObject &content,
+                   const std::function<void(QQuickItem *view)> &check = {}, bool mayElide = false) {
+        const QString size = QString::number(screen.height()) + QLatin1Char('p');
+        for (const Presentation presentation :
+             {Presentation::Passive, Presentation::Interactive, Presentation::Fullscreen}) {
+            ShowSpec spec = cardSpec(content, presentation);
+            if (presentation == Presentation::Interactive) {
+                spec.position = QStringLiteral("center");
+                spec.width = 0.5;
+            }
+            const auto provider = cardProvider(spec);
+            shoot(QStringLiteral("card-%1-%2-%3").arg(name, presentationName(presentation), size), screen,
+                  provider.get(), spec, presentation, check, QImage(), mayElide);
+            if (QTest::currentTestFailed())
+                return;
+        }
     }
 
 private Q_SLOTS:
@@ -412,6 +467,86 @@ private Q_SLOTS:
                 provider.stop();
             }
         }
+    }
+
+    void cardText_data() { screens(); }
+
+    void cardText() {
+        QFETCH(QSize, screen);
+        const QString plot = QStringLiteral(
+            "In 1838 the estate agent Thomas Hutter travels to the Carpathians to sell a house to Count "
+            "Orlok, who never appears by day. When the count sees a picture of Hutter's wife he signs at "
+            "once, and sets out by ship with coffins full of earth. The plague follows him into the town, "
+            "and only Ellen, who has read the book her husband brought home, knows how it can be ended.");
+        shootCard(QStringLiteral("text"), screen,
+                  cardJson(QStringLiteral("text"),
+                           textItems({plot, QStringLiteral("Directed by F. W. Murnau.")}),
+                           {{QStringLiteral("title"), QStringLiteral("Nosferatu")},
+                            {QStringLiteral("summary"), QStringLiteral("1922, 1 h 34 min, horror")}}));
+        shootCard(QStringLiteral("text-buttons"), screen,
+                  cardJson(QStringLiteral("text"),
+                           textItems({QStringLiteral("The film goes on where it "
+                                                     "stopped last night.")}),
+                           {{QStringLiteral("title"), QStringLiteral("Go on watching?")},
+                            {QStringLiteral("expires"), 60},
+                            {QStringLiteral("actions"),
+                             QJsonArray{cardAction(QStringLiteral("Go on")),
+                                        cardAction(QStringLiteral("From the start"), 'b'),
+                                        cardAction(QStringLiteral("Not now"), 'c')}}}));
+        shootCard(QStringLiteral("offline"), screen,
+                  cardJson(QStringLiteral("text"), {},
+                           {{QStringLiteral("title"), QStringLiteral("Films")},
+                            {QStringLiteral("state"), QStringLiteral("offline")},
+                            {QStringLiteral("expires"), 60},
+                            {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("Try again"))}},
+                            {QStringLiteral("summary"), QStringLiteral("The film library does not answer. "
+                                                                       "Is the server on?")}}),
+                  checkSentence);
+    }
+
+    void cardKeyValue_data() { screens(); }
+
+    void cardKeyValue() {
+        QFETCH(QSize, screen);
+        const QJsonObject title{{QStringLiteral("title"), QStringLiteral("Climate")}};
+        shootCard(QStringLiteral("key-value"), screen,
+                  cardJson(QStringLiteral("key_value"), readings(5), title));
+        shootCard(QStringLiteral("key-value-pages"), screen,
+                  cardJson(QStringLiteral("key_value"), readings(9), title));
+        QJsonObject full = title;
+        full.insert(QStringLiteral("summary"), QStringLiteral("All rooms, a minute ago"));
+        full.insert(QStringLiteral("page_size"), 8);
+        full.insert(QStringLiteral("expires"), 60);
+        full.insert(QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("Refresh")),
+                                                          cardAction(QStringLiteral("Outside"), 'b')});
+        shootCard(QStringLiteral("key-value-full"), screen,
+                  cardJson(QStringLiteral("key_value"), readings(24), full));
+    }
+
+    // As much as a card may hold: everything is cut, nothing leaves the card.
+    void crowdedCards_data() { screens(); }
+
+    void crowdedCards() {
+        QFETCH(QSize, screen);
+        const QString words = QStringLiteral("lorem ipsum dolor ").repeated(40);
+        QJsonArray buttons;
+        for (const char mark : {'a', 'b', 'c', 'd'})
+            buttons.append(cardAction(words.left(40), mark));
+        const QJsonObject full{{QStringLiteral("title"), words.left(200)},
+                               {QStringLiteral("summary"), QString(500, QLatin1Char('m'))},
+                               {QStringLiteral("page_size"), 8},
+                               {QStringLiteral("expires"), 60},
+                               {QStringLiteral("actions"), buttons}};
+        shootCard(QStringLiteral("crowded-text"), screen,
+                  cardJson(QStringLiteral("text"), textItems(QStringList(12, words.left(600))), full), {},
+                  true);
+        QJsonArray rows;
+        for (int i = 0; i < 12; ++i)
+            rows.append(QJsonObject{{QStringLiteral("label"), words.left(64)},
+                                    {QStringLiteral("value"), words.left(120)},
+                                    {QStringLiteral("unit"), QString(16, QLatin1Char('m'))}});
+        shootCard(QStringLiteral("crowded-key-value"), screen,
+                  cardJson(QStringLiteral("key_value"), rows, full), {}, true);
     }
 };
 

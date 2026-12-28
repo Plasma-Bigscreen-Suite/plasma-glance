@@ -1,5 +1,6 @@
 // The real service and the real command line, on the test's private bus, with the fake bridge
 // and the fake screen saver in this process.
+#include "cardspecs.h"
 #include "fakebridge.h"
 #include "fakehttpserver.h"
 #include "fakeplayers.h"
@@ -267,6 +268,35 @@ private Q_SLOTS:
         QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
         QCOMPARE(bridge.begins.size(), 1);
         QVERIFY(player.calls.isEmpty() && bridge.controls.isEmpty());
+    }
+
+    // Cards in the real service: accepted, drawn without a complaint, named in the state, and silent.
+    void cardsAreShown() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        const auto showCard = [](const QString &id, const QJsonObject &content) {
+            return execute(show(id, QString(), 50,
+                                {{QStringLiteral("content"), content},
+                                 {QStringLiteral("key"), QStringLiteral("card")}}))
+                .value(QStringLiteral("ok"))
+                .toBool();
+        };
+        QVERIFY(showCard(QStringLiteral("a"),
+                         cardJson(QStringLiteral("text"), textItems({QStringLiteral("Rain at five.")}))));
+        QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
+        const QJsonObject active = state().value(QStringLiteral("active")).toObject();
+        QCOMPARE(active.value(QStringLiteral("content_type")).toString(), QStringLiteral("card"));
+        QCOMPARE(active.value(QStringLiteral("title")).toString(), QStringLiteral("Tonight"));
+        QVERIFY(showCard(QStringLiteral("b"), cardJson(QStringLiteral("key_value"), readings(3))));
+        QVERIFY(showCard(QStringLiteral("c"), cardJson(QStringLiteral("key_value"), readings(9))));
+        QCOMPARE(state().value(QStringLiteral("active")).toObject().value(QStringLiteral("overlay_id")),
+                 active.value(QStringLiteral("overlay_id")));
+        QTest::qWait(300);
+        QCOMPARE(service.stop(), 0);
+        QCOMPARE(service.indexOf(QStringLiteral(".qml")), -1);
+        QCOMPARE(calls(), QStringList{QStringLiteral("bridge.List")});
     }
 
     // Whatever takes the overlay away while the bridge has not answered is carried out at once: the

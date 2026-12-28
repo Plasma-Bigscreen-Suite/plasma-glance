@@ -1,11 +1,16 @@
-// The timer and weather providers with an injected clock and real timers; nothing leaves Glance.
+// The timer, weather and card providers with an injected clock and real timers; nothing leaves Glance.
+#include "cardspecs.h"
 #include "providers/timerprovider.h"
 #include "providers/weatherprovider.h"
+#include "settingsstore.h"
 
+#include <QFile>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace glance;
+using namespace testing;
 
 class CardProvidersTest : public QObject {
     Q_OBJECT
@@ -88,6 +93,187 @@ private Q_SLOTS:
                  QStringLiteral("-0.5°C"));
         content.title = QStringLiteral("Garden");
         QCOMPARE(WeatherProvider(content).title(), QStringLiteral("Garden"));
+    }
+
+    void textCardReadyAtOnce() {
+        const auto provider = cardProvider(cardSpec(cardJson(
+            QStringLiteral("text"), textItems({QStringLiteral("One."), QStringLiteral("Two.")}),
+            {{QStringLiteral("summary"), QStringLiteral("In short")}, {QStringLiteral("page_size"), 2}})));
+        QCOMPARE(provider->status(), QStringLiteral("ready"));
+        QCOMPARE(provider->errorText(), QString());
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardTextView.qml"));
+        QCOMPARE(provider->property("title").toString(), QStringLiteral("Tonight"));
+        QCOMPARE(provider->property("summary").toString(), QStringLiteral("In short"));
+        QCOMPARE(provider->property("spokenTitle").toString(), QStringLiteral("Tonight. In short"));
+        QCOMPARE(column(*provider, QStringLiteral("label")),
+                 (QStringList{QStringLiteral("One."), QStringLiteral("Two.")}));
+        // One page: nothing to say about pages.
+        QCOMPARE(provider->property("pageText").toString(), QString());
+        QVERIFY(provider->autoHeight() > 0);
+        provider->stop();
+    }
+
+    // Up to eight rows and nothing else: the view of a sensor card, with all rows at once.
+    void keyValueUpToEightUsesSensorView() {
+        const auto view = [](int rows, const QJsonObject &extra = {}) {
+            return cardProvider(cardSpec(cardJson(QStringLiteral("key_value"), readings(rows), extra)))
+                ->view()
+                .fileName();
+        };
+        QCOMPARE(view(1), QStringLiteral("SensorView.qml"));
+        QCOMPARE(view(8), QStringLiteral("SensorView.qml"));
+        QCOMPARE(view(9), QStringLiteral("CardRowsView.qml"));
+        // That view has no place for a summary or for buttons.
+        QCOMPARE(view(2, {{QStringLiteral("summary"), QStringLiteral("Upstairs")}}),
+                 QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(view(2, {{QStringLiteral("expires"), 60},
+                          {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("More"))}}}),
+                 QStringLiteral("CardRowsView.qml"));
+
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("key_value"), readings(8)), Presentation::Interactive));
+        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 8);
+        const QVariantMap first = provider->property("items").toList().first().toMap();
+        QCOMPARE(first.value(QStringLiteral("label")).toString(), QStringLiteral("Reading 1"));
+        QCOMPARE(first.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
+        QCOMPARE(first.value(QStringLiteral("unit")).toString(), QStringLiteral("°C"));
+        // As tall as the same sensor card.
+        QCOMPARE(provider->autoHeight(), 96 + 8 * 56);
+        // Nothing to turn to.
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 8);
+        // Wider, the rows are larger, and so is the card.
+        ShowSpec wide = cardSpec(cardJson(QStringLiteral("key_value"), readings(8)));
+        wide.width = 0.5;
+        QVERIFY(cardProvider(wide)->autoHeight() > 1.6 * (96 + 8 * 56));
+    }
+
+    void keyValueNinePages() {
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("key_value"), readings(9)), Presentation::Interactive));
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(column(*provider, QStringLiteral("value")),
+                 QStringLiteral("1 2 3 4 5 6").split(QLatin1Char(' ')));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")).first(), QStringLiteral("Reading 1: 1 °C"));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("1 / 2"));
+        QCOMPARE(provider->property("spokenPage").toString(), QStringLiteral("Page 1 of 2"));
+        const int height = provider->autoHeight();
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*provider, QStringLiteral("value")), QStringLiteral("7 8 9").split(QLatin1Char(' ')));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("2 / 2"));
+        // The card keeps its height while the pages turn.
+        QCOMPARE(provider->autoHeight(), height);
+        // The last page stays; back to the first.
+        QVERIFY(provider->handleKey(Qt::Key_Right));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("2 / 2"));
+        QVERIFY(provider->handleKey(Qt::Key_Up));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("1 / 2"));
+    }
+
+    void passiveShowsFirstPageAndTakesNoKeys() {
+        const auto provider = cardProvider(cardSpec(cardJson(QStringLiteral("key_value"), readings(9))));
+        for (const int key : {Qt::Key_Down, Qt::Key_Right, Qt::Key_Up, Qt::Key_Return, Qt::Key_Escape})
+            QVERIFY(!provider->handleKey(key));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("1 / 2"));
+        QCOMPARE(provider->property("focusIndex").toInt(), -1);
+        // Expanded it takes the arrows, but not Back; in the corner again it is on its first page.
+        provider->setPresentation(Presentation::Fullscreen);
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QVERIFY(!provider->handleKey(Qt::Key_Escape));
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("2 / 2"));
+        provider->setPresentation(Presentation::Passive);
+        QCOMPARE(provider->property("pageText").toString(), QStringLiteral("1 / 2"));
+        QVERIFY(!provider->handleKey(Qt::Key_Down));
+    }
+
+    void notReadyStatesUseErrorState_data() {
+        QTest::addColumn<QString>("state");
+        for (const char *state : {"empty", "offline", "error"})
+            QTest::newRow(state) << QString::fromLatin1(state);
+    }
+
+    void notReadyStatesUseErrorState() {
+        QFETCH(QString, state);
+        const QString summary = QStringLiteral("Nothing to show");
+        for (const QString &layout : {QStringLiteral("text"), QStringLiteral("key_value")}) {
+            const auto card = [&](const QString &text) {
+                return cardProvider(
+                    cardSpec(cardJson(layout, {},
+                                      {{QStringLiteral("state"), state}, {QStringLiteral("summary"), text}}),
+                             Presentation::Interactive));
+            };
+            const auto provider = card(summary);
+            QCOMPARE(provider->status(), QStringLiteral("error"));
+            QCOMPARE(provider->errorText(), summary);
+            // The title stays above it; the sentence is there once.
+            QCOMPARE(provider->view().fileName(), QStringLiteral("CardTextView.qml"));
+            QCOMPARE(provider->property("title").toString(), QStringLiteral("Tonight"));
+            QCOMPARE(provider->property("summary").toString(), QString());
+            QCOMPARE(provider->property("spokenTitle").toString(), QStringLiteral("Tonight. ") + summary);
+            QVERIFY(provider->property("items").toList().isEmpty());
+            QVERIFY(provider->handleKey(Qt::Key_Down));
+            QVERIFY(card(QStringLiteral("word ").repeated(80))->autoHeight() > provider->autoHeight() + 300);
+        }
+    }
+
+    // A layout this build does not draw yet is accepted and says so.
+    void layoutWithoutAView() {
+        const QJsonArray bars{
+            QJsonObject{{QStringLiteral("label"), QStringLiteral("Mon")}, {QStringLiteral("value"), 3}}};
+        const auto provider = cardProvider(cardSpec(cardJson(QStringLiteral("chart"), bars)));
+        QCOMPARE(provider->errorText(), QStringLiteral("This content is not available"));
+    }
+
+    // What does not fit on the screen gets smaller first, then shorter; a card as tall as it wants
+    // shows everything.
+    void longTextFitsTheCard() {
+        const QString paragraph = QStringLiteral("lorem ipsum ").repeated(50).trimmed();
+        const auto fit = [](const ShowSpec &spec, const QSize &screen) {
+            const auto provider = cardProvider(spec);
+            provider->setScreen(screen, 0.05);
+            return provider->property("metrics").toMap();
+        };
+        const auto lines = [](const QVariantMap &metrics) {
+            return metrics.value(QStringLiteral("rowLines")).toInt();
+        };
+        const auto unit = [](const QVariantMap &metrics) {
+            return metrics.value(QStringLiteral("unit")).toDouble();
+        };
+        const QSize screen(1920, 1080);
+        const ShowSpec one = cardSpec(cardJson(QStringLiteral("text"), textItems({paragraph})));
+        QVERIFY(lines(fit(one, screen)) > 10);
+        QCOMPARE(unit(fit(one, screen)), 538 / 540.0);
+        QCOMPARE(unit(fit(one, QSize(3840, 2160))), 1075 / 540.0);
+        const ShowSpec many = cardSpec(cardJson(QStringLiteral("text"), textItems(QStringList(4, paragraph)),
+                                                {{QStringLiteral("page_size"), 8}}));
+        QVERIFY(lines(fit(many, screen)) >= 1);
+        QVERIFY(lines(fit(many, screen)) < lines(fit(one, screen)));
+        QCOMPARE(unit(fit(many, screen)), unit(fit(one, screen)));
+        // A card with a fixed shape that is too low for one line of each.
+        ShowSpec low = many;
+        low.aspect = QStringLiteral("16:9");
+        QCOMPARE(lines(fit(low, screen)), 1);
+        ShowSpec lower =
+            cardSpec(cardJson(QStringLiteral("key_value"), readings(16), {{QStringLiteral("page_size"), 8}}));
+        lower.aspect = QStringLiteral("16:9");
+        QVERIFY(unit(fit(lower, screen)) < unit(fit(one, screen)));
+    }
+
+    // Larger text needs more lines as well as higher ones; the presenter already multiplies the
+    // height by the setting once.
+    void textScaleMakesTheCardTaller() {
+        QTemporaryDir dir;
+        QFile file(dir.path() + QStringLiteral("/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"text_scale": 1.4})");
+        file.close();
+        const SettingsStore settings(dir.path());
+        QCOMPARE(settings.settings().textScale, 1.4);
+        ProviderContext context;
+        context.settings = &settings;
+        const ShowSpec spec = cardSpec(cardJson(
+            QStringLiteral("text"), textItems({QStringLiteral("lorem ipsum ").repeated(30).trimmed()})));
+        QVERIFY(cardProvider(spec, context)->autoHeight() > cardProvider(spec)->autoHeight());
     }
 };
 
