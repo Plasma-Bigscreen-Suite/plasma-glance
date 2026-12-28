@@ -113,16 +113,20 @@ private Q_SLOTS:
         provider->stop();
     }
 
-    // Up to eight rows and nothing else: the view of a sensor card, with all rows at once.
-    void keyValueUpToEightUsesSensorView() {
+    // Up to six rows and nothing else: the view of a sensor card, with all rows at once.
+    void keyValueUpToSixUsesSensorView() {
         const auto view = [](int rows, const QJsonObject &extra = {}) {
             return cardProvider(cardSpec(cardJson(QStringLiteral("key_value"), readings(rows), extra)))
                 ->view()
                 .fileName();
         };
         QCOMPARE(view(1), QStringLiteral("SensorView.qml"));
-        QCOMPARE(view(8), QStringLiteral("SensorView.qml"));
-        QCOMPARE(view(9), QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(view(6), QStringLiteral("SensorView.qml"));
+        // Also when it asks for smaller pages.
+        QCOMPARE(view(6, {{QStringLiteral("page_size"), 2}}), QStringLiteral("SensorView.qml"));
+        // More rows would not fit that view on a 720p screen.
+        QCOMPARE(view(7), QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(view(8), QStringLiteral("CardRowsView.qml"));
         // That view has no place for a summary or for buttons.
         QCOMPARE(view(2, {{QStringLiteral("summary"), QStringLiteral("Upstairs")}}),
                  QStringLiteral("CardRowsView.qml"));
@@ -131,21 +135,38 @@ private Q_SLOTS:
                  QStringLiteral("CardRowsView.qml"));
 
         const auto provider = cardProvider(
-            cardSpec(cardJson(QStringLiteral("key_value"), readings(8)), Presentation::Interactive));
-        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 8);
+            cardSpec(cardJson(QStringLiteral("key_value"), readings(6)), Presentation::Interactive));
+        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 6);
         const QVariantMap first = provider->property("items").toList().first().toMap();
         QCOMPARE(first.value(QStringLiteral("label")).toString(), QStringLiteral("Reading 1"));
         QCOMPARE(first.value(QStringLiteral("value")).toString(), QStringLiteral("1"));
         QCOMPARE(first.value(QStringLiteral("unit")).toString(), QStringLiteral("°C"));
         // As tall as the same sensor card.
-        QCOMPARE(provider->autoHeight(), 96 + 8 * 56);
+        QCOMPARE(provider->autoHeight(), 96 + 6 * 56);
         // Nothing to turn to.
         QVERIFY(provider->handleKey(Qt::Key_Down));
-        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 8);
+        QCOMPARE(column(*provider, QStringLiteral("label")).size(), 6);
         // Wider, the rows are larger, and so is the card.
-        ShowSpec wide = cardSpec(cardJson(QStringLiteral("key_value"), readings(8)));
+        ShowSpec wide = cardSpec(cardJson(QStringLiteral("key_value"), readings(6)));
         wide.width = 0.5;
-        QVERIFY(cardProvider(wide)->autoHeight() > 1.6 * (96 + 8 * 56));
+        QVERIFY(cardProvider(wide)->autoHeight() > 1.6 * (96 + 6 * 56));
+    }
+
+    void keyValueSevenPages() {
+        const auto provider = [](const QJsonObject &extra = {}) {
+            return cardProvider(cardSpec(cardJson(QStringLiteral("key_value"), readings(7), extra),
+                                         Presentation::Interactive));
+        };
+        const auto six = provider();
+        QCOMPARE(column(*six, QStringLiteral("value")).size(), 6);
+        QCOMPARE(six->property("pageText").toString(), QStringLiteral("1 / 2"));
+        QVERIFY(six->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*six, QStringLiteral("value")), QStringList{QStringLiteral("7")});
+        // All at once when it asks for that, in a taller card.
+        const auto all = provider({{QStringLiteral("page_size"), 8}});
+        QCOMPARE(column(*all, QStringLiteral("value")).size(), 7);
+        QCOMPARE(all->property("pageText").toString(), QString());
+        QVERIFY(all->autoHeight() > provider({{QStringLiteral("page_size"), 4}})->autoHeight());
     }
 
     void keyValueNinePages() {

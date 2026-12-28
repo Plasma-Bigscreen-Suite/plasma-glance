@@ -51,6 +51,7 @@ Column {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     textFormat: Text.PlainText
+                    maximumLineCount: 1
                     elide: Text.ElideRight
                     // Shrink a long label before eliding it.
                     fontSizeMode: Text.HorizontalFit
@@ -73,6 +74,7 @@ Column {
         horizontalAlignment: Text.AlignRight
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
+        maximumLineCount: 1
         color: "#c8ffffff"
         font.pixelSize: footer.metrics.smallText ?? 1
         text: footer.provider ? footer.provider.pageText : ""

@@ -13,20 +13,16 @@ CardPage {
         Repeater {
             model: view.provider ? view.provider.items : []
 
-            delegate: Text {
+            delegate: CardLines {
                 id: paragraph
 
                 required property var modelData
 
                 width: parent.width
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                maximumLineCount: view.metrics.rowLines
-                elide: Text.ElideRight
-                lineHeightMode: Text.FixedHeight
+                most: view.metrics.rowLines
                 lineHeight: view.metrics.textLine
                 color: "#d8ffffff"
-                font.pixelSize: view.metrics.text
+                pixelSize: view.metrics.text
                 text: paragraph.modelData.label
 
                 Accessible.role: Accessible.StaticText

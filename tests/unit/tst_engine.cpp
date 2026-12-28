@@ -771,6 +771,7 @@ private Q_SLOTS:
         const QString later = idOf(e.show(cardThatExpires(60), Origin::Automation));
         e.show(cardThatExpires(10), Origin::Automation);
         QCOMPARE(e.queue().size(), 2);
+        QVERIFY(e.hasDeadline());
         // Nothing on screen runs out; the next to go waits.
         QCOMPARE(e.msUntilExpiry(), -1);
         QCOMPARE(e.msUntilNextExpiry(), 10000);
@@ -822,11 +823,16 @@ private Q_SLOTS:
                  id);
         QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
         QCOMPARE(e.msUntilExpiry(), 30000);
+        QVERIFY(e.hasDeadline());
         // Without `expires` it has no end, also where it waits.
         e.show(spec(80, 0, Presentation::Fullscreen), Origin::Automation);
         QCOMPARE(e.msUntilNextExpiry(), 30000);
         e.show(spec(50, 0, Presentation::Passive, key), Origin::Automation);
         QCOMPARE(e.msUntilNextExpiry(), -1);
+        // A duration is none.
+        e.show(spec(90, 30, Presentation::Fullscreen), Origin::Automation);
+        QVERIFY(e.msUntilNextExpiry() > 0);
+        QVERIFY(!e.hasDeadline());
     }
 };
 

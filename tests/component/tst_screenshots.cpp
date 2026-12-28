@@ -166,6 +166,66 @@ void checkText(QQuickItem *item, const QString &where) {
     }
 }
 
+// Where a Text really draws, which can be more than its box (scene coordinates).
+QRectF drawn(QQuickItem *text) {
+    const double height = text->property("contentHeight").toDouble();
+    const bool centred = text->property("verticalAlignment").toInt() == Qt::AlignVCenter;
+    return text->mapRectToScene(
+        QRectF(0, centred ? (text->height() - height) / 2 : 0, text->width(), height));
+}
+
+// What a card is made of: its texts, and its rows and buttons, which hold the other texts.
+struct Part {
+    QRectF rect;
+    bool box = false;
+    QString name;
+};
+
+void collectParts(QQuickItem *item, QList<Part> *parts) {
+    for (QQuickItem *child : item->childItems()) {
+        if (!child->isVisible() || child->width() <= 0 || child->height() <= 0)
+            continue;
+        if (child->inherits("QQuickText")) {
+            if (!child->property("text").toString().isEmpty())
+                parts->append({drawn(child), false, child->property("text").toString().left(20)});
+        } else if (child->inherits("QQuickRectangle")) {
+            const QRectF rect = child->mapRectToScene(QRectF(0, 0, child->width(), child->height()));
+            parts->append({rect, true, QStringLiteral("box at %1,%2").arg(rect.x()).arg(rect.y())});
+            // Its own texts are inside it, but for a pixel or so of a font higher than its line.
+            QList<Part> inside;
+            collectParts(child, &inside);
+            for (const Part &part : std::as_const(inside))
+                QVERIFY2(rect.adjusted(-0.5, -2, 0.5, 2).contains(part.rect),
+                         qPrintable(QStringLiteral("\"%1\" is drawn outside its box").arg(part.name)));
+        } else {
+            collectParts(child, parts);
+        }
+    }
+}
+
+// Nothing on a card touches what is above, below or, for a button, beside it.
+void checkApart(QQuickItem *view, const QString &where) {
+    constexpr double gap = 2;
+    QList<Part> parts;
+    collectParts(view, &parts);
+    if (QTest::currentTestFailed())
+        return;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        for (qsizetype j = i + 1; j < parts.size(); ++j) {
+            const Part &a = parts.at(i);
+            const Part &b = parts.at(j);
+            // A label may reach as far as the value beside it.
+            const double beside = a.box && b.box ? gap : -0.5;
+            QVERIFY2(!a.rect.adjusted(-beside, -gap, beside, gap).intersects(b.rect),
+                     qPrintable(QStringLiteral("%1: \"%2\" (to y %3) touches \"%4\" (from y %5)")
+                                    .arg(where, a.name)
+                                    .arg(a.rect.bottom())
+                                    .arg(b.name)
+                                    .arg(b.rect.top())));
+        }
+    }
+}
+
 // The sentence of a card that is not ready is clear of the title above it and the buttons below.
 void checkSentence(QQuickItem *view) {
     // The view is in a loader; ErrorState is beside that.
@@ -176,7 +236,9 @@ void checkSentence(QQuickItem *view) {
             sentence = findItem(item, "QQuickText");
     }
     QVERIFY(sentence && sentence->isVisible());
-    const QRectF rect = sentence->mapRectToScene(QRectF(0, 0, sentence->width(), sentence->height()));
+    const QRectF rect = drawn(sentence);
+    QVERIFY(view->mapRectToScene(QRectF(0, 0, view->width(), view->height())).contains(rect));
+    QVERIFY(sentence->property("contentWidth").toDouble() <= sentence->width() + 0.5);
     QQuickItem *title = findItem(view, "QQuickText");
     QVERIFY(title->mapRectToScene(QRectF(0, 0, title->width(), title->height())).bottom() <= rect.top());
     const auto *buttons = view->findChild<QQuickItem *>(QStringLiteral("actions"));
@@ -235,6 +297,10 @@ class ScreenshotsTest : public QObject {
         QQuickItem *view = viewOf(window.view()->rootObject(), provider);
         QVERIFY(view);
         checkInside(view, QRectF(QPointF(0, 0), rect.size()), name);
+        if (spec.content.type == QLatin1String("card"))
+            checkApart(view, name);
+        if (QTest::currentTestFailed())
+            return;
         if (!mayElide)
             checkText(view, name);
         if (check)
@@ -274,7 +340,7 @@ class ScreenshotsTest : public QObject {
     // `content` as a card in the corner, in the middle and on the whole screen: card-<name>...png.
     void shootCard(const QString &name, const QSize &screen, const QJsonObject &content,
                    const std::function<void(QQuickItem *view)> &check = {}, bool mayElide = false,
-                   int presses = 0) {
+                   int presses = 0, const std::function<void(ShowSpec *spec)> &change = {}) {
         const QString size = QString::number(screen.height()) + QLatin1Char('p');
         for (const Presentation presentation :
              {Presentation::Passive, Presentation::Interactive, Presentation::Fullscreen}) {
@@ -283,6 +349,8 @@ class ScreenshotsTest : public QObject {
                 spec.position = QStringLiteral("center");
                 spec.width = 0.5;
             }
+            if (change)
+                change(&spec);
             const auto provider = cardProvider(spec);
             for (int i = 0; i < presses; ++i)
                 provider->handleKey(Qt::Key_Down);
@@ -517,6 +585,11 @@ private Q_SLOTS:
         const QJsonObject title{{QStringLiteral("title"), QStringLiteral("Climate")}};
         shootCard(QStringLiteral("key-value"), screen,
                   cardJson(QStringLiteral("key_value"), readings(5), title));
+        // The most rows of the sensor card, and one more.
+        shootCard(QStringLiteral("key-value-six"), screen,
+                  cardJson(QStringLiteral("key_value"), readings(6), title));
+        shootCard(QStringLiteral("key-value-seven"), screen,
+                  cardJson(QStringLiteral("key_value"), readings(7), title));
         shootCard(QStringLiteral("key-value-pages"), screen,
                   cardJson(QStringLiteral("key_value"), readings(9), title));
         QJsonObject full = title;
@@ -553,6 +626,76 @@ private Q_SLOTS:
                                     {QStringLiteral("unit"), QString(16, QLatin1Char('m'))}});
         shootCard(QStringLiteral("crowded-key-value"), screen,
                   cardJson(QStringLiteral("key_value"), rows, full), {}, true);
+    }
+
+    // A long sentence where a card has little room: cut, and clear of the title and the buttons.
+    void crowdedSentence_data() { screens(); }
+
+    void crowdedSentence() {
+        QFETCH(QSize, screen);
+        const auto offline = [](const QString &sentence, int count) {
+            QJsonArray buttons;
+            for (int i = 0; i < count; ++i)
+                buttons.append(cardAction(QStringLiteral("Try again"), static_cast<char>('a' + i)));
+            return cardJson(QStringLiteral("list"), {},
+                            {{QStringLiteral("title"), QStringLiteral("Films")},
+                             {QStringLiteral("state"), QStringLiteral("offline")},
+                             {QStringLiteral("expires"), 60},
+                             {QStringLiteral("actions"), buttons},
+                             {QStringLiteral("summary"), sentence}});
+        };
+        const QString words = QStringLiteral("lorem ipsum dolor ").repeated(40).left(499);
+        const auto shape = [](double width, const char *aspect) {
+            return [width, aspect](ShowSpec *spec) {
+                if (width > 0)
+                    spec->width = width;
+                spec->aspect = QString::fromLatin1(aspect);
+            };
+        };
+        shootCard(QStringLiteral("sentence-wide"), screen, offline(words, 4), checkSentence, true, 0,
+                  shape(0, "16:9"));
+        shootCard(QStringLiteral("sentence-narrow"), screen, offline(words, 2), checkSentence, true, 0,
+                  shape(0.1, "auto"));
+        shootCard(QStringLiteral("sentence-small"), screen, offline(words, 4), checkSentence, true, 0,
+                  shape(0.1, "16:9"));
+        // One word that no line holds.
+        shootCard(QStringLiteral("sentence-word"), screen, offline(QString(500, QLatin1Char('m')), 1),
+                  checkSentence, true, 0, shape(0, "16:9"));
+    }
+
+    // Separators of lines and paragraphs are allowed in every text; a text of one line stays that.
+    void brokenLines_data() { quickMenu_data(); }
+
+    void brokenLines() {
+        QFETCH(QSize, screen);
+        const auto broken = [](const char *first) {
+            return QString::fromLatin1(first) + QChar(0x2028) + QStringLiteral("two") + QChar(0x2029) +
+                   QStringLiteral("three") + QChar(0x2028) + QStringLiteral("four");
+        };
+        const auto rows = [&](int count, const QString &detail) {
+            QJsonArray items;
+            for (int i = 0; i < count; ++i) {
+                QJsonObject item{{QStringLiteral("label"), broken("Room")}};
+                item.insert(detail, broken("one"));
+                items.append(item);
+            }
+            return items;
+        };
+        const QJsonObject title{{QStringLiteral("title"), broken("Title")}};
+        QJsonObject full = title;
+        full.insert(QStringLiteral("summary"), broken("Summary"));
+        full.insert(QStringLiteral("expires"), 60);
+        full.insert(QStringLiteral("actions"),
+                    QJsonArray{cardAction(broken("Go")), cardAction(broken("Stop"), 'b')});
+        const QString value = QStringLiteral("value");
+        shootCard(QStringLiteral("broken-sensor"), screen,
+                  cardJson(QStringLiteral("key_value"), rows(3, value), title), {}, true);
+        shootCard(QStringLiteral("broken-key-value"), screen,
+                  cardJson(QStringLiteral("key_value"), rows(3, value), full), {}, true);
+        shootCard(QStringLiteral("broken-list"), screen,
+                  cardJson(QStringLiteral("list"), rows(3, QStringLiteral("detail")), full), {}, true);
+        shootCard(QStringLiteral("broken-text"), screen,
+                  cardJson(QStringLiteral("text"), textItems({broken("One")}), full), {}, true);
     }
 
     // The first page with the second row in focus, and the last page.
@@ -618,6 +761,9 @@ private Q_SLOTS:
                                {QStringLiteral("actions"), QJsonArray{cardAction(words.left(40))}}};
         shootCard(QStringLiteral("crowded-list"), screen, cardJson(QStringLiteral("list"), films, full), {},
                   true, 1);
+        shootCard(QStringLiteral("crowded-list-narrow"), screen,
+                  cardJson(QStringLiteral("list"), films, full), {}, true, 1,
+                  [](ShowSpec *spec) { spec->width = 0.15; });
         shootCard(QStringLiteral("crowded-steps"), screen, cardJson(QStringLiteral("steps"), steps, full), {},
                   true);
     }

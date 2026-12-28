@@ -1,6 +1,7 @@
 // How a page of a card fits its surface: the size of everything on it, and how many lines each text
 // may have. It wants the sizes of the sensor and notification views. Where the page does not fit, it
 // gets smaller only as far as one line of every text needs, and the texts are cut to the lines left.
+// Heights are whole pixels, here and in the views, so both add them up to the same.
 #pragma once
 
 #include "card.h"
@@ -29,7 +30,15 @@ inline constexpr double action = 56;
 // From this width on, all buttons are side by side.
 inline constexpr double wide = 900;
 inline constexpr int summaryLines = 3;
+// The sentence ErrorState shows in a card that is not ready. It follows the screen and not the width
+// of the card.
+inline constexpr double sentenceText = 30;
+inline constexpr double sentenceLine = 41;
+inline constexpr double sentenceMargin = 32;
 } // namespace cardsize
+
+// `size` of the sizes above in whole pixels. Down: what fits as a fraction still fits.
+int pixels(double size, double unit);
 
 // The room inside a row around its texts, in units (`y` in units of text).
 struct RowInset {
@@ -49,10 +58,10 @@ struct CardFit {
     int rowLines = 1;
     int actionColumns = 1;
     // In pixels: from the top edge to the first row, and from the last row to the bottom edge.
-    double header = 0;
-    double footer = 0;
+    int header = 0;
+    int footer = 0;
     // The whole page with these lines.
-    double height = 0;
+    int height = 0;
 };
 
 // `items`: the indexes of the items on the page. `width`, `height`: the surface in pixels; an

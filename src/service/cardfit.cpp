@@ -10,11 +10,11 @@ namespace glance {
 
 namespace {
 
-// A page at one scale, with the lines its texts would like. Heights are in units, not pixels.
+// A page at one scale, with the lines its texts would like. Heights are in pixels.
 class Page {
 public:
     Page(const Card &card, const QList<int> &items, double width, double unit, double textScale)
-        : m_card(&card), m_unit(unit), m_textScale(textScale) {
+        : m_card(&card), m_unit(unit), m_textUnit(unit * textScale) {
         const double inner = width - 2 * cardsize::margin * unit;
         if (card.state == CardState::Ready && !card.summary.isEmpty())
             m_summary = qMin(cardsize::summaryLines, lines(card.summary, cardsize::text, inner));
@@ -31,34 +31,38 @@ public:
         m_columns = width / unit >= cardsize::wide ? qMax(1, actions) : qBound(1, actions, 2);
     }
 
-    double header() const {
-        double height = cardsize::margin + cardsize::titleLine * m_textScale + cardsize::spacing;
+    int header() const {
+        int height = plain(cardsize::margin) + text(cardsize::titleLine) + plain(cardsize::spacing);
         if (m_summary > 0)
-            height += cardsize::spacing + m_summary * cardsize::textLine * m_textScale;
+            height += plain(cardsize::spacing) + m_summary * text(cardsize::textLine);
         return height;
     }
 
     // With at most `most` lines in every text.
-    double rows(int most) const {
-        double text = 0;
+    int rows(int most) const {
+        // In place of rows a card that is not ready has a sentence, of one line at least.
+        if (m_rows.isEmpty())
+            return m_card->state == CardState::Ready ? 0 : text(cardsize::textLine);
+        int height = static_cast<int>(m_rows.size() - 1) * plain(cardsize::spacing);
         for (const Lines &row : m_rows)
-            text += 2 * rowInset(m_card->layout).y + qMin(row.label, most) * cardsize::textLine +
-                    qMin(row.detail, most) * cardsize::smallLine;
-        return text * m_textScale + qMax<qsizetype>(0, m_rows.size() - 1) * cardsize::spacing;
-    }
-
-    double footer() const {
-        double height = cardsize::margin;
-        if (!m_card->actions.isEmpty()) {
-            const auto rows = (m_card->actions.size() + m_columns - 1) / m_columns;
-            height += rows * (cardsize::spacing + cardsize::action * m_textScale);
-        }
-        if (CardCursor::pages(*m_card) > 1)
-            height += cardsize::spacing + cardsize::smallLine * m_textScale;
+            height += 2 * text(rowInset(m_card->layout).y) +
+                      qMin(row.label, most) * text(cardsize::textLine) +
+                      qMin(row.detail, most) * text(cardsize::smallLine);
         return height;
     }
 
-    double height(int most) const { return header() + rows(most) + footer(); }
+    int footer() const {
+        int height = plain(cardsize::margin);
+        if (!m_card->actions.isEmpty()) {
+            const int rows = (static_cast<int>(m_card->actions.size()) + m_columns - 1) / m_columns;
+            height += rows * (plain(cardsize::spacing) + text(cardsize::action));
+        }
+        if (CardCursor::pages(*m_card) > 1)
+            height += plain(cardsize::spacing) + text(cardsize::smallLine);
+        return height;
+    }
+
+    int height(int most) const { return header() + rows(most) + footer(); }
 
     int mostLines() const {
         int most = 1;
@@ -76,19 +80,25 @@ private:
         int detail;
     };
 
+    int plain(double size) const { return pixels(size, m_unit); }
+    int text(double size) const { return pixels(size, m_textUnit); }
     int lines(const QString &text, double size, double width) const {
-        return linesOf(text, qRound(size * m_unit * m_textScale), width);
+        return linesOf(text, qRound(size * m_textUnit), width);
     }
 
     const Card *m_card;
     double m_unit;
-    double m_textScale;
+    double m_textUnit;
     int m_summary = 0;
     int m_columns = 1;
     QList<Lines> m_rows;
 };
 
 } // namespace
+
+int pixels(double size, double unit) {
+    return static_cast<int>(size * unit);
+}
 
 RowInset rowInset(CardLayout layout) {
     switch (layout) {
@@ -122,20 +132,20 @@ CardFit fitCard(const Card &card, const QList<int> &items, double width, double 
     CardFit fit;
     fit.unit = qMin(width / cardsize::width, cardsize::largest * scale);
     Page page(card, items, width, fit.unit, textScale);
-    if (const double least = page.height(1) * fit.unit; least > height) {
+    // Again when the smaller texts, in whole pixels, break into more lines.
+    for (int least = page.height(1); least > height; least = page.height(1)) {
         fit.unit *= height / least;
         page = Page(card, items, width, fit.unit, textScale);
     }
     fit.rowLines = page.mostLines();
-    // The height was rounded to whole pixels.
-    while (fit.rowLines > 1 && page.height(fit.rowLines) * fit.unit > height + 0.5)
+    while (fit.rowLines > 1 && page.height(fit.rowLines) > height)
         --fit.rowLines;
     fit.textUnit = fit.unit * textScale;
     fit.summaryLines = page.summary();
     fit.actionColumns = page.columns();
-    fit.header = page.header() * fit.unit;
-    fit.footer = page.footer() * fit.unit;
-    fit.height = page.height(fit.rowLines) * fit.unit;
+    fit.header = page.header();
+    fit.footer = page.footer();
+    fit.height = page.height(fit.rowLines);
     return fit;
 }
 

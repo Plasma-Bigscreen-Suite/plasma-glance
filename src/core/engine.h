@@ -81,6 +81,8 @@ public:
     qint64 msUntilExpiry() const;
     // The same for whichever overlay goes first, shown or waiting.
     qint64 msUntilNextExpiry() const;
+    // Whether any overlay, shown or waiting, has a deadline.
+    bool hasDeadline() const;
     // Time the visible overlay has left, also while its countdown is paused; -1: until dismissed
     // (or nothing is visible).
     qint64 msLeft() const;

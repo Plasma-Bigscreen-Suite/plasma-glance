@@ -906,12 +906,8 @@ private Q_SLOTS:
         const bool below = state == QLatin1String("queued") || state == QLatin1String("suspended");
         QCOMPARE(h.service->engine().queue().size(), below ? 1 : 0);
         log.take();
-        h.now += 59000;
-        h.run(command(QStringLiteral("s1"), QStringLiteral("get_state")));
-        QVERIFY(log.take().isEmpty());
-        h.now += 1000;
-        // Any request sets the timer again, by the clock that moved.
-        h.run(command(QStringLiteral("s2"), QStringLiteral("get_state")));
+        // As after a sleep: the clock moved, and nothing else tells the service.
+        h.now += 60000;
         QTRY_COMPARE(log.names, QStringList{QStringLiteral("dismissed:timeout ") + card});
         QVERIFY(h.service->engine().queue().isEmpty());
         QCOMPARE(h.service->state() == QLatin1String("idle"), !below);
@@ -923,6 +919,22 @@ private Q_SLOTS:
                  QStringLiteral("timeout"));
         for (const QJsonObject &event : std::as_const(log.all))
             QVERIFY(!QJsonDocument(event).toJson().contains(QByteArray(22, 'B')));
+    }
+
+    // Looking at the clock now and then changes nothing before the time has come.
+    void cardStaysUntilItExpires() {
+        Harness h;
+        h.run(filmCard(QStringLiteral("c"), {{QStringLiteral("duration"), 0}}));
+        EventLog log(h.service.get());
+        QSignalSpy states(h.service.get(), &glance::GlanceService::stateChanged);
+        clearCalls();
+        h.now += 59999;
+        QTest::qWait(3000);
+        QVERIFY(log.names.isEmpty());
+        QCOMPARE(states.size(), 0);
+        QCOMPARE(calls(), QStringList());
+        h.now += 1;
+        QTRY_COMPARE(log.names, QStringList{QStringLiteral("dismissed:timeout t-1")});
     }
 
     // Other content under the same key: the same overlay, on its first page, with its time anew.

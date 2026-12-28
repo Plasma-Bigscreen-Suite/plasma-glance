@@ -18,6 +18,9 @@ namespace glance {
 
 namespace {
 
+// How often to look at the clock while something has a deadline.
+constexpr qint64 kClockCheckMs = 2000;
+
 QStringList entitiesOf(const Request &request) {
     QStringList entities;
     for (const Camera &camera : request.show.content.cameras)
@@ -34,9 +37,10 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     m_expiry.setSingleShot(true);
     m_expiry.setTimerType(Qt::PreciseTimer);
     connect(&m_expiry, &QTimer::timeout, this, [this] {
-        // Not yet expired (the timer fired a little early): changed() sets it again.
-        m_engine.expire();
-        changed(reason::timeout);
+        if (m_engine.expire())
+            changed(reason::timeout);
+        else
+            schedule(); // too early, or only a look at the clock
     });
     m_deps.presenter->setEngine(&m_engine);
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
@@ -341,10 +345,14 @@ void GlanceService::changed(const QString &reason) {
 
 void GlanceService::schedule() {
     const qint64 left = m_engine.msUntilNextExpiry();
-    if (left < 0)
+    if (left < 0) {
         m_expiry.stop();
-    else
-        m_expiry.start(static_cast<int>(qMin<qint64>(left, 24 * 3600 * 1000)));
+        return;
+    }
+    // A deadline holds by the clock, also when that was set or the machine slept, and a timer stands
+    // still in a sleep.
+    const qint64 longest = m_engine.hasDeadline() ? kClockCheckMs : 24 * 3600 * 1000LL;
+    m_expiry.start(static_cast<int>(qMin(left, longest)));
 }
 
 void GlanceService::announce() {

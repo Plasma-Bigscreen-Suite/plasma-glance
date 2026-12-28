@@ -24,6 +24,7 @@ Item {
             width: parent.width
             height: page.metrics.titleLine ?? 0
             textFormat: Text.PlainText
+            maximumLineCount: 1
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
             color: "#ffffff"
@@ -32,20 +33,15 @@ Item {
             text: page.provider ? page.provider.title : ""
         }
 
-        Text {
+        CardLines {
             id: summary
             anchors.top: title.bottom
             anchors.topMargin: page.metrics.spacing ?? 0
             width: parent.width
-            visible: text.length > 0
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: Math.max(1, page.metrics.summaryLines ?? 1)
-            elide: Text.ElideRight
-            lineHeightMode: Text.FixedHeight
+            most: Math.max(1, page.metrics.summaryLines ?? 1)
             lineHeight: page.metrics.textLine ?? 1
             color: "#d8ffffff"
-            font.pixelSize: page.metrics.text ?? 1
+            pixelSize: page.metrics.text ?? 1
             text: page.provider ? page.provider.summary : ""
         }
 

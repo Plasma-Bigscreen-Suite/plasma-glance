@@ -33,6 +33,7 @@ Rectangle {
         height: row.metrics.textLine
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
+        maximumLineCount: 1
         color: "#ffffff"
         font.pixelSize: row.metrics.text
         font.bold: true
@@ -45,30 +46,21 @@ Rectangle {
         y: row.metrics.rowInsetY
         width: (row.width - 2 * row.metrics.rowInsetX - row.metrics.rowNumber) * (row.paired ? 0.55 : 1)
 
-        Text {
+        CardLines {
             width: parent.width
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: row.paired ? 1 : row.metrics.rowLines
-            elide: Text.ElideRight
-            lineHeightMode: Text.FixedHeight
+            most: row.paired ? 1 : row.metrics.rowLines
             lineHeight: row.metrics.textLine
             color: row.paired ? row.softInk : row.ink
-            font.pixelSize: row.metrics.text
+            pixelSize: row.metrics.text
             text: row.entry.label
         }
 
-        Text {
+        CardLines {
             width: parent.width
-            visible: text.length > 0
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: row.metrics.rowLines
-            elide: Text.ElideRight
-            lineHeightMode: Text.FixedHeight
+            most: row.metrics.rowLines
             lineHeight: row.metrics.smallLine
             color: row.softInk
-            font.pixelSize: row.metrics.smallText
+            pixelSize: row.metrics.smallText
             text: row.entry.detail
         }
     }
@@ -80,6 +72,7 @@ Rectangle {
         visible: row.paired
         horizontalAlignment: Text.AlignRight
         textFormat: Text.PlainText
+        maximumLineCount: 1
         elide: Text.ElideLeft
         color: "#ffffff"
         font.pixelSize: row.metrics.text

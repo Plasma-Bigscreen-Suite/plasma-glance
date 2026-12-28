@@ -289,8 +289,8 @@ private Q_SLOTS:
         const QJsonObject active = state().value(QStringLiteral("active")).toObject();
         QCOMPARE(active.value(QStringLiteral("content_type")).toString(), QStringLiteral("card"));
         QCOMPARE(active.value(QStringLiteral("title")).toString(), QStringLiteral("Tonight"));
-        QVERIFY(showCard(QStringLiteral("b"), cardJson(QStringLiteral("key_value"), readings(3))));
-        QVERIFY(showCard(QStringLiteral("c"), cardJson(QStringLiteral("key_value"), readings(9))));
+        QVERIFY(showCard(QStringLiteral("b"), cardJson(QStringLiteral("key_value"), readings(6))));
+        QVERIFY(showCard(QStringLiteral("c"), cardJson(QStringLiteral("key_value"), readings(7))));
         QCOMPARE(state().value(QStringLiteral("active")).toObject().value(QStringLiteral("overlay_id")),
                  active.value(QStringLiteral("overlay_id")));
         QTest::qWait(300);

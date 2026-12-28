@@ -27,6 +27,10 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(int focusIndex READ focusIndex NOTIFY focusChanged)
     // Sizes in pixels and numbers of lines (cardfit.h).
     Q_PROPERTY(QVariantMap metrics READ metrics NOTIFY metricsChanged)
+    // For ErrorState, in a card that is not ready: {text, line, lines, top, bottom}: the size of the
+    // sentence, the height of a line, the most lines, and the pixels it stays away from the top and the
+    // bottom edge for the title and the buttons.
+    Q_PROPERTY(QVariantMap sentence READ sentence NOTIFY metricsChanged)
     // For a screen reader: what the card is, and which page.
     Q_PROPERTY(QString spokenTitle READ spokenTitle CONSTANT)
     Q_PROPERTY(QString spokenPage READ spokenPage NOTIFY pageChanged)
@@ -54,6 +58,7 @@ public:
     QString pageText() const;
     int focusIndex() const { return m_cursor.focus; }
     QVariantMap metrics() const;
+    QVariantMap sentence() const;
     QString spokenTitle() const;
     QString spokenPage() const;
 
@@ -67,6 +72,9 @@ private:
     // Whether SensorView shows all there is.
     bool plainRows() const;
     int wantedHeight() const;
+    // The surface as the presenter places it.
+    QSize surface() const;
+    CardFit fit() const;
     void setCursor(const CardCursor &cursor);
 
     ShowSpec m_spec;

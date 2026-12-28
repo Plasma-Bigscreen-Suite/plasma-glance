@@ -10,12 +10,8 @@ namespace glance {
 
 namespace {
 
-// The most rows SensorView holds.
-constexpr int kSensorRows = 8;
-// The text and the margin of ErrorState, which follow the screen and not the width of the card.
-constexpr double kErrorText = 30;
-constexpr double kErrorLine = 41;
-constexpr double kErrorMargin = 32;
+// The most rows SensorView holds on the whole of a 720p screen, where it does not get smaller.
+constexpr int kSensorRows = 6;
 
 } // namespace
 
@@ -73,14 +69,15 @@ int CardProvider::wantedHeight() const {
                                         std::numeric_limits<double>::infinity(), scale, m_textScale);
             double height = fit.height;
             if (!ready()) {
-                const int lines =
-                    linesOf(m_card.summary, qRound(kErrorText * scale), width - 2 * kErrorMargin * scale);
-                height = lines * kErrorLine * scale + 2 * qMax(fit.header, fit.footer);
+                const int lines = linesOf(m_card.summary, qRound(cardsize::sentenceText * scale),
+                                          width - 2 * cardsize::sentenceMargin * scale);
+                height = lines * cardsize::sentenceLine * scale + 2 * qMax(fit.header, fit.footer);
             }
             tallest = qMax(tallest, height / scale);
         }
     }
-    return static_cast<int>(std::ceil(tallest / m_textScale));
+    // The presenter rounds its product, perhaps down.
+    return static_cast<int>(std::ceil((tallest + 0.5) / m_textScale));
 }
 
 void CardProvider::start() {
@@ -180,29 +177,51 @@ QString CardProvider::spokenPage() const {
     return QStringLiteral("Page %1 of %2").arg(m_cursor.page + 1).arg(CardCursor::pages(m_card));
 }
 
+QSize CardProvider::surface() const {
+    return place(m_screen, m_spec, m_presentation, m_overscan,
+                 static_cast<int>(std::lround(m_autoHeight * m_textScale)))
+        .size;
+}
+
+CardFit CardProvider::fit() const {
+    const QSize size = surface();
+    return fitCard(m_card, m_cursor.pageItems(m_card), size.width(), size.height(), referenceScale(m_screen),
+                   m_textScale);
+}
+
+QVariantMap CardProvider::sentence() const {
+    const CardFit fit = this->fit();
+    const double room = surface().height() - fit.header - fit.footer;
+    // As large as in any other overlay, or as one line of it has room.
+    constexpr double perText = cardsize::sentenceLine / cardsize::sentenceText;
+    const int text = static_cast<int>(
+        qMax(1.0, qMin(std::round(cardsize::sentenceText * referenceScale(m_screen)), room / perText)));
+    const int line = pixels(perText, text);
+    return {{QStringLiteral("text"), text},
+            {QStringLiteral("line"), line},
+            {QStringLiteral("lines"), qMax(1, static_cast<int>(room / line))},
+            {QStringLiteral("top"), fit.header},
+            {QStringLiteral("bottom"), fit.footer}};
+}
+
 QVariantMap CardProvider::metrics() const {
-    // The surface as the presenter places it.
-    const QSize size = place(m_screen, m_spec, m_presentation, m_overscan,
-                             static_cast<int>(std::lround(m_autoHeight * m_textScale)))
-                           .size;
-    const CardFit fit = fitCard(m_card, m_cursor.pageItems(m_card), size.width(), size.height(),
-                                referenceScale(m_screen), m_textScale);
+    const CardFit fit = this->fit();
     const bool paragraphs = view().fileName() == QLatin1String("CardTextView.qml");
     const double title = paragraphs ? cardsize::titleTextLarge : cardsize::titleText;
     const RowInset inset = rowInset(m_card.layout);
     return {{QStringLiteral("unit"), fit.unit},
-            {QStringLiteral("margin"), cardsize::margin * fit.unit},
-            {QStringLiteral("spacing"), cardsize::spacing * fit.unit},
+            {QStringLiteral("margin"), pixels(cardsize::margin, fit.unit)},
+            {QStringLiteral("spacing"), pixels(cardsize::spacing, fit.unit)},
             {QStringLiteral("titleText"), qRound(title * fit.textUnit)},
-            {QStringLiteral("titleLine"), cardsize::titleLine * fit.textUnit},
+            {QStringLiteral("titleLine"), pixels(cardsize::titleLine, fit.textUnit)},
             {QStringLiteral("text"), qRound(cardsize::text * fit.textUnit)},
-            {QStringLiteral("textLine"), cardsize::textLine * fit.textUnit},
+            {QStringLiteral("textLine"), pixels(cardsize::textLine, fit.textUnit)},
             {QStringLiteral("smallText"), qRound(cardsize::smallText * fit.textUnit)},
-            {QStringLiteral("smallLine"), cardsize::smallLine * fit.textUnit},
+            {QStringLiteral("smallLine"), pixels(cardsize::smallLine, fit.textUnit)},
             {QStringLiteral("rowInsetX"), inset.x * fit.unit},
-            {QStringLiteral("rowInsetY"), inset.y * fit.textUnit},
+            {QStringLiteral("rowInsetY"), pixels(inset.y, fit.textUnit)},
             {QStringLiteral("rowNumber"), inset.number * fit.unit},
-            {QStringLiteral("action"), cardsize::action * fit.textUnit},
+            {QStringLiteral("action"), pixels(cardsize::action, fit.textUnit)},
             {QStringLiteral("summaryLines"), fit.summaryLines},
             {QStringLiteral("rowLines"), fit.rowLines},
             {QStringLiteral("actionColumns"), fit.actionColumns}};

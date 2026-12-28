@@ -4,6 +4,8 @@
 #include "provider.h"
 #include "providers/textprovider.h"
 
+#include <QAccessible>
+#include <QHash>
 #include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -305,6 +307,104 @@ private Q_SLOTS:
         sendKey(window.view(), Qt::Key_Escape);
         QCOMPARE(back.size(), 1);
         window.clearContent();
+    }
+
+    // What a screen reader gets from the views: roles and names, and where the focus is.
+    void cardsSpeak_data() {
+        QTest::addColumn<QJsonObject>("content");
+        QTest::addColumn<QStringList>("spoken");
+        const QJsonObject more{
+            {QStringLiteral("summary"), QStringLiteral("In short")},
+            {QStringLiteral("expires"), 60},
+            {QStringLiteral("page_size"), 2},
+            {QStringLiteral("actions"), QJsonArray{testing::cardAction(QStringLiteral("More"))}}};
+        const QString pane = QStringLiteral("pane Tonight. In short");
+        const QString button = QStringLiteral("button More");
+        QTest::newRow("sensor") << testing::cardJson(QStringLiteral("key_value"), testing::readings(2))
+                                << QStringList{QStringLiteral("pane Tonight"),
+                                               QStringLiteral("row Reading 1: 1 °C"),
+                                               QStringLiteral("row Reading 2: 2 °C")};
+        QTest::newRow("rows") << testing::cardJson(QStringLiteral("key_value"), testing::readings(3), more)
+                              << QStringList{pane, QStringLiteral("row Reading 1: 1 °C"),
+                                             QStringLiteral("row Reading 2: 2 °C"),
+                                             button + QStringLiteral(" (focus)"),
+                                             QStringLiteral("text Page 1 of 2")};
+        QTest::newRow("list") << testing::cardJson(QStringLiteral("list"), testing::films(2), more)
+                              << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
+                                             QStringLiteral("row Film 2, 1922"), button};
+        const QJsonArray texts = testing::textItems({QStringLiteral("Boil"), QStringLiteral("Drain")});
+        QTest::newRow("steps") << testing::cardJson(QStringLiteral("steps"), texts, more)
+                               << QStringList{pane, QStringLiteral("row 1. Boil"),
+                                              QStringLiteral("row 2. Drain"),
+                                              button + QStringLiteral(" (focus)")};
+        QTest::newRow("text") << testing::cardJson(QStringLiteral("text"), texts, more)
+                              << QStringList{pane, QStringLiteral("text Boil"), QStringLiteral("text Drain"),
+                                             button + QStringLiteral(" (focus)")};
+        QJsonObject offline = more;
+        offline.insert(QStringLiteral("state"), QStringLiteral("offline"));
+        QTest::newRow("not ready") << testing::cardJson(QStringLiteral("list"), {}, offline)
+                                   << QStringList{pane, button + QStringLiteral(" (focus)")};
+    }
+
+    void cardsSpeak() {
+        QFETCH(QJsonObject, content);
+        QFETCH(QStringList, spoken);
+        const ShowSpec spec = testing::cardSpec(content, Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec);
+        QCOMPARE(spokenBy(provider.get(), spec), spoken);
+    }
+
+    // The same view, for a sensor overlay.
+    void sensorSpeaks() {
+        ShowSpec spec;
+        spec.content.type = QStringLiteral("sensor");
+        spec.content.title = QStringLiteral("Climate");
+        spec.content.items = {{QStringLiteral("Hall"), QStringLiteral("21"), QStringLiteral("°C")},
+                              {QStringLiteral("Door"), QStringLiteral("shut"), QString()}};
+        TextProvider provider(spec.content);
+        provider.start();
+        QCOMPARE(spokenBy(&provider, spec),
+                 (QStringList{QStringLiteral("pane Climate"), QStringLiteral("row Hall: 21 °C"),
+                              QStringLiteral("row Door: shut")}));
+    }
+
+private:
+    // The items below `item` with a role and a name of their own, in order. The texts inside a row or a
+    // button repeat it, and a title repeats its pane.
+    static void collectSpoken(QQuickItem *item, QStringList *spoken) {
+        static const QHash<QAccessible::Role, QString> roles{
+            {QAccessible::Pane, QStringLiteral("pane ")},
+            {QAccessible::ListItem, QStringLiteral("row ")},
+            {QAccessible::Button, QStringLiteral("button ")},
+            {QAccessible::StaticText, QStringLiteral("text ")}};
+        for (QQuickItem *child : item->childItems()) {
+            if (!child->isVisible())
+                continue;
+            QAccessibleInterface *reader = QAccessible::queryAccessibleInterface(child);
+            const QString role = reader ? roles.value(reader->role()) : QString();
+            const QString name = role.isEmpty() ? QString() : reader->text(QAccessible::Name);
+            const bool repeated = reader && reader->role() == QAccessible::StaticText && !spoken->isEmpty() &&
+                                  spoken->first().contains(child->property("text").toString());
+            if (!name.isEmpty() && !repeated)
+                spoken->append(role + name +
+                               (reader->state().focused ? QStringLiteral(" (focus)") : QString()));
+            if (role.isEmpty() || reader->role() == QAccessible::Pane)
+                collectSpoken(child, spoken);
+        }
+    }
+
+    static QStringList spokenBy(ContentProvider *provider, const ShowSpec &spec) {
+        QuickOverlayWindow window;
+        window.view()->resize(540, 700);
+        window.setContent(provider, spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        QStringList spoken;
+        if (QTest::qWaitForWindowExposed(window.view())) {
+            // Not the sentence of ErrorState, which the pane says.
+            collectSpoken(window.view()->rootObject(), &spoken);
+        }
+        window.clearContent();
+        return spoken;
     }
 };
 

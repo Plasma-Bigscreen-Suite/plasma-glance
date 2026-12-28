@@ -318,6 +318,12 @@ qint64 Engine::msUntilNextExpiry() const {
     return left;
 }
 
+bool Engine::hasDeadline() const {
+    return (m_active && m_active->deadline >= 0) ||
+           std::any_of(m_queue.begin(), m_queue.end(),
+                       [](const Overlay &queued) { return queued.deadline >= 0; });
+}
+
 qint64 Engine::msLeft() const {
     if (m_active && m_active->runningSince < 0)
         return sooner(m_active->remainingMs, untilDeadline(*m_active, m_clock()));
