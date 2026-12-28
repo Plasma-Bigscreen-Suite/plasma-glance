@@ -29,7 +29,8 @@ CardProvider::CardProvider(const ShowSpec &spec, const ProviderContext &context,
 }
 
 const QList<CardLayout> &CardProvider::layouts() {
-    static const QList<CardLayout> layouts{CardLayout::Text, CardLayout::KeyValue};
+    static const QList<CardLayout> layouts{CardLayout::Text, CardLayout::KeyValue, CardLayout::List,
+                                           CardLayout::Steps};
     return layouts;
 }
 
@@ -49,8 +50,8 @@ QUrl CardProvider::view() const {
     if (plainRows())
         return viewUrl(QStringLiteral("SensorView.qml"));
     // Without items the view shows the title and the buttons, around the sentence of ErrorState.
-    return viewUrl(ready() && m_card.layout == CardLayout::KeyValue ? QStringLiteral("CardRowsView.qml")
-                                                                    : QStringLiteral("CardTextView.qml"));
+    return viewUrl(ready() && m_card.layout != CardLayout::Text ? QStringLiteral("CardRowsView.qml")
+                                                                : QStringLiteral("CardTextView.qml"));
 }
 
 // The height at the 1080p reference before the presenter multiplies it by the text_scale setting.
@@ -134,16 +135,23 @@ QString CardProvider::summary() const {
 QVariantList CardProvider::items() const {
     QVariantList rows;
     const QList<int> indexes = m_cursor.pageItems(m_card);
+    int target = 0;
     for (const int index : indexes) {
         const CardItem &item = m_card.items.at(index);
-        QString spoken = item.label;
+        const QString number = m_card.layout == CardLayout::Steps ? QString::number(index + 1) : QString();
+        QString spoken = number.isEmpty() ? item.label : number + QStringLiteral(". ") + item.label;
         if (!item.value.isEmpty())
             spoken += QStringLiteral(": ") + item.value;
         if (!item.unit.isEmpty())
             spoken += QLatin1Char(' ') + item.unit;
+        if (!item.detail.isEmpty())
+            spoken += QStringLiteral(", ") + item.detail;
         rows.append(QVariantMap{{QStringLiteral("label"), item.label},
                                 {QStringLiteral("value"), item.value},
                                 {QStringLiteral("unit"), item.unit},
+                                {QStringLiteral("detail"), item.detail},
+                                {QStringLiteral("number"), number},
+                                {QStringLiteral("target"), item.ref.isEmpty() ? -1 : target++},
                                 {QStringLiteral("spoken"), spoken}});
     }
     return rows;
@@ -181,6 +189,7 @@ QVariantMap CardProvider::metrics() const {
                                 referenceScale(m_screen), m_textScale);
     const bool paragraphs = view().fileName() == QLatin1String("CardTextView.qml");
     const double title = paragraphs ? cardsize::titleTextLarge : cardsize::titleText;
+    const RowInset inset = rowInset(m_card.layout);
     return {{QStringLiteral("unit"), fit.unit},
             {QStringLiteral("margin"), cardsize::margin * fit.unit},
             {QStringLiteral("spacing"), cardsize::spacing * fit.unit},
@@ -190,7 +199,9 @@ QVariantMap CardProvider::metrics() const {
             {QStringLiteral("textLine"), cardsize::textLine * fit.textUnit},
             {QStringLiteral("smallText"), qRound(cardsize::smallText * fit.textUnit)},
             {QStringLiteral("smallLine"), cardsize::smallLine * fit.textUnit},
-            {QStringLiteral("row"), cardsize::row * fit.textUnit},
+            {QStringLiteral("rowInsetX"), inset.x * fit.unit},
+            {QStringLiteral("rowInsetY"), inset.y * fit.textUnit},
+            {QStringLiteral("rowNumber"), inset.number * fit.unit},
             {QStringLiteral("action"), cardsize::action * fit.textUnit},
             {QStringLiteral("summaryLines"), fit.summaryLines},
             {QStringLiteral("rowLines"), fit.rowLines},

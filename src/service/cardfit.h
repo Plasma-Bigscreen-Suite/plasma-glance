@@ -25,13 +25,20 @@ inline constexpr double text = 26;
 inline constexpr double textLine = 36;
 inline constexpr double smallText = 24;
 inline constexpr double smallLine = 33;
-// A row of a label and its value.
-inline constexpr double row = 44;
 inline constexpr double action = 56;
 // From this width on, all buttons are side by side.
 inline constexpr double wide = 900;
 inline constexpr int summaryLines = 3;
 } // namespace cardsize
+
+// The room inside a row around its texts, in units (`y` in units of text).
+struct RowInset {
+    double x = 0;
+    double y = 0;
+    // Before the texts, for the number of a step.
+    double number = 0;
+};
+RowInset rowInset(CardLayout layout);
 
 struct CardFit {
     // Pixels for one unit of the sizes above, and for one of text.

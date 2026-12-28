@@ -299,6 +299,58 @@ private Q_SLOTS:
         QCOMPARE(calls(), QStringList{QStringLiteral("bridge.List")});
     }
 
+    // A card in the corner asks nothing of the bridge. Expanded it takes the sound as any overlay does,
+    // and gives it back with Back.
+    void cardExpandThenBack() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        const QJsonObject card =
+            cardJson(QStringLiteral("list"), films(8), {{QStringLiteral("expires"), 60}});
+        QVERIFY(execute(show(QStringLiteral("a"), QString(), 50,
+                             {{QStringLiteral("content"), card}, {QStringLiteral("duration"), 0}}))
+                    .value(QStringLiteral("ok"))
+                    .toBool());
+        QVERIFY(service.waitForLine(QStringLiteral("surface passive")));
+        QTest::qWait(300);
+        QCOMPARE(calls(), QStringList{QStringLiteral("bridge.List")});
+        execute({{QStringLiteral("id"), QStringLiteral("e")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        QTRY_COMPARE(bridge.begins.size(), 1);
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("fullscreen"));
+        // Back reaches the service as a key; minimize is the same step.
+        execute({{QStringLiteral("id"), QStringLiteral("m")},
+                 {QStringLiteral("command"), QStringLiteral("minimize")}});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QCOMPARE(state().value(QStringLiteral("state")).toString(), QStringLiteral("passive"));
+        QCOMPARE(service.stop(), 0);
+        QCOMPARE(service.indexOf(QStringLiteral(".qml")), -1);
+        // Its references are for the bridge only.
+        QCOMPARE(service.indexOf(QString(22, QLatin1Char('B'))), -1);
+        QCOMPARE(bridge.begins.size(), 1);
+    }
+
+    // An expanded card goes when its references do, and the sound goes back.
+    void expandedCardExpires() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        ServiceProcess service;
+        QVERIFY(service.startReady());
+        const QJsonObject card = cardJson(QStringLiteral("list"), films(2), {{QStringLiteral("expires"), 5}});
+        execute(show(QStringLiteral("a"), QString(), 50,
+                     {{QStringLiteral("content"), card}, {QStringLiteral("duration"), 0}}));
+        execute({{QStringLiteral("id"), QStringLiteral("e")},
+                 {QStringLiteral("command"), QStringLiteral("expand")}});
+        QVERIFY(service.waitForLine(QStringLiteral("surface exclusive")));
+        QTRY_COMPARE_WITH_TIMEOUT(bridge.ended, QStringList{QStringLiteral("i1")}, 10000);
+        const QJsonObject now = state();
+        QCOMPARE(now.value(QStringLiteral("state")).toString(), QStringLiteral("idle"));
+        QCOMPARE(now.value(QStringLiteral("last_dismissed")).toObject().value(QStringLiteral("reason")),
+                 QJsonValue(QStringLiteral("timeout")));
+    }
+
     // Whatever takes the overlay away while the bridge has not answered is carried out at once: the
     // surface is never mapped, and the interruption ends once it is known.
     void dismissDuringBeginIsCarriedOut_data() {

@@ -224,6 +224,9 @@ class ScreenshotsTest : public QObject {
         provider->setScreen(screen, 0.05);
         provider->setPresentation(presentation);
         window.setContent(provider, spec, presentation, 0, 1.0);
+        // The offscreen platform has a small screen of its own; ErrorState and the corners follow it.
+        if (spec.content.type == QLatin1String("card"))
+            window.model()->set(spec, presentation, 0, referenceScale(screen), 1.0);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(window.view()));
         QTest::qWait(300);
@@ -270,7 +273,8 @@ class ScreenshotsTest : public QObject {
 
     // `content` as a card in the corner, in the middle and on the whole screen: card-<name>...png.
     void shootCard(const QString &name, const QSize &screen, const QJsonObject &content,
-                   const std::function<void(QQuickItem *view)> &check = {}, bool mayElide = false) {
+                   const std::function<void(QQuickItem *view)> &check = {}, bool mayElide = false,
+                   int presses = 0) {
         const QString size = QString::number(screen.height()) + QLatin1Char('p');
         for (const Presentation presentation :
              {Presentation::Passive, Presentation::Interactive, Presentation::Fullscreen}) {
@@ -280,6 +284,8 @@ class ScreenshotsTest : public QObject {
                 spec.width = 0.5;
             }
             const auto provider = cardProvider(spec);
+            for (int i = 0; i < presses; ++i)
+                provider->handleKey(Qt::Key_Down);
             shoot(QStringLiteral("card-%1-%2-%3").arg(name, presentationName(presentation), size), screen,
                   provider.get(), spec, presentation, check, QImage(), mayElide);
             if (QTest::currentTestFailed())
@@ -547,6 +553,73 @@ private Q_SLOTS:
                                     {QStringLiteral("unit"), QString(16, QLatin1Char('m'))}});
         shootCard(QStringLiteral("crowded-key-value"), screen,
                   cardJson(QStringLiteral("key_value"), rows, full), {}, true);
+    }
+
+    // The first page with the second row in focus, and the last page.
+    void cardList_data() { screens(); }
+
+    void cardList() {
+        QFETCH(QSize, screen);
+        const auto film = [](const char *label, const char *detail, char mark) {
+            return QJsonObject{{QStringLiteral("label"), QString::fromUtf8(label)},
+                               {QStringLiteral("detail"), QString::fromUtf8(detail)},
+                               {QStringLiteral("ref"), QString(22, QLatin1Char(mark))}};
+        };
+        const QJsonObject content = cardJson(
+            QStringLiteral("list"),
+            {film("Nosferatu", "1922, horror", 'a'), film("The General", "1926, comedy", 'b'),
+             film("The Cabinet of Dr. Caligari", "1920, horror", 'c'),
+             QJsonObject{{QStringLiteral("label"), QStringLiteral("Metropolis")},
+                         {QStringLiteral("detail"), QStringLiteral("Not in the library")}},
+             film("Safety Last!", "1923, comedy", 'd'), film("Sunrise", "1927, drama", 'e')},
+            {{QStringLiteral("title"), QStringLiteral("Silent films")},
+             {QStringLiteral("page_size"), 4},
+             {QStringLiteral("expires"), 60},
+             {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("Something else"), 'f')}}});
+        shootCard(QStringLiteral("list-first"), screen, content, {}, false, 1);
+        shootCard(QStringLiteral("list-last"), screen, content, {}, false, 4);
+        shootCard(QStringLiteral("list-button"), screen, content, {}, false, 3);
+    }
+
+    void cardSteps_data() { screens(); }
+
+    void cardSteps() {
+        QFETCH(QSize, screen);
+        QJsonArray steps =
+            textItems({QStringLiteral("Boil four litres of water with a spoon of salt."),
+                       QStringLiteral("Cook the pasta until it is almost done, and keep a cup of the water."),
+                       QStringLiteral("Fry the garlic slowly; it must not turn brown."),
+                       QStringLiteral("Mix everything with the water that was kept.")});
+        steps[1] = QJsonObject{{QStringLiteral("text"), steps[1].toObject().value(QStringLiteral("text"))},
+                               {QStringLiteral("detail"), QStringLiteral("About 9 minutes")}};
+        const QJsonObject content = cardJson(
+            QStringLiteral("steps"), steps,
+            {{QStringLiteral("title"), QStringLiteral("Aglio e olio")}, {QStringLiteral("page_size"), 3}});
+        shootCard(QStringLiteral("steps-first"), screen, content);
+        shootCard(QStringLiteral("steps-last"), screen, content, {}, false, 1);
+    }
+
+    void crowdedRows_data() { screens(); }
+
+    void crowdedRows() {
+        QFETCH(QSize, screen);
+        const QString words = QStringLiteral("lorem ipsum dolor ").repeated(40);
+        QJsonArray films, steps;
+        for (int i = 0; i < 12; ++i) {
+            films.append(QJsonObject{{QStringLiteral("label"), words.left(120)},
+                                     {QStringLiteral("detail"), words.left(160)},
+                                     {QStringLiteral("ref"), QString(22, QLatin1Char('a' + i))}});
+            steps.append(QJsonObject{{QStringLiteral("text"), words.left(400)},
+                                     {QStringLiteral("detail"), words.left(160)}});
+        }
+        const QJsonObject full{{QStringLiteral("summary"), words.left(500)},
+                               {QStringLiteral("page_size"), 8},
+                               {QStringLiteral("expires"), 60},
+                               {QStringLiteral("actions"), QJsonArray{cardAction(words.left(40))}}};
+        shootCard(QStringLiteral("crowded-list"), screen, cardJson(QStringLiteral("list"), films, full), {},
+                  true, 1);
+        shootCard(QStringLiteral("crowded-steps"), screen, cardJson(QStringLiteral("steps"), steps, full), {},
+                  true);
     }
 };
 

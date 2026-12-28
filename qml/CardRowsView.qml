@@ -1,4 +1,4 @@
-// A card of rows, one page of them at a time.
+// A card of rows (labels with values, a list, steps), one page of them at a time.
 pragma ComponentBehavior: Bound
 import QtQuick
 
@@ -19,6 +19,7 @@ CardPage {
                 width: parent.width
                 entry: modelData
                 metrics: view.metrics
+                hasFocus: modelData.target >= 0 && modelData.target === view.provider.focusIndex
             }
         }
     }

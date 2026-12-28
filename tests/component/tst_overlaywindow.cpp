@@ -1,4 +1,5 @@
 // The QML overlay window under the offscreen platform: nothing reaches a real display.
+#include "cardspecs.h"
 #include "overlaywindow.h"
 #include "provider.h"
 #include "providers/textprovider.h"
@@ -267,6 +268,43 @@ private Q_SLOTS:
         // The compositor closed it (the output went away).
         window.view()->setVisible(false);
         QCOMPARE(lost.size(), 1);
+    }
+
+    // The remote on a card in the real window: the row in focus is the filled one, the page turns, and
+    // Back is left to the service.
+    void cardKeys() {
+        QuickOverlayWindow window;
+        QSignalSpy back(&window, &OverlayWindow::backRequested);
+        const ShowSpec spec = testing::cardSpec(
+            testing::cardJson(QStringLiteral("list"), testing::films(3),
+                              {{QStringLiteral("expires"), 60}, {QStringLiteral("page_size"), 2}}),
+            Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec);
+        window.view()->resize(540, provider->autoHeight());
+        window.setContent(provider.get(), spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        // The labels of the rows with the focus.
+        const auto focused = [&window] {
+            QStringList labels;
+            const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
+            const QList<QQuickItem *> children = rows ? rows->childItems() : QList<QQuickItem *>();
+            for (QQuickItem *row : children) {
+                if (row->property("hasFocus").toBool() && row->property("color") == QColor(Qt::white))
+                    labels.append(row->property("entry").toMap().value(QStringLiteral("label")).toString());
+            }
+            return labels;
+        };
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 1")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Down));
+        QCOMPARE(focused(), QStringList{QStringLiteral("Film 2")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Down));
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 3")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Up));
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 2")});
+        QCOMPARE(back.size(), 0);
+        sendKey(window.view(), Qt::Key_Escape);
+        QCOMPARE(back.size(), 1);
+        window.clearContent();
     }
 };
 

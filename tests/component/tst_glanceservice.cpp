@@ -58,6 +58,14 @@ QJsonObject keyed(const QString &id, const QString &key, const QJsonObject &extr
     return request;
 }
 
+// A list of films to choose from, with 60 seconds to do it.
+QJsonObject filmCard(const QString &id, const QJsonObject &extra = {}, int count = 3) {
+    QJsonObject request = command(id, QStringLiteral("show"), extra);
+    request.insert(QStringLiteral("content"),
+                   cardJson(QStringLiteral("list"), films(count), {{QStringLiteral("expires"), 60}}));
+    return request;
+}
+
 } // namespace
 
 class GlanceServiceTest : public QObject {
@@ -814,7 +822,8 @@ private Q_SLOTS:
         const QJsonObject state = h.service->stateJson();
         QCOMPARE(state.value(QStringLiteral("card_schema")).toInt(), 1);
         QCOMPARE(state.value(QStringLiteral("card_layouts")).toArray(),
-                 (QJsonArray{QStringLiteral("text"), QStringLiteral("key_value")}));
+                 (QJsonArray{QStringLiteral("text"), QStringLiteral("key_value"), QStringLiteral("list"),
+                             QStringLiteral("steps")}));
         const QJsonArray features = state.value(QStringLiteral("features")).toArray();
         QVERIFY(!features.contains(QStringLiteral("cards")));
         QVERIFY(!features.contains(QStringLiteral("card_select")));
@@ -839,6 +848,104 @@ private Q_SLOTS:
                  (QStringList{QStringLiteral("shown t-1"), QStringLiteral("dismissed:locked t-1")}));
         QCOMPARE(codeOf(show(QStringLiteral("b"))), QStringLiteral("locked"));
         QVERIFY(log.take().isEmpty());
+    }
+
+    // Back takes an expanded card to its corner, and closes one that was shown with the keyboard.
+    void backDismisses() {
+        Harness h;
+        EventLog log(h.service.get());
+        h.run(filmCard(QStringLiteral("a"), {{QStringLiteral("duration"), 0}}));
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_VERIFY(h.window.presentation == glance::Presentation::Fullscreen);
+        QVERIFY(h.window.provider->handleKey(Qt::Key_Down));
+        QVERIFY(!h.window.provider->handleKey(Qt::Key_Escape));
+        h.window.pressBack();
+        QTRY_COMPARE(h.service->state(), QStringLiteral("passive"));
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), -1);
+        h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        log.take();
+        for (const char *presentation : {"interactive", "fullscreen"}) {
+            h.run(filmCard(QString::fromLatin1(presentation),
+                           {{QStringLiteral("presentation"), QString::fromLatin1(presentation)}}));
+            QTRY_VERIFY(h.window.shown && h.window.provider);
+            QCOMPARE(h.window.provider->property("focusIndex").toInt(), 0);
+            h.window.pressBack();
+            QTRY_COMPARE(h.service->state(), QStringLiteral("idle"));
+            QVERIFY(!h.window.shown);
+            QVERIFY(log.take().last().startsWith(QStringLiteral("dismissed:user ")));
+        }
+    }
+
+    // At `expires` a card goes, in whatever state it is, and the event says why.
+    void expiryDismissesWithTimeout_data() {
+        QTest::addColumn<QString>("state");
+        for (const char *state : {"passive", "expanded", "queued", "suspended"})
+            QTest::newRow(state) << QString::fromLatin1(state);
+    }
+
+    void expiryDismissesWithTimeout() {
+        QFETCH(QString, state);
+        Harness h;
+        EventLog log(h.service.get());
+        const QJsonObject forever{{QStringLiteral("duration"), 0}};
+        if (state == QLatin1String("queued"))
+            h.run(notify(QStringLiteral("n"),
+                         {{QStringLiteral("duration"), 0}, {QStringLiteral("priority"), 90}}));
+        QJsonObject extra = forever;
+        if (state == QLatin1String("suspended"))
+            extra.insert(QStringLiteral("presentation"), QStringLiteral("fullscreen"));
+        h.run(filmCard(QStringLiteral("c"), extra));
+        if (state == QLatin1String("expanded"))
+            h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        if (state == QLatin1String("suspended"))
+            h.run(notify(QStringLiteral("n"),
+                         {{QStringLiteral("duration"), 0},
+                          {QStringLiteral("priority"), 90},
+                          {QStringLiteral("presentation"), QStringLiteral("fullscreen")}}));
+        const QString card = QStringLiteral("t-%1").arg(state == QLatin1String("queued") ? 2 : 1);
+        const bool below = state == QLatin1String("queued") || state == QLatin1String("suspended");
+        QCOMPARE(h.service->engine().queue().size(), below ? 1 : 0);
+        log.take();
+        h.now += 59000;
+        h.run(command(QStringLiteral("s1"), QStringLiteral("get_state")));
+        QVERIFY(log.take().isEmpty());
+        h.now += 1000;
+        // Any request sets the timer again, by the clock that moved.
+        h.run(command(QStringLiteral("s2"), QStringLiteral("get_state")));
+        QTRY_COMPARE(log.names, QStringList{QStringLiteral("dismissed:timeout ") + card});
+        QVERIFY(h.service->engine().queue().isEmpty());
+        QCOMPARE(h.service->state() == QLatin1String("idle"), !below);
+        QCOMPARE(h.service->stateJson()
+                     .value(QStringLiteral("last_dismissed"))
+                     .toObject()
+                     .value(QStringLiteral("reason"))
+                     .toString(),
+                 QStringLiteral("timeout"));
+        for (const QJsonObject &event : std::as_const(log.all))
+            QVERIFY(!QJsonDocument(event).toJson().contains(QByteArray(22, 'B')));
+    }
+
+    // Other content under the same key: the same overlay, on its first page, with its time anew.
+    void keyedShowReplacesTheCardInPlace() {
+        Harness h;
+        EventLog log(h.service.get());
+        const QJsonObject key{{QStringLiteral("key"), QStringLiteral("films")},
+                              {QStringLiteral("duration"), 0}};
+        h.run(filmCard(QStringLiteral("a"), key, 9));
+        h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_VERIFY(h.window.provider && h.window.presentation == glance::Presentation::Fullscreen);
+        for (int i = 0; i < 7; ++i)
+            h.window.provider->handleKey(Qt::Key_Down);
+        QCOMPARE(h.window.provider->property("pageText").toString(), QStringLiteral("2 / 2"));
+        log.take();
+        h.now += 50000;
+        const QJsonObject reply = h.run(filmCard(QStringLiteral("b"), key, 2));
+        QCOMPARE(resultOf(reply).value(QStringLiteral("overlay_id")).toString(), QStringLiteral("t-1"));
+        QCOMPARE(log.take(), QStringList{QStringLiteral("updated t-1")});
+        QTRY_VERIFY(h.window.provider && column(*h.window.provider, QStringLiteral("label")).size() == 2);
+        QCOMPARE(h.service->state(), QStringLiteral("fullscreen"));
+        QCOMPARE(h.window.provider->property("focusIndex").toInt(), 0);
+        QCOMPARE(h.service->engine().msUntilExpiry(), 60000);
     }
 };
 

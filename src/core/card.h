@@ -50,7 +50,7 @@ struct Card {
     QList<CardItem> items;
     QList<CardAction> actions;
     int pageSize = 1;
-    int expires = 0; // seconds; 0: none
+    int expires = 0; // seconds from when it is accepted, whatever its state then; 0: none
 
     bool operator==(const Card &) const = default;
 };

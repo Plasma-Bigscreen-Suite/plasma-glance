@@ -281,9 +281,6 @@ std::optional<Error> parseShow(Fields &fields, const ParseContext &context, Requ
     spec.radius = fields.integer(QStringLiteral("radius"), 0, 64, spec.radius);
     spec.opacity = fields.number(QStringLiteral("opacity"), 0.2, 1.0, spec.opacity);
     spec.duration = fields.integer(QStringLiteral("duration"), 0, 3600, spec.duration);
-    // A card with `expires` goes after the shorter of the two; duration 0 is no limit of its own.
-    if (const int expires = spec.content.card.expires; expires > 0)
-        spec.duration = spec.duration > 0 ? qMin(spec.duration, expires) : expires;
     spec.priority = fields.integer(QStringLiteral("priority"), 0, 100, spec.priority);
     spec.muted = fields.boolean(QStringLiteral("muted"), spec.muted);
     spec.pauseMedia = fields.boolean(QStringLiteral("pause_media"), context.defaultPauseMedia) &&

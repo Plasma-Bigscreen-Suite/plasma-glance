@@ -340,7 +340,7 @@ void GlanceService::changed(const QString &reason) {
 }
 
 void GlanceService::schedule() {
-    const qint64 left = m_engine.msUntilExpiry();
+    const qint64 left = m_engine.msUntilNextExpiry();
     if (left < 0)
         m_expiry.stop();
     else

@@ -25,6 +25,7 @@ Snapshot snapshotOf(const Engine &engine) {
     if (engine.active())
         snapshot.active = *engine.active();
     snapshot.queue = engine.queue();
+    snapshot.at = engine.now();
     return snapshot;
 }
 
@@ -52,12 +53,16 @@ QList<QJsonObject> overlayEvents(const Snapshot &before, const Snapshot &after, 
     QList<QJsonObject> events;
     const Overlay *was = before.active ? &*before.active : nullptr;
     const Overlay *now = after.active ? &*after.active : nullptr;
+    const auto dismissed = [&](const Overlay &overlay) {
+        return overlayEvent(QStringLiteral("dismissed"), overlay,
+                            overlay.overdue(after.at) ? reason::timeout : reason);
+    };
     const bool same = was && now && was->id == now->id;
     if (was && !same) {
         if (find(after.queue, was->id))
             events.append(overlayEvent(QStringLiteral("hidden"), *was, reason::preempted));
         else
-            events.append(overlayEvent(QStringLiteral("dismissed"), *was, reason));
+            events.append(dismissed(*was));
     }
     if (same) {
         if (now->revision != was->revision)
@@ -71,7 +76,7 @@ QList<QJsonObject> overlayEvents(const Snapshot &before, const Snapshot &after, 
     }
     for (const Overlay &queued : before.queue) {
         if (!find(after.queue, queued.id) && !(now && now->id == queued.id))
-            events.append(overlayEvent(QStringLiteral("dismissed"), queued, reason));
+            events.append(dismissed(queued));
     }
     return events;
 }

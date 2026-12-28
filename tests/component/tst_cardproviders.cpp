@@ -275,6 +275,91 @@ private Q_SLOTS:
             QStringLiteral("text"), textItems({QStringLiteral("lorem ipsum ").repeated(30).trimmed()})));
         QVERIFY(cardProvider(spec, context)->autoHeight() > cardProvider(spec)->autoHeight());
     }
+
+    // The rows with a reference, then the buttons; a row without one is passed over.
+    void listFocusFollowsKeys() {
+        QJsonArray items = films(3);
+        items[1] = QJsonObject{{QStringLiteral("label"), QStringLiteral("Not available")}};
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("list"), items,
+                              {{QStringLiteral("expires"), 60},
+                               {QStringLiteral("actions"), QJsonArray{cardAction(QStringLiteral("More"))}}}),
+                     Presentation::Interactive));
+        QCOMPARE(provider->status(), QStringLiteral("ready"));
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(column(*provider, QStringLiteral("target")),
+                 QStringLiteral("0 -1 1").split(QLatin1Char(' ')));
+        QCOMPARE(column(*provider, QStringLiteral("detail")).first(), QStringLiteral("1921"));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")).first(), QStringLiteral("Film 1, 1921"));
+        QCOMPARE(column(*provider, QStringLiteral("number")).first(), QString());
+        const QVariantMap more = provider->property("actions").toList().value(0).toMap();
+        QCOMPARE(more.value(QStringLiteral("target")).toInt(), 2);
+        // The rows stay as they are; only the focus moves.
+        QSignalSpy pages(provider.get(), SIGNAL(pageChanged()));
+        QVERIFY(pages.isValid());
+        const auto focus = [&] { return provider->property("focusIndex").toInt(); };
+        QCOMPARE(focus(), 0);
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(focus(), 1);
+        QVERIFY(provider->handleKey(Qt::Key_Right));
+        QCOMPARE(focus(), 2);
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(focus(), 2);
+        QVERIFY(provider->handleKey(Qt::Key_Up));
+        QVERIFY(provider->handleKey(Qt::Key_Left));
+        QCOMPARE(focus(), 0);
+        QCOMPARE(pages.size(), 0);
+        // Bigger on the whole screen, the focus stays; in the corner there is none.
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        provider->setPresentation(Presentation::Fullscreen);
+        QCOMPARE(focus(), 1);
+        provider->setPresentation(Presentation::Passive);
+        QCOMPARE(focus(), -1);
+    }
+
+    void pageTurnsAtTheEdgeAndStopsAtTheEnds() {
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("list"), films(5),
+                              {{QStringLiteral("expires"), 60}, {QStringLiteral("page_size"), 2}}),
+                     Presentation::Interactive));
+        const auto where = [&] {
+            return provider->property("pageText").toString() + QLatin1Char(' ') +
+                   column(*provider, QStringLiteral("label")).value(provider->property("focusIndex").toInt());
+        };
+        QCOMPARE(where(), QStringLiteral("1 / 3 Film 1"));
+        QVERIFY(provider->handleKey(Qt::Key_Up));
+        QCOMPARE(where(), QStringLiteral("1 / 3 Film 1"));
+        QStringList way;
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(provider->handleKey(Qt::Key_Down));
+            way.append(where());
+        }
+        QCOMPARE(way, (QStringList{QStringLiteral("1 / 3 Film 2"), QStringLiteral("2 / 3 Film 3"),
+                                   QStringLiteral("2 / 3 Film 4"), QStringLiteral("3 / 3 Film 5"),
+                                   QStringLiteral("3 / 3 Film 5")}));
+        // Backwards onto the last row of the page before.
+        QVERIFY(provider->handleKey(Qt::Key_Left));
+        QCOMPARE(where(), QStringLiteral("2 / 3 Film 4"));
+    }
+
+    // By their place on the card, not on the page.
+    void stepsShowTheirNumber() {
+        QJsonArray steps =
+            textItems({QStringLiteral("Boil water"), QStringLiteral("Add pasta"), QStringLiteral("Drain")});
+        steps[1] = QJsonObject{{QStringLiteral("text"), QStringLiteral("Add pasta")},
+                               {QStringLiteral("detail"), QStringLiteral("9 minutes")}};
+        const auto provider = cardProvider(
+            cardSpec(cardJson(QStringLiteral("steps"), steps, {{QStringLiteral("page_size"), 2}}),
+                     Presentation::Interactive));
+        QCOMPARE(provider->view().fileName(), QStringLiteral("CardRowsView.qml"));
+        QCOMPARE(column(*provider, QStringLiteral("number")), QStringLiteral("1 2").split(QLatin1Char(' ')));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")),
+                 (QStringList{QStringLiteral("1. Boil water"), QStringLiteral("2. Add pasta, 9 minutes")}));
+        QCOMPARE(provider->property("focusIndex").toInt(), -1);
+        QVERIFY(provider->handleKey(Qt::Key_Down));
+        QCOMPARE(column(*provider, QStringLiteral("number")), QStringList{QStringLiteral("3")});
+        QCOMPARE(provider->property("focusIndex").toInt(), -1);
+    }
 };
 
 QTEST_MAIN(CardProvidersTest)

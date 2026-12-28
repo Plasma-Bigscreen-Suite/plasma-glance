@@ -409,28 +409,14 @@ private Q_SLOTS:
         QCOMPARE(errorCodeName(result.error->code), QStringLiteral("invalid_request"));
     }
 
-    void expiresShortensDuration() {
-        const auto duration = [this](int asked) {
-            return parse(show(card(), {{QStringLiteral("duration"), asked}})).request.show.duration;
-        };
-        QCOMPARE(duration(300), 60);
-        QCOMPARE(duration(60), 60);
-        QCOMPARE(duration(20), 20);
-        // The default duration counts like one that was asked for.
-        QCOMPARE(parse(show(card())).request.show.duration, 30);
-        QCOMPARE(parse(show(card({{QStringLiteral("expires"), 5}}))).request.show.duration, 5);
-    }
-
-    void durationZeroWithExpiresUsesExpires() {
-        const QJsonObject forever{{QStringLiteral("duration"), 0}};
-        QCOMPARE(parse(show(card(), forever)).request.show.duration, 60);
-        QJsonObject plain =
-            card({{QStringLiteral("items"),
-                   QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Alien")}}}}});
-        plain.remove(QStringLiteral("expires"));
-        const ParseResult result = parse(show(plain, forever));
-        QVERIFY(!result.error);
-        QCOMPARE(result.request.show.duration, 0);
+    // The two are separate limits: the engine pauses the duration, never the end of a card.
+    void expiresLeavesDurationAlone() {
+        for (const int duration : {0, 20, 300}) {
+            const ShowSpec spec = parse(show(card(), {{QStringLiteral("duration"), duration}})).request.show;
+            QCOMPARE(spec.duration, duration);
+            QCOMPARE(spec.content.card.expires, 60);
+        }
+        QCOMPARE(parse(show(card({{QStringLiteral("expires"), 5}}))).request.show.duration, 30);
     }
 
     void cardIsNotAnExperience() {

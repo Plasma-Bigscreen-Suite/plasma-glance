@@ -18,11 +18,15 @@ public:
         const double inner = width - 2 * cardsize::margin * unit;
         if (card.state == CardState::Ready && !card.summary.isEmpty())
             m_summary = qMin(cardsize::summaryLines, lines(card.summary, cardsize::text, inner));
+        const RowInset inset = rowInset(card.layout);
+        const double room = inner - (2 * inset.x + inset.number) * unit;
         for (const int index : items) {
-            if (card.layout != CardLayout::KeyValue)
-                m_rows.append(lines(card.items.at(index).label, cardsize::text, inner));
+            const CardItem &item = card.items.at(index);
+            // A label beside its value is cut to one line.
+            const bool paired = card.layout == CardLayout::KeyValue;
+            m_rows.append({paired ? 1 : lines(item.label, cardsize::text, room),
+                           item.detail.isEmpty() ? 0 : lines(item.detail, cardsize::smallText, room)});
         }
-        m_count = static_cast<int>(items.size());
         const int actions = static_cast<int>(card.actions.size());
         m_columns = width / unit >= cardsize::wide ? qMax(1, actions) : qBound(1, actions, 2);
     }
@@ -36,12 +40,11 @@ public:
 
     // With at most `most` lines in every text.
     double rows(int most) const {
-        double height = qMax(0, m_count - 1) * cardsize::spacing;
-        if (m_card->layout == CardLayout::KeyValue)
-            height += m_count * cardsize::row * m_textScale;
-        for (const int wanted : m_rows)
-            height += qMin(wanted, most) * cardsize::textLine * m_textScale;
-        return height;
+        double text = 0;
+        for (const Lines &row : m_rows)
+            text += 2 * rowInset(m_card->layout).y + qMin(row.label, most) * cardsize::textLine +
+                    qMin(row.detail, most) * cardsize::smallLine;
+        return text * m_textScale + qMax<qsizetype>(0, m_rows.size() - 1) * cardsize::spacing;
     }
 
     double footer() const {
@@ -58,14 +61,21 @@ public:
     double height(int most) const { return header() + rows(most) + footer(); }
 
     int mostLines() const {
-        const auto most = std::max_element(m_rows.cbegin(), m_rows.cend());
-        return most == m_rows.cend() ? 1 : *most;
+        int most = 1;
+        for (const Lines &row : m_rows)
+            most = std::max({most, row.label, row.detail});
+        return most;
     }
 
     int summary() const { return m_summary; }
     int columns() const { return m_columns; }
 
 private:
+    struct Lines {
+        int label;
+        int detail;
+    };
+
     int lines(const QString &text, double size, double width) const {
         return linesOf(text, qRound(size * m_unit * m_textScale), width);
     }
@@ -74,12 +84,24 @@ private:
     double m_unit;
     double m_textScale;
     int m_summary = 0;
-    int m_count = 0;
     int m_columns = 1;
-    QList<int> m_rows;
+    QList<Lines> m_rows;
 };
 
 } // namespace
+
+RowInset rowInset(CardLayout layout) {
+    switch (layout) {
+    case CardLayout::KeyValue:
+        return {0, 4, 0}; // 44 high in all, as in SensorView
+    case CardLayout::List:
+        return {20, 10, 0};
+    case CardLayout::Steps:
+        return {0, 0, 48};
+    default:
+        return {};
+    }
+}
 
 int linesOf(const QString &text, int pixelSize, double width) {
     QFont font;

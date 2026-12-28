@@ -16,7 +16,8 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(QString title READ title CONSTANT)
     // Under the title; empty in a card that is not ready, whose summary is errorText.
     Q_PROPERTY(QString summary READ summary CONSTANT)
-    // {label, value, unit, spoken} for every item on the page; `items` is the name SensorView knows.
+    // {label, value, unit, detail, number, target, spoken} for every item on the page, empty where the
+    // layout has none. `target` is -1 for a row the remote passes over. `items` is SensorView's name.
     Q_PROPERTY(QVariantList items READ items NOTIFY pageChanged)
     // {label, target}: the buttons under the items.
     Q_PROPERTY(QVariantList actions READ actions NOTIFY pageChanged)

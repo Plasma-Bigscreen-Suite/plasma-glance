@@ -42,6 +42,16 @@ inline QJsonArray readings(int count) {
     return items;
 }
 
+// "Film 1" ... each with a reference of its own.
+inline QJsonArray films(int count) {
+    QJsonArray items;
+    for (int i = 1; i <= count; ++i)
+        items.append(QJsonObject{{QStringLiteral("label"), QStringLiteral("Film %1").arg(i)},
+                                 {QStringLiteral("detail"), QString::number(1920 + i)},
+                                 {QStringLiteral("ref"), QString(22, QLatin1Char('A' + i))}});
+    return items;
+}
+
 // One of a card's buttons; every `mark` gives another reference.
 inline QJsonObject cardAction(const QString &label, char mark = 'a') {
     return {{QStringLiteral("label"), label}, {QStringLiteral("ref"), QString(22, QLatin1Char(mark))}};
