@@ -164,16 +164,23 @@ ColumnFit fitChart(const Card &card, double inner, int size, int gap, int barLea
     }
     fit.label = qMin(fit.label, static_cast<int>(0.34 * inner));
     fit.cell = qMin(fit.cell, static_cast<int>(0.36 * inner));
-    // The bars give way, all of them alike, for three digits and the unit. Where they cannot, there are
-    // fewer digits, and last no unit. The digits there are have room in any case.
+    // The bars give way, all of them alike, for three digits and the unit. Where they cannot, there are as
+    // many digits as fit beside the shortest bars, and last no unit. The digits there are have room in any
+    // case.
     const int most = static_cast<int>(inner) - fit.label - 2 * gap - barLeast;
+    const auto longest = [&width, most](const QStringList &all, const QString &after) {
+        const auto found = std::find_if(all.cbegin(), all.cend(),
+                                        [&](const QString &form) { return width(form + after) <= most; });
+        return found != all.cend() ? width(*found + after) : std::numeric_limits<int>::max();
+    };
     QList<QStringList> forms;
     for (const CardItem &item : card.items) {
         forms.append(chartForms(item.number, digits));
         const QStringList three = chartForms(item.number, digits, 3);
         int least = 0;
-        for (const int wanted : {narrowest(three, unit), narrowest(forms.last(), unit),
-                                 narrowest(three, noUnit), narrowest(forms.last(), noUnit)}) {
+        for (const int wanted :
+             {narrowest(three, unit), longest(forms.last(), unit), narrowest(three, noUnit),
+              longest(forms.last(), noUnit), narrowest(forms.last(), noUnit)}) {
             least = wanted;
             if (least <= most)
                 break;

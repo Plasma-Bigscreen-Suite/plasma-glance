@@ -7,6 +7,7 @@
 #include "overlaywindow.h"
 #include "serviceprocess.h"
 
+#include <QAccessible>
 #include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
@@ -15,6 +16,8 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+
+#include <cmath>
 
 using namespace testing;
 
@@ -254,9 +257,9 @@ private Q_SLOTS:
             const QString after = QLatin1Char(' ') + QLatin1String(unit);
             QVERIFY(show(QLatin1String(unit), cardJson(QStringLiteral("chart"),
                                                        bars({{QStringLiteral("Far"), -123456789012.345},
-                                                             {QStringLiteral("Near"), 12.5}}),
+                                                             {QStringLiteral("Near"), 12.34567}}),
                                                        {{QStringLiteral("unit"), QLatin1String(unit)}})));
-            QTRY_VERIFY2(texts().size() == 4 && texts().at(3) == QStringLiteral("12.5") + after,
+            QTRY_VERIFY2(texts().size() == 4 && texts().at(3) == QStringLiteral("12.346") + after,
                          qPrintable(texts().join(QLatin1Char('|'))));
             const QString far = texts().at(1);
             QVERIFY2(far.endsWith(after) && far.contains(QStringLiteral("e+11")), qPrintable(far));
@@ -271,11 +274,59 @@ private Q_SLOTS:
                         tracks.append(item->width());
                 }
             }
+            // A screen reader gets every digit.
+            QStringList names;
+            for (QQuickItem *row : rows->childItems()) {
+                QAccessibleInterface *reader = QAccessible::queryAccessibleInterface(row);
+                if (reader && reader->role() == QAccessible::ListItem)
+                    names.append(reader->text(QAccessible::Name));
+            }
+            QCOMPARE(names, (QStringList{QStringLiteral("Far: -123456789012.345") + after,
+                                         QStringLiteral("Near: 12.34567") + after}));
             QCOMPARE(tracks.size(), 2);
             QVERIFY(tracks.first() > 0);
             QCOMPARE(tracks.first(), tracks.last());
             QVERIFY(!changed);
         }
+
+        // Where three digits have no room even beside the shortest bar, there are as many as fit.
+        const QStringList forms = glance::chartForms(-123456789012.345);
+        int below = 0;
+        for (int length = 6; length <= 21; ++length) {
+            QString after = QLatin1Char(' ') + QString(length / 2, QLatin1Char('n'));
+            if (length % 2 == 1)
+                after += QLatin1Char('i');
+            QVERIFY(show(QStringLiteral("unit %1").arg(length),
+                         cardJson(QStringLiteral("chart"),
+                                  bars({{QString(32, QLatin1Char('m')), -123456789012.345},
+                                        {QStringLiteral("Near"), length}}),
+                                  {{QStringLiteral("unit"), after.trimmed()}})));
+            // The second number says which card is on the screen.
+            QTRY_VERIFY(texts().size() == 4 &&
+                        texts().at(3).section(QLatin1Char(' '), 0, 0) == QString::number(length));
+            const QString far = texts().at(1);
+            const QString digits = far.section(QLatin1Char(' '), 0, 0);
+            const qsizetype form = forms.indexOf(digits);
+            QVERIFY2(form >= 0, qPrintable(far));
+            if (!far.endsWith(after) || glance::chartForms(-123456789012.345, 4, 3).contains(digits))
+                continue;
+            ++below;
+            const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
+            const QQuickItem *track = nullptr;
+            for (const QQuickItem *row : rows->childItems()) {
+                for (const QQuickItem *item : row->childItems()) {
+                    if (item->objectName() == QLatin1String("track"))
+                        track = item;
+                }
+            }
+            QVERIFY(track);
+            // The corners of a bar are 4 units round; its least length is 56 units.
+            const double room = sizes.at(1).second + track->width() -
+                                std::floor(56 * track->property("radius").toDouble() / 4);
+            QVERIFY2(std::ceil(advance(forms.at(form - 1) + after, sizes.at(1).first, true)) + 1 > room,
+                     qPrintable(far));
+        }
+        QVERIFY(below > 0);
 
         const QString endless(40, QLatin1Char('m'));
         QVERIFY(show(

@@ -513,25 +513,40 @@ private Q_SLOTS:
         const QVariantMap other = metrics({12.5, 7, number}, grid, unit);
         QCOMPARE(shown(other, 0), QStringLiteral("12.5 MWh"));
         QCOMPARE(size(other, "barWidth"), size(large, "barWidth"));
-        // A unit for which the bars have to be as short as they get, and longer ones.
+        // Units that get longer in steps smaller than a digit. Once the bars are as short as they get, the
+        // number has as many digits as fit beside them, and in the end the unit goes.
+        const QStringList forms = chartForms(number);
         const QString label(32, QLatin1Char('m'));
+        bool two = false;
         bool below = false;
         bool without = false;
-        for (int length = 1; length <= 16; ++length) {
-            const QString after = QString(length, QLatin1Char('n'));
+        for (int length = 2; length <= 31; ++length) {
+            QString after(length / 2, QLatin1Char('n'));
+            if (length % 2 == 1)
+                after += QLatin1Char('i');
             const QVariantMap map = metrics({number, 12.5}, label, after);
             const QString text = shown(map, 0);
             const QString digits = text.section(QLatin1Char(' '), 0, 0);
-            QVERIFY(size(map, "barWidth") >= std::floor(2 * 28 * size(map, "unit")));
-            QVERIFY(chartForms(number).contains(digits));
+            const double shortest = std::floor(2 * 28 * size(map, "unit"));
+            QVERIFY(size(map, "barWidth") >= shortest);
+            QVERIFY(forms.contains(digits));
             const bool whole = text == digits + QLatin1Char(' ') + after;
             QVERIFY2(whole || text == digits + QStringLiteral(" \u2026"), qPrintable(text));
             // In this order as the unit gets longer.
             QVERIFY2(!whole || !without, qPrintable(text));
             QVERIFY2(!whole || !below || !three.contains(digits), qPrintable(text));
-            below = below || (whole && !three.contains(digits));
+            if (whole && !three.contains(digits)) {
+                // One digit more has no room even beside the shortest bar.
+                const QString more = forms.at(forms.indexOf(digits) - 1) + QLatin1Char(' ') + after;
+                const double room = size(map, "cellWidth") + size(map, "barWidth") - shortest;
+                QVERIFY2(std::ceil(advance(more, size(map, "text"), true)) + 1 > room,
+                         qPrintable(text + QStringLiteral(" though there is room for ") + more));
+                two = two || digits == QLatin1String("-1.2e+11");
+                below = true;
+            }
             without = without || !whole;
         }
+        QVERIFY(two);
         QVERIFY(below && without);
     }
 
@@ -564,6 +579,26 @@ private Q_SLOTS:
             advance(QStringLiteral("1.2346e+11"), metrics.value(QStringLiteral("text")).toInt(), true);
         if (std::ceil(more) + 1 <= metrics.value(QStringLiteral("cellWidth")).toDouble())
             QVERIFY2(corner.first() != corner.last(), qPrintable(corner.first()));
+    }
+
+    // A screen reader says every digit the card gave, whatever there is room to show.
+    void chartIsSpokenInFull() {
+        const auto provider =
+            cardProvider(cardSpec(cardJson(QStringLiteral("chart"),
+                                           bars({{QStringLiteral("a"), 1.23461e15},
+                                                 {QStringLiteral("b"), 1.23493e15},
+                                                 {QStringLiteral("c"), 0.0012345},
+                                                 {QStringLiteral("d"), -1.0004}}),
+                                           {{QStringLiteral("unit"), QStringLiteral("a long unit")}})));
+        QCOMPARE(column(*provider, QStringLiteral("spoken")),
+                 (QStringList{QStringLiteral("a: 1.23461e+15 a long unit"),
+                              QStringLiteral("b: 1.23493e+15 a long unit"),
+                              QStringLiteral("c: 0.0012345 a long unit"),
+                              QStringLiteral("d: -1.0004 a long unit")}));
+        // What is shown is not longer for that.
+        QCOMPARE(column(*provider, QStringLiteral("value")),
+                 (QStringList{QStringLiteral("1.235e+15"), QStringLiteral("1.235e+15"),
+                              QStringLiteral("0.001"), QStringLiteral("-1")}));
     }
 
     void chartBarsScaleToTheLargestMagnitude() {
