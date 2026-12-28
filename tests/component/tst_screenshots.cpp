@@ -356,6 +356,10 @@ private Q_SLOTS:
         pictured.insert(QStringLiteral("image"), QStringLiteral("<origin>/poster/1"));
         tiles[0] = pictured;
         add("poster_grid", "poster_grid", tiles, withButton, chosen);
+        // The server has none at this address: a tile of text as well.
+        pictured.insert(QStringLiteral("image"), QStringLiteral("<origin>/poster/2"));
+        tiles[0] = pictured;
+        add("poster_grid, a picture that fails", "poster_grid", tiles, withButton, chosen);
         QJsonObject chart = common;
         chart.insert(QStringLiteral("unit"), QStringLiteral("kg"));
         add("chart", "chart",
@@ -425,7 +429,10 @@ private Q_SLOTS:
                         return item->objectName() == QLatin1String("picture");
                     });
                 };
-                QTRY_COMPARE(pictures(), 1);
+                QTRY_COMPARE(server.requested.size(), presentation == Presentation::Passive ? 1 : 2);
+                const bool fails = server.requested.contains(QStringLiteral("/poster/2"));
+                QTRY_COMPARE(server.open(), 0);
+                QTRY_COMPARE(pictures(), fails ? 0 : 1);
             }
             checkSpoken(shown());
             if (QTest::currentTestFailed())
