@@ -212,7 +212,7 @@ QVariantList CardProvider::items() const {
         const QString unit = chart ? m_card.unit : item.unit;
         QString spoken = number.isEmpty() ? item.label : number + QStringLiteral(". ") + item.label;
         if (!value.isEmpty())
-            spoken += QStringLiteral(": ") + value;
+            spoken += QStringLiteral(": ") + (chart ? spokenNumber(item.number) : value);
         if (!unit.isEmpty())
             spoken += QLatin1Char(' ') + unit;
         // "Length: Nosferatu 94 min, Sunrise 94 min".

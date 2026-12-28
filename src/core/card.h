@@ -63,6 +63,9 @@ QStringList cardLayoutNames();
 // A number of a chart as it is written: with its sign, to at most three decimals; very large and very
 // small ones as 1.5e+20.
 QString chartNumber(double number);
+// The same number for a screen reader, with every digit the card gave: the shortest text that reads back as
+// this number.
+QString spokenNumber(double number);
 // The same number as chartNumber() writes it and then ever shorter, for where that has no room: with fewer
 // decimals while three digits are left, then, from a thousand on and very small, as a power of ten with
 // `digits` digits and fewer, down to `least`.

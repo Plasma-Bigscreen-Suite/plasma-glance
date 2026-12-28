@@ -290,9 +290,10 @@ the button with the same place and label; otherwise it starts on the first page,
 be chosen there. When the page itself had the focus, the new card has the same layout and nothing can be
 chosen on that page of it either, it stays on that page (or on its last one, when it has fewer).
 
-For a screen reader every item is one row that says all its texts: in a comparison each value with the name
-of its column, in a chart the number with its sign and unit. The title, the page, the buttons, the focus and
-the sentence about a choice that the bridge did not accept are there too.
+For a screen reader every item is one row that says all its texts: in a comparison each value with the
+name of its column, in a chart the number with every digit the card gave, its sign and its unit. The
+title, the page, the buttons, the focus and the sentence about a choice that the bridge did not accept
+are there too.
 
 #### Choosing
 

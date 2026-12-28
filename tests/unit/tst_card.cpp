@@ -918,6 +918,27 @@ private Q_SLOTS:
             QCOMPARE(chartNumber(number), QLatin1String(text));
     }
 
+    // Every digit of the number, and no more than it takes to read it back.
+    void spokenNumbers() {
+        const QList<QPair<double, const char *>> written{{0, "0"},
+                                                         {-0.0, "0"},
+                                                         {-12, "-12"},
+                                                         {100000, "100000"},
+                                                         {1.0004, "1.0004"},
+                                                         {0.0012345, "0.0012345"},
+                                                         {-123456789012.345, "-123456789012.345"},
+                                                         {1.23461e15, "1.23461e+15"},
+                                                         {1.23493e15, "1.23493e+15"},
+                                                         {-2.51234e-7, "-2.51234e-07"},
+                                                         {1.5e20, "1.5e+20"},
+                                                         {-1e308, "-1e+308"}};
+        for (const auto &[number, text] : written) {
+            QCOMPARE(glance::spokenNumber(number), QLatin1String(text));
+            QCOMPARE(glance::spokenNumber(number).toDouble(), number);
+        }
+        QCOMPARE(glance::spokenNumber(1.0 / 3).toDouble(), 1.0 / 3);
+    }
+
     // The same number, shorter and shorter: a long one loses its decimals first and then becomes a power
     // of ten; a small one is never rounded away.
     void chartForms() {

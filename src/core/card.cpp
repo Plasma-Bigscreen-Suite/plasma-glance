@@ -3,6 +3,7 @@
 #include "fields.h"
 
 #include <QJsonArray>
+#include <QLocale>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -283,6 +284,12 @@ QString chartNumber(double number) {
     if (size > 0 && (size < 1e-3 || size >= 1e12))
         return QString::number(number, 'g', 4);
     return withDecimals(number, 3);
+}
+
+QString spokenNumber(double number) {
+    const double size = std::abs(number);
+    const bool power = size > 0 && (size < 1e-3 || size >= 1e12);
+    return QString::number(number + 0.0, power ? 'g' : 'f', QLocale::FloatingPointShortest);
 }
 
 QStringList chartForms(double number, int digits, int least) {
