@@ -80,7 +80,7 @@ blocked" card and no row in the settings window offers the origin.
   turned are fetched all the same; when the card leaves the screen, all that is under way or waits is dropped.
 - Only JPEG, PNG and WebP, told by their first bytes and not by what the server calls them; no SVG. A picture
   of more than 4096 pixels on a side or 8000000 in all is not decoded, nor is a JPEG of more than 32 scans
-  (passes over its pixels), which could keep the decoder busy for minutes with a few bytes each.
+  (passes over its pixels), which could keep the decoder busy for a minute with a few bytes each.
 - Pictures are kept in memory only, and until the card leaves the screen.
 
 A picture that breaks one of these rules leaves the tile with its text.

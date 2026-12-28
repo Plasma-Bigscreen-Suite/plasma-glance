@@ -337,7 +337,7 @@ private Q_SLOTS:
         }
     }
 
-    // A picture of few bytes can take minutes to decode. It is not begun, and the next one has its turn.
+    // A picture of few bytes can take a minute to decode. It is not begun, and the next one has its turn.
     void imageOfTooManyPassesIsDropped() {
         QByteArray slow = passes(9000);
         QVERIFY2(slow.size() > 100 * 1024 && slow.size() <= kMaxCardImageBytes,
