@@ -10,6 +10,9 @@ Item {
     // CardProvider's `sentence`; null for other content.
     property var room: null
 
+    Accessible.role: Accessible.StaticText
+    Accessible.name: errorState.text
+
     Text {
         id: sentence
         anchors.centerIn: parent

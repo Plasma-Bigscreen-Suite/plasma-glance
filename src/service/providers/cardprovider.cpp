@@ -135,6 +135,7 @@ void CardProvider::setPresentation(Presentation presentation) {
         setCursor(same ? CardCursor::follow(last.card, last.cursor, m_card)
                        : CardCursor::follow(m_card, CardCursor(), m_card));
     }
+    Q_EMIT focusChanged(); // of the page, which follows the presentation
     Q_EMIT metricsChanged();
 }
 

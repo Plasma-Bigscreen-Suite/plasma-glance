@@ -12,6 +12,8 @@ Item {
 
     Accessible.role: Accessible.Pane
     Accessible.name: view.provider ? (view.provider.spokenTitle ?? view.provider.title) : ""
+    Accessible.focusable: view.provider ? (view.provider.pageFocused ?? false) : false
+    Accessible.focused: view.provider ? (view.provider.pageFocused ?? false) : false
 
     Column {
         anchors.fill: parent

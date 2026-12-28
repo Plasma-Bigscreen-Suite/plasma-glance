@@ -333,7 +333,7 @@ private Q_SLOTS:
         const QString pane = QStringLiteral("pane Tonight. In short");
         const QString button = QStringLiteral("button More");
         QTest::newRow("sensor") << testing::cardJson(QStringLiteral("key_value"), testing::readings(2))
-                                << QStringList{QStringLiteral("pane Tonight"),
+                                << QStringList{QStringLiteral("pane Tonight (focus)"),
                                                QStringLiteral("row Reading 1: 1 °C"),
                                                QStringLiteral("row Reading 2: 2 °C")};
         QTest::newRow("rows") << testing::cardJson(QStringLiteral("key_value"), testing::readings(3), more)

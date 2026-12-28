@@ -34,6 +34,8 @@ class CardProvider : public ContentProvider {
     Q_PROPERTY(QString pageText READ pageText NOTIFY pageChanged)
     // The `target` in focus; -1: none.
     Q_PROPERTY(int focusIndex READ focusIndex NOTIFY focusChanged)
+    // The page itself has the focus: the remote turns it, and nothing on it can be chosen.
+    Q_PROPERTY(bool pageFocused READ pageFocused NOTIFY focusChanged)
     // Sizes in pixels and numbers of lines (cardfit.h).
     Q_PROPERTY(QVariantMap metrics READ metrics NOTIFY metricsChanged)
     // For ErrorState, in a card that is not ready: {text, line, lines, top, bottom}: the size of the
@@ -66,6 +68,7 @@ public:
     QString footerText() const { return m_footerText; }
     QString pageText() const;
     int focusIndex() const { return m_cursor.focus; }
+    bool pageFocused() const { return m_presentation != Presentation::Passive && m_cursor.focus < 0; }
     QVariantMap metrics() const;
     QVariantMap sentence() const;
     QString spokenTitle() const;

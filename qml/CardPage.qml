@@ -13,6 +13,8 @@ Item {
 
     Accessible.role: Accessible.Pane
     Accessible.name: page.provider ? page.provider.spokenTitle : ""
+    Accessible.focusable: page.provider ? page.provider.pageFocused : false
+    Accessible.focused: page.provider ? page.provider.pageFocused : false
 
     Item {
         anchors.fill: parent
