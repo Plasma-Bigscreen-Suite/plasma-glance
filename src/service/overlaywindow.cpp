@@ -17,14 +17,24 @@ Q_IMPORT_QML_PLUGIN(GlanceViewsPlugin)
 
 namespace glance {
 
+namespace {
+
+QStringList texts(const QList<QQmlError> &errors) {
+    QStringList texts;
+    for (const QQmlError &error : errors)
+        texts.append(error.toString());
+    return texts;
+}
+
+} // namespace
+
 int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FILE *err) {
     QQmlEngine engine;
     QuickOverlayWindow window;
     QStringList errors = window.errors();
     for (const QString &view : views) {
         QQmlComponent component(&engine, viewUrl(view));
-        for (const QQmlError &error : component.errors())
-            errors.append(error.toString());
+        errors.append(texts(component.errors()));
     }
     if (!errors.isEmpty()) {
         std::fprintf(err, "self-check failed:\n%s\n", qPrintable(errors.join(QLatin1Char('\n'))));
@@ -73,10 +83,7 @@ QuickOverlayWindow::~QuickOverlayWindow() {
 }
 
 QStringList QuickOverlayWindow::errors() const {
-    QStringList errors;
-    for (const QQmlError &error : m_view->errors())
-        errors.append(error.toString());
-    return errors;
+    return texts(m_view->errors());
 }
 
 QWindow *QuickOverlayWindow::window() {
