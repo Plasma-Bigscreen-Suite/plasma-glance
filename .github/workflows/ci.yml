@@ -23,7 +23,8 @@ permissions: {}
 
 jobs:
   # Lint and the three test levels through the shared C++ workflow, in Fedora with the packages from
-  # ci/setup.sh: checks `ci / lint`, `ci / unit` and so on.
+  # ci/setup.sh. The levels share one build, so they run one after the other in one job, `ci / unit`,
+  # each with its own home, session and coverage counters; one that fails does not stop the next.
   ci:
     permissions:
       contents: read
@@ -34,8 +35,8 @@ jobs:
       env: |
         XDG_RUNTIME_DIR=/tmp/xdg-runtime
       setup-lint: sh ci/setup.sh build lint
-      setup: sh ci/setup.sh build test
-      setup-integration: sh ci/setup.sh build test kwin kit
+      combine-levels: unit component integration
+      setup-combined: sh ci/setup.sh build test kwin kit
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
         shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
