@@ -12,7 +12,7 @@ cmake -S . -B build $generator -DCMAKE_BUILD_TYPE=Debug -DGLANCE_COVERAGE=ON -DG
 cmake --build build -j"$(nproc)"
 find build -name '*.gcda' -delete
 status=0
-ctest --test-dir build -L "$level" --output-on-failure \
+ctest --test-dir build -L "$level" --no-tests=error --output-on-failure \
       --output-junit "$(realpath "$CI_RESULTS_DIR")/$level.xml" || status=$?
 # The suite's contract kit against the real service, when installed ($CONTRACT_KIT): it starts its
 # own dbus-daemon, a fake bridge and screen saver, and the service with fresh HOME and XDG folders.
