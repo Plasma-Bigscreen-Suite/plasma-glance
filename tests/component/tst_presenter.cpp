@@ -694,6 +694,26 @@ private Q_SLOTS:
         QVERIFY(!h.presenter->holdsInterruption());
     }
 
+    // A Begin that was not answered in time is given up when quitting: what its late answer names
+    // is ended.
+    void quitAfterATimeout() {
+        FakeBridge bridge;
+        bridge.holdBegin = true;
+        QVERIFY(bridge.start());
+        Harness h(1500, QByteArray(), glance::kForwardGiveUpMs, 300);
+        QVERIFY(h.meetBridge());
+        h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(h.window.shown);
+        QCOMPARE(bridge.pending(), 1);
+        bool quit = false;
+        h.presenter->shutdown([&] { quit = true; });
+        QTRY_VERIFY(quit);
+        bridge.release();
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        QVERIFY(!h.window.shown);
+        QVERIFY(!h.presenter->holdsInterruption());
+    }
+
     // A bridge that does not answer the End is waited for, but not for long.
     void quitWithASilentBridge() {
         FakeBridge bridge;

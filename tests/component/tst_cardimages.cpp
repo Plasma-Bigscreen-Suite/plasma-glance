@@ -380,6 +380,8 @@ private Q_SLOTS:
         QCOMPARE(decodeCardImage(encoded(QSize(40, 60), "JPEG")).size(), QSize(40, 60));
         if (QImageReader::supportedImageFormats().contains("webp"))
             QCOMPARE(decodeCardImage(encoded(QSize(40, 60), "WEBP")).size(), QSize(40, 60));
+        // A WebP header with nothing behind it is no picture, with or without the plugin.
+        QVERIFY(decodeCardImage(QByteArray("RIFF\0\0\0\0WEBPVP8 \0\0\0\0", 20)).isNull());
         // Smaller than it was, in its shape.
         QCOMPARE(decodeCardImage(encoded(QSize(1400, 2100), "JPEG")).size(), QSize(682, 1024));
         QCOMPARE(decodeCardImage(encoded(QSize(4096, 2), "PNG")).size(), QSize(1024, 1));
