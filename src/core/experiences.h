@@ -15,7 +15,8 @@ struct ExperienceInfo {
     QStringList requiredParams;
     QStringList presentations;
     bool needsKeyboard = false;
-    // "never", "optional_off" (may pause media, off unless asked) or "optional_on".
+    // What happens to media while it is fullscreen: "optional_on" (it is paused and lets go of the
+    // sound output, unless the request says `pause_media: false`) or "never".
     QString interruption;
     // "none" (no sound), "muted" (has sound, muted unless asked) or "on".
     QString audio;

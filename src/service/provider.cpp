@@ -2,6 +2,7 @@
 
 #include "providers/cameraprovider.h"
 #include "providers/camerasprovider.h"
+#include "providers/cardprovider.h"
 #include "providers/controlsprovider.h"
 #include "providers/pictureprovider.h"
 #include "providers/textprovider.h"
@@ -59,11 +60,14 @@ QUrl viewUrl(const QString &file) {
 }
 
 QStringList builtinViews(bool webEngine) {
-    QStringList views{QStringLiteral("Overlay.qml"),    QStringLiteral("NotificationView.qml"),
-                      QStringLiteral("SensorView.qml"), QStringLiteral("PictureView.qml"),
-                      QStringLiteral("CameraView.qml"), QStringLiteral("CamerasView.qml"),
-                      QStringLiteral("VideoView.qml"),  QStringLiteral("ControlsView.qml"),
-                      QStringLiteral("TimerView.qml"),  QStringLiteral("WeatherView.qml")};
+    QStringList views{QStringLiteral("Overlay.qml"),      QStringLiteral("NotificationView.qml"),
+                      QStringLiteral("SensorView.qml"),   QStringLiteral("PictureView.qml"),
+                      QStringLiteral("CameraView.qml"),   QStringLiteral("CamerasView.qml"),
+                      QStringLiteral("VideoView.qml"),    QStringLiteral("ControlsView.qml"),
+                      QStringLiteral("TimerView.qml"),    QStringLiteral("WeatherView.qml"),
+                      QStringLiteral("CardTextView.qml"), QStringLiteral("CardRowsView.qml"),
+                      QStringLiteral("CardGridView.qml"), QStringLiteral("CardTableView.qml"),
+                      QStringLiteral("CardChartView.qml")};
     if (webEngine)
         views.append(QStringLiteral("DashboardView.qml"));
     return views;
@@ -107,6 +111,10 @@ void registerBuiltinProviders(ProviderRegistry &registry, bool webEngine) {
         return new WeatherProvider(spec.content, parent);
     };
     registry.add(QStringLiteral("weather"), weather);
+    const ProviderFactory card = [](const ShowSpec &spec, const ProviderContext &context, QObject *parent) {
+        return new CardProvider(spec, context, parent);
+    };
+    registry.add(QStringLiteral("card"), card);
 #ifdef GLANCE_HAS_WEBENGINE
     if (webEngine) {
         const ProviderFactory dashboard = [](const ShowSpec &spec, const ProviderContext &context,

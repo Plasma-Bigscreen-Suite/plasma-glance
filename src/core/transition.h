@@ -9,10 +9,11 @@
 
 namespace glance {
 
-// The media interruption a visible overlay holds: none while passive; Pause for a fullscreen
-// overlay with pause_media; Guard (records players, pauses nothing) for every other surface that
-// takes the keyboard.
-enum class Interruption { None, Guard, Pause };
+// The media interruption a visible overlay holds: none while passive; Takeover (what plays is paused
+// and lets go of the sound output) for a fullscreen overlay unless it opted out with
+// `pause_media: false`; Guard (records players, pauses nothing) for every other surface that takes
+// the keyboard.
+enum class Interruption { None, Guard, Takeover };
 
 struct Visible {
     QString overlayId; // empty: nothing
@@ -32,7 +33,9 @@ Interruption interruptionOf(const Overlay &overlay);
 Visible visibleOf(const Engine &engine);
 
 // The steps from `from` to `to`. BeginInterruption starts the interruption `to` needs;
-// EndInterruption ends every interruption that was held before these steps began.
-QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange);
+// EndInterruption ends every interruption that was held before these steps began. A takeover covers a
+// guard, unless `handOver`: then `to` gets a guard of its own and the takeover ends.
+QList<Step> transition(const Visible &from, const Visible &to, bool remapOnFocusChange,
+                       bool handOver = false);
 
 } // namespace glance

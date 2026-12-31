@@ -24,18 +24,21 @@ namespace testing {
 
 struct Harness {
     explicit Harness(int bridgeTimeoutMs = 1500, const QByteArray &settingsJson = QByteArray(),
-                     int forwardGiveUpMs = glance::kForwardGiveUpMs) {
+                     int forwardGiveUpMs = glance::kForwardGiveUpMs,
+                     int takeTimeoutMs = glance::kTakeTimeoutMs,
+                     glance::OverlayWindow *realWindow = nullptr) {
         if (!settingsJson.isEmpty())
             writeSettings(settingsJson);
         settings = std::make_unique<glance::SettingsStore>(dir.path());
         lock = std::make_unique<glance::LockMonitor>(QDBusConnection::sessionBus());
-        bridge = std::make_unique<glance::BridgeClient>(QDBusConnection::sessionBus(), bridgeTimeoutMs);
+        bridge = std::make_unique<glance::BridgeClient>(QDBusConnection::sessionBus(), bridgeTimeoutMs,
+                                                        takeTimeoutMs);
         controls = std::make_unique<glance::ControlsBackend>(QDBusConnection::sessionBus(), bridge.get(),
                                                              settings.get(), bridgeTimeoutMs);
         glance::registerBuiltinProviders(providers, false);
         glance::PresenterDeps deps;
         deps.surface = &surface;
-        deps.window = &window;
+        deps.window = realWindow ? realWindow : &window;
         deps.bridge = bridge.get();
         deps.providers = &providers;
         deps.settings = settings.get();
@@ -45,17 +48,30 @@ struct Harness {
         deps.context.bridge = bridge.get();
         deps.context.controls = controls.get();
         deps.context.clock = [this] { return now; };
+        deps.context.cards = cards;
         deps.lostRetryMs = 50;
         presenter = std::make_unique<glance::Presenter>(deps);
         service = std::make_unique<glance::GlanceService>(glance::ServiceDeps{
             [this] { return now; }, settings.get(), lock.get(), bridge.get(), presenter.get(), false,
-            QStringLiteral("1.2.3"), QStringLiteral("t"), forwardGiveUpMs});
+            QStringLiteral("1.2.3"), QStringLiteral("t"), forwardGiveUpMs, cards});
     }
 
     void writeSettings(const QByteArray &json) {
         QFile file(dir.path() + QStringLiteral("/settings.json"));
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write(json);
+    }
+
+    // Waits until the bridge was seen and what it held at start-up was looked up, then forgets the
+    // recorded calls. The bridge answers in order, so the answer to Status follows the one to List.
+    bool meetBridge() {
+        if (!QTest::qWaitFor([this] { return bridge->present(); }, 10000))
+            return false;
+        bool answered = false;
+        bridge->status([&](std::optional<QJsonObject>) { answered = true; });
+        const bool met = QTest::qWaitFor([&] { return answered; }, 10000);
+        clearCalls();
+        return met;
     }
 
     // Executes and waits for the reply (forwarded requests answer later).
@@ -77,6 +93,7 @@ struct Harness {
 
     qint64 now = 1'700'000'000'000;
     QTemporaryDir dir;
+    std::shared_ptr<glance::CardDesk> cards = std::make_shared<glance::CardDesk>();
     FakeSurface surface;
     FakeWindow window;
     glance::ProviderRegistry providers;

@@ -1,6 +1,7 @@
 // Strict parsing of Execute requests (contracts, sections 1 and 2). Nothing is guessed or coerced.
 #pragma once
 
+#include "card.h"
 #include "experiences.h"
 #include "protocol.h"
 
@@ -66,7 +67,7 @@ inline constexpr int kMaxWeatherHours = 8;
 
 struct Content {
     // "camera", "cameras", "image", "video", "notification", "sensor", "tv-controls", "dashboard",
-    // "timer", "weather".
+    // "timer", "weather", "card".
     QString type;
     QString title;
     QString message;
@@ -80,6 +81,8 @@ struct Content {
     double endsAt = 0;
     int timerDuration = 0;
     Weather weather;
+    // card: its title is also `title`.
+    Card card;
 
     bool operator==(const Content &) const = default;
 };
@@ -96,7 +99,8 @@ struct ShowSpec {
     int duration = 30;
     int priority = 50;
     bool muted = true;
-    bool pauseMedia = false;
+    // Fullscreen: what plays is paused and lets go of the sound output. Only false opts out.
+    bool pauseMedia = true;
     bool expandable = true;
     QString animation = QStringLiteral("fade");
     QString key;
@@ -126,7 +130,7 @@ struct ParseContext {
     // What a `show` gets for the arguments it leaves out (the settings' defaults).
     QString defaultPosition = QStringLiteral("top_right");
     int defaultDuration = 30;
-    bool defaultPauseMedia = false;
+    bool defaultPauseMedia = true;
 };
 
 struct ParseResult {

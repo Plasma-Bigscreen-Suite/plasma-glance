@@ -26,10 +26,12 @@ struct Settings {
     // What a `show` gets when the request leaves out `position`, `duration` or `pause_media`.
     QString defaultPosition = QStringLiteral("top_right");
     int defaultDuration = 30;
-    bool defaultPauseMedia = false;
+    // True only for a file without the key; see SettingsStore::save().
+    bool defaultPauseMedia = true;
     // Factor on the text of every view (0.8..1.5).
     double textScale = 1.0;
-    // What was wrong with the file; each entry fell back to its default.
+    // What was wrong with the file; each entry fell back to its default
+    // (`default_pause_media` to false).
     QStringList warnings;
 };
 

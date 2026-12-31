@@ -64,17 +64,34 @@ std::optional<QJsonObject> statusOnce(BridgeClient &client) {
     return result;
 }
 
-QString beginOnce(BridgeClient &client, glance::Interruption kind) {
-    QString result;
+using Hold = glance::Hold;
+
+std::optional<Hold> takeOnce(BridgeClient &client) {
+    std::optional<Hold> result;
     bool done = false;
-    client.begin(kind, QStringLiteral("test"), [&](const QString &id) {
-        result = id;
+    client.take(QStringLiteral("test"), [&](std::optional<Hold> hold) {
+        result = hold;
         done = true;
     });
     if (!QTest::qWaitFor([&] { return done; }, 10000))
-        qFatal("begin never answered");
+        qFatal("take never answered");
     return result;
 }
+
+std::optional<Hold> guardOnce(BridgeClient &client) {
+    std::optional<Hold> result;
+    bool done = false;
+    client.guard(QStringLiteral("test"), [&](std::optional<Hold> hold) {
+        result = hold;
+        done = true;
+    });
+    if (!QTest::qWaitFor([&] { return done; }, 10000))
+        qFatal("guard never answered");
+    return result;
+}
+
+const QString kAll = QStringLiteral(R"(test {"release_audio":true,"resume":true})");
+const QString kReleaseOnly = QStringLiteral(R"(test {"release_audio":true})");
 
 void write(const QString &path, const QByteArray &bytes) {
     QFile file(path);
@@ -110,11 +127,15 @@ private Q_SLOTS:
         QVERIFY(!client.present());
         QVERIFY(!client.isBridge(QString()));
         QVERIFY(!client.isBridge(QStringLiteral(":1.1")));
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+        QVERIFY(!takeOnce(client));
+        QVERIFY(!guardOnce(client));
         QCOMPARE(forwardOnce(client)->code, ErrorCode::Unavailable);
         QCOMPARE(controlOnce(client, {})->code, ErrorCode::Unavailable);
         QVERIFY(!statusOnce(client));
-        client.end(QStringLiteral("x")); // goes nowhere and does not fail
+        // Goes nowhere and does not fail.
+        bool ended = false;
+        client.end(QStringLiteral("x"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
     }
 
     void bridgeComesAndGoes() {
@@ -176,25 +197,308 @@ private Q_SLOTS:
         QVERIFY(bridge.start());
         BridgeClient client(QDBusConnection::sessionBus(), 1500);
         QTRY_VERIFY(client.present());
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QStringLiteral("i1"));
-        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QStringLiteral("i2"));
+        const auto taken = takeOnce(client);
+        QVERIFY(taken);
+        QCOMPARE(taken->id, QStringLiteral("i1"));
+        QVERIFY(taken->options);
+        const auto guarded = guardOnce(client);
+        QVERIFY(guarded);
+        QCOMPARE(guarded->id, QStringLiteral("i2"));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
         QCOMPARE(calls(), (QStringList{QStringLiteral("bridge.Begin"), QStringLiteral("bridge.Guard")}));
-        client.end(QStringLiteral("i1"));
-        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        bool ended = false;
+        client.end(QStringLiteral("i1"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        QCOMPARE(bridge.ended, QStringList{QStringLiteral("i1")});
+        // Nobody has to wait for an End.
+        client.end(QStringLiteral("i2"), {});
+        QTRY_COMPARE(bridge.ended, (QStringList{QStringLiteral("i1"), QStringLiteral("i2")}));
+    }
+
+    void outputFromThePlayers_data() {
+        QTest::addColumn<QJsonArray>("released");
+        QTest::addColumn<int>("output");
+        const QJsonValue null(QJsonValue::Null);
+        QTest::newRow("nothing plays") << QJsonArray() << int(Hold::Free);
+        QTest::newRow("closed") << QJsonArray{true, true} << int(Hold::Free);
+        QTest::newRow("not confirmed") << QJsonArray{true, null, false} << int(Hold::Busy);
+        QTest::newRow("cannot tell") << QJsonArray{true, null} << int(Hold::Unknown);
+    }
+
+    void outputFromThePlayers() {
+        QFETCH(QJsonArray, released);
+        QFETCH(int, output);
+        FakeBridge bridge;
+        bridge.released = released;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        const auto hold = takeOnce(client);
+        QVERIFY(hold);
+        QCOMPARE(int(hold->output), output);
+    }
+
+    void olderBridges() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        // Bridge 0.14: once more without `resume`.
+        bridge.noResume = true;
+        bridge.released = {true};
+        auto hold = takeOnce(client);
+        QVERIFY(hold && hold->options);
+        QCOMPARE(int(hold->output), int(Hold::Free));
+        QCOMPARE(bridge.begins, (QStringList{kAll, kReleaseOnly}));
+        // Bridge 0.13: the plain Begin, which confirms nothing.
+        bridge.begins.clear();
+        bridge.noOptions = true;
+        hold = takeOnce(client);
+        QVERIFY(hold && !hold->options);
+        QCOMPARE(hold->id, QStringLiteral("i2"));
+        QCOMPARE(int(hold->output), int(Hold::Unknown));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
+        QCOMPARE(unsettled.size(), 0);
+        // InvalidArgs is answered with one more try, not with a third.
+        bridge.begins.clear();
+        bridge.beginError = QStringLiteral("org.freedesktop.DBus.Error.InvalidArgs");
+        QVERIFY(!takeOnce(client));
+        QCOMPARE(bridge.begins, (QStringList{kAll, kReleaseOnly}));
+        // Nothing else is tried again.
+        bridge.begins.clear();
         bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.UnknownOwner");
-        QCOMPARE(beginOnce(client, glance::Interruption::Pause), QString());
+        QVERIFY(!takeOnce(client));
+        QCOMPARE(bridge.begins, QStringList{kAll});
+        QCOMPARE(unsettled.size(), 0);
     }
 
     void beginTimesOut() {
         FakeBridge bridge;
         bridge.silentBegin = true;
         QVERIFY(bridge.start());
-        BridgeClient client(QDBusConnection::sessionBus(), 200);
-        QTRY_VERIFY(client.present());
+        // Each has its own time: with the other's, neither would answer before the test gives up.
+        BridgeClient guards(QDBusConnection::sessionBus(), 200, 60000);
+        BridgeClient takes(QDBusConnection::sessionBus(), 60000, 1200);
+        QTRY_VERIFY(guards.present() && takes.present());
         QElapsedTimer timer;
         timer.start();
-        QCOMPARE(beginOnce(client, glance::Interruption::Guard), QString());
-        QVERIFY(timer.elapsed() < 2000);
+        QVERIFY(!guardOnce(guards));
+        QVERIFY(timer.elapsed() >= 190);
+        timer.restart();
+        QVERIFY(!takeOnce(takes));
+        QVERIFY(timer.elapsed() >= 1150);
+    }
+
+    // A bridge that has no room for one more began nothing: there is nothing to look up, and nothing
+    // is asked a second time.
+    void busyBridgeIsLeftAlone() {
+        FakeBridge bridge;
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        QVERIFY(!takeOnce(client));
+        QVERIFY(!guardOnce(client));
+        QCOMPARE(bridge.begins, (QStringList{kAll, QStringLiteral("test")}));
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+    }
+
+    // What the bridge holds is looked up when it is first seen, but not before the calls on their way
+    // are answered; another bridge that takes over holds nothing for Glance.
+    void reconcileWhenTheBridgeIsFirstSeen() {
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        QTRY_VERIFY(client.present());
+        QCOMPARE(unsettled.size(), 1);
+        bridge.stop();
+        QTRY_VERIFY(!client.present());
+        QVERIFY(bridge.start());
+        QTRY_VERIFY(client.present());
+        QCOMPARE(unsettled.size(), 1);
+    }
+
+    // Something may have begun after an answer without a usable id or an error that does not say, as
+    // after none at all: it is looked up once the call is forgotten. Refusals began nothing.
+    void unclearAnswers_data() {
+        QTest::addColumn<QString>("reply");
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<bool>("unclear");
+        const QString none;
+        QTest::newRow("not json") << QStringLiteral("not json") << none << true;
+        QTest::newRow("no id") << QStringLiteral("{}") << none << true;
+        for (const char *error :
+             {"org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Disconnected",
+              "org.bigscreen.Bridge.Error.UnknownOwner", "org.example.Other"})
+            QTest::newRow(error) << none << QString::fromLatin1(error) << true;
+        for (const char *error :
+             {"org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.InvalidArgs",
+              "org.bigscreen.Bridge.Error.Busy"})
+            QTest::newRow(error) << none << QString::fromLatin1(error) << false;
+    }
+
+    void unclearAnswers() {
+        QFETCH(QString, reply);
+        QFETCH(QString, error);
+        QFETCH(bool, unclear);
+        FakeBridge bridge;
+        bridge.beginReply = reply;
+        bridge.beginError = error;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        bool done = false;
+        const quint64 call = client.take(QStringLiteral("test"), [&](std::optional<Hold> hold) {
+            QVERIFY(!hold);
+            done = true;
+        });
+        QTRY_VERIFY(done);
+        QCOMPARE(client.awaits(call), unclear);
+        QCOMPARE(unsettled.size(), 0);
+        client.forget(call);
+        QCOMPARE(unsettled.size(), unclear ? 1 : 0);
+    }
+
+    void reconcileEndsOnlyOurOwnUnknownOnes() {
+        FakeBridge bridge;
+        const auto entry = [](const QString &id, const QString &owner) {
+            return QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("owner"), owner}};
+        };
+        bridge.active = {entry(QStringLiteral("held"), QStringLiteral("glance")),
+                         entry(QStringLiteral("lost"), QStringLiteral("glance")),
+                         entry(QStringLiteral("cast"), QStringLiteral("cast"))};
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        client.reconcile({QStringLiteral("held")});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("lost")});
+        // One that is being ended already is not ended again.
+        bridge.silentEnd = true;
+        client.end(QStringLiteral("going"), {});
+        bridge.listReply = QStringLiteral(
+            R"([{"id":"going","owner":"glance"},{"id":"cast","owner":"cast"},{"owner":"glance"},7])");
+        client.reconcile({QStringLiteral("held")});
+        QTRY_COMPARE(calls().count(QStringLiteral("bridge.List")), 2);
+        QTest::qWait(100);
+        QCOMPARE(bridge.ended, (QStringList{QStringLiteral("lost"), QStringLiteral("going")}));
+    }
+
+    // An interruption that begins while List is on its way is not taken for a lost one.
+    void reconcileStartsOverWhenSomethingBegan() {
+        FakeBridge bridge;
+        bridge.active = {QJsonObject{{QStringLiteral("id"), QStringLiteral("lost")},
+                                     {QStringLiteral("owner"), QStringLiteral("glance")}}};
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        client.reconcile({});
+        const auto hold = guardOnce(client);
+        QVERIFY(hold);
+        QTRY_COMPARE(unsettled.size(), 1);
+        QVERIFY(bridge.ended.isEmpty());
+        client.reconcile({hold->id});
+        QTRY_COMPARE(bridge.ended, QStringList{QStringLiteral("lost")});
+    }
+
+    // An id is ended once, also when the End failed or was not answered and List still shows it. A
+    // bridge that takes over counts anew.
+    void neverEndedTwice() {
+        const QString list = QStringLiteral(R"([{"id":"a","owner":"glance"}])");
+        FakeBridge first;
+        first.silentEnd = true;
+        first.listReply = list;
+        QVERIFY(first.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        bool done = false;
+        client.end(QStringLiteral("a"), [&] { done = true; });
+        // Not answered.
+        QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+        client.reconcile({});
+        QTRY_VERIFY(has(QStringLiteral("bridge.List")));
+        done = false;
+        client.end(QStringLiteral("a"), [&] { done = true; });
+        QVERIFY(done);
+        client.end(QStringLiteral("a"), {});
+        QTest::qWait(100);
+        QCOMPARE(first.ended, QStringList{QStringLiteral("a")});
+        FakeBridge second({}, QStringLiteral("second-bridge"));
+        second.listReply = list;
+        QVERIFY(second.startQueued());
+        first.stop();
+        QTRY_VERIFY(client.isBridge(second.uniqueName()));
+        client.reconcile({});
+        QTRY_COMPARE(second.ended, QStringList{QStringLiteral("a")});
+    }
+
+    // Only a call that ran out of time is waited for, and looked up once it is forgotten.
+    void onlyAnUnansweredCallIsLookedUp() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 200);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        int answers = 0;
+        const auto count = [&answers](std::optional<Hold>) { ++answers; };
+        const quint64 answered = client.guard(QStringLiteral("test"), count);
+        QTRY_COMPARE(answers, 1);
+        QVERIFY(!client.awaits(answered));
+        client.forget(answered);
+        QCOMPARE(unsettled.size(), 0);
+        bridge.silentBegin = true;
+        const quint64 unanswered = client.guard(QStringLiteral("test"), count);
+        QTRY_COMPARE(answers, 2);
+        QVERIFY(client.awaits(unanswered));
+        QCOMPARE(unsettled.size(), 0);
+        client.forget(unanswered);
+        QVERIFY(!client.awaits(unanswered));
+        QCOMPARE(unsettled.size(), 1);
+    }
+
+    // List failed: not asked again when something begins, which its answer could end; also not when an
+    // End completes while something is about to begin.
+    void failedListIsNotRepeatedByABegin() {
+        FakeBridge bridge;
+        bridge.listError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
+        QVERIFY(bridge.start());
+        BridgeClient client(QDBusConnection::sessionBus(), 1500);
+        QTRY_VERIFY(client.present());
+        QSignalSpy unsettled(&client, &BridgeClient::reconcileNeeded);
+        client.reconcile({});
+        QTest::qWait(100);
+        QVERIFY(guardOnce(client));
+        QVERIFY(takeOnce(client));
+        bridge.beginError = QStringLiteral("org.bigscreen.Bridge.Error.Busy");
+        QVERIFY(!takeOnce(client));
+        bridge.beginError.clear();
+        QCOMPARE(unsettled.size(), 0);
+        bridge.holdBegin = true;
+        bool begun = false;
+        bool ended = false;
+        client.guard(QStringLiteral("test"), [&](std::optional<Hold>) { begun = true; });
+        QTRY_COMPARE(bridge.pending(), 1);
+        client.end(QStringLiteral("x"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        bridge.release();
+        QTRY_VERIFY(begun);
+        QTest::qWait(50);
+        QCOMPARE(unsettled.size(), 0);
+        // Nor by an End, which may come from a take or a hand-over; only on request.
+        ended = false;
+        client.end(QStringLiteral("y"), [&] { ended = true; });
+        QTRY_VERIFY(ended);
+        QCOMPARE(unsettled.size(), 0);
+        client.retryReconcile();
+        QCOMPARE(unsettled.size(), 1);
+        client.retryReconcile();
+        QCOMPARE(unsettled.size(), 1);
     }
 
     void forwardEnvelopes() {
@@ -350,6 +654,52 @@ private Q_SLOTS:
                      {QStringLiteral("future_key"), QJsonArray{1, 2}},
                      {QStringLiteral("default_duration"), 12},
                      {QStringLiteral("trusted_origins"), QJsonArray{QStringLiteral("https://ha.lan:443")}}}));
+    }
+
+    // The release before this one reads a file without `default_pause_media` as Off, so the key is never
+    // taken out of the file, and a choice a person made is always written.
+    void settingsSaveKeepsTheMediaChoice_data() {
+        QTest::addColumn<QByteArray>("file");
+        QTest::addColumn<QList<bool>>("choices"); // of the person, one save each
+        QTest::addColumn<QJsonValue>("stored");
+        const QJsonValue none(QJsonValue::Undefined);
+        QTest::newRow("on, another setting saved")
+            << QByteArray(R"({"default_pause_media": true})") << QList<bool>() << QJsonValue(true);
+        QTest::newRow("off, another setting saved")
+            << QByteArray(R"({"default_pause_media": false})") << QList<bool>() << QJsonValue(false);
+        QTest::newRow("absent, another setting saved") << QByteArray("{}") << QList<bool>() << none;
+        QTest::newRow("absent, turned off") << QByteArray("{}") << QList<bool>{false} << QJsonValue(false);
+        QTest::newRow("absent, turned off, then on")
+            << QByteArray("{}") << QList<bool>{false, true} << QJsonValue(true);
+        QTest::newRow("off, turned on")
+            << QByteArray(R"({"default_pause_media": false})") << QList<bool>{true} << QJsonValue(true);
+        // Not a boolean: it meant Off, and is stored as what it means.
+        QTest::newRow("malformed, another setting saved")
+            << QByteArray(R"({"default_pause_media": "yes"})") << QList<bool>() << QJsonValue(false);
+        QTest::newRow("malformed, turned on")
+            << QByteArray(R"({"default_pause_media": "yes"})") << QList<bool>{true} << QJsonValue(true);
+    }
+
+    void settingsSaveKeepsTheMediaChoice() {
+        QFETCH(QByteArray, file);
+        QFETCH(QList<bool>, choices);
+        QFETCH(QJsonValue, stored);
+        QTemporaryDir dir;
+        write(dir.path() + QStringLiteral("/settings.json"), file);
+        glance::SettingsStore store(dir.path());
+        for (const bool choice : std::as_const(choices)) {
+            glance::Settings next = store.settings();
+            next.defaultPauseMedia = choice;
+            QVERIFY(store.save(next));
+        }
+        glance::Settings next = store.settings();
+        next.motion = QStringLiteral("none");
+        QVERIFY(store.save(next));
+        QFile saved(store.path());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject object = QJsonDocument::fromJson(saved.readAll()).object();
+        QCOMPARE(object.value(QStringLiteral("default_pause_media")), stored);
+        QCOMPARE(object.value(QStringLiteral("motion")).toString(), QStringLiteral("none"));
     }
 
     void settingsSaveWithoutFolder() {

@@ -230,7 +230,7 @@ private Q_SLOTS:
         key(view, Qt::Key_Down);
         checkFocus(view);
         key(view, Qt::Key_Return);
-        QVERIFY(settings.defaultPauseMedia);
+        QVERIFY(!settings.defaultPauseMedia);
 
         // Appearance.
         key(view, Qt::Key_Escape);

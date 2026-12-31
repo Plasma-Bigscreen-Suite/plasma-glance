@@ -46,6 +46,16 @@ void HttpFetch::start(const QUrl &url, const QStringList &trustedOrigins, const 
     // The hop count is checked in onRedirect; Qt's own limit is never the one reached.
     request.setMaximumRedirectsAllowed(kMaxRedirects + 1);
     request.setTransferTimeout(0);
+    if (m_limits.anonymous) {
+        for (const auto attribute :
+             {QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::CookieSaveControlAttribute,
+              QNetworkRequest::AuthenticationReuseAttribute})
+            request.setAttribute(attribute, QNetworkRequest::Manual);
+        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+        request.setRawHeader("Accept-Language", "*");
+        request.setRawHeader("Accept-Encoding", "identity");
+    }
     m_reply = m_network->get(request);
     connect(m_reply, &QNetworkReply::redirected, this, &HttpFetch::onRedirect);
     connect(m_reply, &QIODevice::readyRead, this, &HttpFetch::onReadyRead);
@@ -74,7 +84,7 @@ void HttpFetch::fail(const QString &reason) {
 
 void HttpFetch::onRedirect(const QUrl &target) {
     // Each hop must stay on the trusted list (a relative target was already resolved).
-    if (++m_hops > kMaxRedirects || checkUrl(target.toString(), m_trusted) != UrlVerdict::Ok) {
+    if (++m_hops > m_limits.maxRedirects || checkUrl(target.toString(), m_trusted) != UrlVerdict::Ok) {
         fail(QStringLiteral("redirect"));
         return;
     }

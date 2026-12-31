@@ -1,8 +1,12 @@
 // The QML overlay window under the offscreen platform: nothing reaches a real display.
+#include "carddesk.h"
+#include "cardspecs.h"
 #include "overlaywindow.h"
 #include "provider.h"
 #include "providers/textprovider.h"
 
+#include <QAccessible>
+#include <QHash>
 #include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -20,7 +24,11 @@ namespace {
 class KeyProvider : public TextProvider {
 public:
     using TextProvider::TextProvider;
-    bool handleKey(int key) override { return key == Qt::Key_Return; }
+    bool handleKey(int key) override {
+        ++presses;
+        return key == Qt::Key_Return;
+    }
+    int presses = 0;
 };
 
 Content notification(const QString &icon = QString()) {
@@ -32,8 +40,8 @@ Content notification(const QString &icon = QString()) {
     return content;
 }
 
-bool sendKey(QWindow *window, int key) {
-    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+bool sendKey(QWindow *window, int key, bool repeat = false) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, QString(), repeat);
     QCoreApplication::sendEvent(window, &event);
     return event.isAccepted();
 }
@@ -111,8 +119,10 @@ private Q_SLOTS:
         // The loader created the notification view and handed it the provider.
         QTRY_VERIFY(root->findChild<QQuickItem *>(QString(), Qt::FindChildrenRecursively));
         QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
+        QCOMPARE(window.model()->title(), QStringLiteral("Door"));
         window.clearContent();
         QCOMPARE(root->property("provider").value<QObject *>(), nullptr);
+        QCOMPARE(window.model()->title(), QString());
 
         Content sensor;
         sensor.type = QStringLiteral("sensor");
@@ -132,6 +142,11 @@ private Q_SLOTS:
         QQmlEngine engine;
         const QStringList views = builtinViews(false);
         QVERIFY(views.contains(QStringLiteral("Overlay.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardTextView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardRowsView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardGridView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardTableView.qml")));
+        QVERIFY(views.contains(QStringLiteral("CardChartView.qml")));
         for (const QString &view : views) {
             QQmlComponent component(&engine, viewUrl(view));
             QVERIFY2(!component.isError(), qPrintable(component.errorString()));
@@ -156,7 +171,8 @@ private Q_SLOTS:
             {QStringLiteral("video"), QStringLiteral("VideoView.qml")},
             {QStringLiteral("tv-controls"), QStringLiteral("ControlsView.qml")},
             {QStringLiteral("timer"), QStringLiteral("TimerView.qml")},
-            {QStringLiteral("weather"), QStringLiteral("WeatherView.qml")}};
+            {QStringLiteral("weather"), QStringLiteral("WeatherView.qml")},
+            {QStringLiteral("card"), QStringLiteral("CardTextView.qml")}};
         for (const auto &[type, view] : types) {
             ShowSpec spec;
             spec.content.type = type;
@@ -237,6 +253,10 @@ private Q_SLOTS:
         // The provider consumes Return; back keys go one step back; anything else passes.
         QVERIFY(sendKey(window.view(), Qt::Key_Return));
         QCOMPARE(back.size(), 0);
+        // Also while it is held: Louder in the quick menu goes on.
+        const int presses = provider.presses;
+        QVERIFY(sendKey(window.view(), Qt::Key_Return, true));
+        QCOMPARE(provider.presses, presses + 1);
         sendKey(window.view(), Qt::Key_Escape);
         sendKey(window.view(), Qt::Key_Back);
         QCOMPARE(back.size(), 2);
@@ -264,6 +284,194 @@ private Q_SLOTS:
         // The compositor closed it (the output went away).
         window.view()->setVisible(false);
         QCOMPARE(lost.size(), 1);
+    }
+
+    // The remote on a card in the real window: the row in focus is the filled one, the page turns, and
+    // Back is left to the service.
+    void cardKeys() {
+        QuickOverlayWindow window;
+        QSignalSpy back(&window, &OverlayWindow::backRequested);
+        const ShowSpec spec = testing::cardSpec(
+            testing::cardJson(QStringLiteral("list"), testing::films(3),
+                              {{QStringLiteral("expires"), 60}, {QStringLiteral("page_size"), 2}}),
+            Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec);
+        window.view()->resize(540, provider->autoHeight());
+        window.setContent(provider.get(), spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        // The labels of the rows with the focus.
+        const auto focused = [&window] {
+            QStringList labels;
+            const auto *rows = window.view()->rootObject()->findChild<QQuickItem *>(QStringLiteral("rows"));
+            const QList<QQuickItem *> children = rows ? rows->childItems() : QList<QQuickItem *>();
+            for (QQuickItem *row : children) {
+                if (row->property("hasFocus").toBool() && row->property("color") == QColor(Qt::white))
+                    labels.append(row->property("entry").toMap().value(QStringLiteral("label")).toString());
+            }
+            return labels;
+        };
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 1")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Down));
+        QCOMPARE(focused(), QStringList{QStringLiteral("Film 2")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Down));
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 3")});
+        QVERIFY(sendKey(window.view(), Qt::Key_Up));
+        QTRY_COMPARE(focused(), QStringList{QStringLiteral("Film 2")});
+        QCOMPARE(back.size(), 0);
+        sendKey(window.view(), Qt::Key_Escape);
+        QCOMPARE(back.size(), 1);
+        window.clearContent();
+    }
+
+    // What a screen reader gets from the views: roles and names, and where the focus is.
+    void cardsSpeak_data() {
+        QTest::addColumn<QJsonObject>("content");
+        QTest::addColumn<QStringList>("spoken");
+        const QJsonObject more{
+            {QStringLiteral("summary"), QStringLiteral("In short")},
+            {QStringLiteral("expires"), 60},
+            {QStringLiteral("page_size"), 2},
+            {QStringLiteral("actions"), QJsonArray{testing::cardAction(QStringLiteral("More"))}}};
+        const QString pane = QStringLiteral("pane Tonight. In short");
+        const QString button = QStringLiteral("button More");
+        QTest::newRow("sensor") << testing::cardJson(QStringLiteral("key_value"), testing::readings(2))
+                                << QStringList{QStringLiteral("pane Tonight (focus)"),
+                                               QStringLiteral("row Reading 1: 1 °C"),
+                                               QStringLiteral("row Reading 2: 2 °C")};
+        QTest::newRow("rows") << testing::cardJson(QStringLiteral("key_value"), testing::readings(3), more)
+                              << QStringList{pane, QStringLiteral("row Reading 1: 1 °C"),
+                                             QStringLiteral("row Reading 2: 2 °C"),
+                                             button + QStringLiteral(" (focus)"),
+                                             QStringLiteral("text Page 1 of 2")};
+        QTest::newRow("list") << testing::cardJson(QStringLiteral("list"), testing::films(2), more)
+                              << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
+                                             QStringLiteral("row Film 2, 1922"), button};
+        QTest::newRow("grid") << testing::cardJson(QStringLiteral("poster_grid"), testing::films(2), more)
+                              << QStringList{pane, QStringLiteral("row Film 1, 1921 (focus)"),
+                                             QStringLiteral("row Film 2, 1922"), button};
+        QJsonObject table = more;
+        table.insert(QStringLiteral("columns"), QJsonArray{QStringLiteral("A"), QStringLiteral("B")});
+        QTest::newRow("comparison") << testing::cardJson(QStringLiteral("comparison"),
+                                                         {testing::compared(QStringLiteral("Year"),
+                                                                            {QStringLiteral("1922"),
+                                                                             QStringLiteral("1927")})},
+                                                         table)
+                                    << QStringList{pane, QStringLiteral("row Year: A 1922, B 1927"),
+                                                   button + QStringLiteral(" (focus)")};
+        QTest::newRow("chart") << testing::cardJson(QStringLiteral("chart"),
+                                                    testing::bars({{QStringLiteral("Mon"), -3}}), more)
+                               << QStringList{pane, QStringLiteral("row Mon: -3"),
+                                              button + QStringLiteral(" (focus)")};
+        const QJsonArray texts = testing::textItems({QStringLiteral("Boil"), QStringLiteral("Drain")});
+        QTest::newRow("steps") << testing::cardJson(QStringLiteral("steps"), texts, more)
+                               << QStringList{pane, QStringLiteral("row 1. Boil"),
+                                              QStringLiteral("row 2. Drain"),
+                                              button + QStringLiteral(" (focus)")};
+        QTest::newRow("text") << testing::cardJson(QStringLiteral("text"), texts, more)
+                              << QStringList{pane, QStringLiteral("text Boil"), QStringLiteral("text Drain"),
+                                             button + QStringLiteral(" (focus)")};
+        QJsonObject offline = more;
+        offline.insert(QStringLiteral("state"), QStringLiteral("offline"));
+        QTest::newRow("not ready") << testing::cardJson(QStringLiteral("list"), {}, offline)
+                                   << QStringList{pane, button + QStringLiteral(" (focus)")};
+    }
+
+    void cardsSpeak() {
+        QFETCH(QJsonObject, content);
+        QFETCH(QStringList, spoken);
+        const ShowSpec spec = testing::cardSpec(content, Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec);
+        QCOMPARE(spokenBy(provider.get(), spec), spoken);
+    }
+
+    // A choice that was not delivered is said on the screen and to a screen reader, and nothing moves.
+    void undeliveredChoiceIsSaid() {
+        ProviderContext context;
+        context.cards = std::make_shared<CardDesk>();
+        context.cards->select = [](const QString &, const std::function<void()> &failed) { failed(); };
+        const ShowSpec spec =
+            testing::cardSpec(testing::cardJson(QStringLiteral("list"), testing::films(2),
+                                                {{QStringLiteral("expires"), 60},
+                                                 {QStringLiteral("actions"),
+                                                  QJsonArray{testing::cardAction(QStringLiteral("More"))}}}),
+                              Presentation::Interactive);
+        const auto provider = testing::cardProvider(spec, context);
+        QuickOverlayWindow window;
+        window.view()->resize(540, provider->autoHeight());
+        window.setContent(provider.get(), spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        const auto item = [&window](const char *name) {
+            return window.view()->rootObject()->findChild<QQuickItem *>(QLatin1String(name));
+        };
+        QTRY_VERIFY(item("sentence") && item("actions"));
+        QTRY_COMPARE(window.view()->rootObject()->width(), 540.0);
+        QVERIFY(!item("sentence")->isVisible());
+        const double buttons = item("actions")->mapToScene(QPointF()).y();
+        QVERIFY(sendKey(window.view(), Qt::Key_Return));
+        QTRY_VERIFY(item("sentence")->isVisible());
+        QCOMPARE(item("sentence")->property("text").toString(),
+                 QStringLiteral("Home Assistant did not answer"));
+        QVERIFY(!item("sentence")->property("truncated").toBool());
+        QTest::qWait(50);
+        QCOMPARE(item("actions")->mapToScene(QPointF()).y(), buttons);
+        window.clearContent();
+        QCOMPARE(spokenBy(provider.get(), spec),
+                 (QStringList{QStringLiteral("pane Tonight"), QStringLiteral("row Film 1, 1921 (focus)"),
+                              QStringLiteral("row Film 2, 1922"), QStringLiteral("button More"),
+                              QStringLiteral("text Home Assistant did not answer")}));
+    }
+
+    // The same view, for a sensor overlay.
+    void sensorSpeaks() {
+        ShowSpec spec;
+        spec.content.type = QStringLiteral("sensor");
+        spec.content.title = QStringLiteral("Climate");
+        spec.content.items = {{QStringLiteral("Hall"), QStringLiteral("21"), QStringLiteral("°C")},
+                              {QStringLiteral("Door"), QStringLiteral("shut"), QString()}};
+        TextProvider provider(spec.content);
+        provider.start();
+        QCOMPARE(spokenBy(&provider, spec),
+                 (QStringList{QStringLiteral("pane Climate"), QStringLiteral("row Hall: 21 °C"),
+                              QStringLiteral("row Door: shut")}));
+    }
+
+private:
+    // The items below `item` with a role and a name of their own, in order. The texts inside a row or a
+    // button repeat it, and a title repeats its pane.
+    static void collectSpoken(QQuickItem *item, QStringList *spoken) {
+        static const QHash<QAccessible::Role, QString> roles{
+            {QAccessible::Pane, QStringLiteral("pane ")},
+            {QAccessible::ListItem, QStringLiteral("row ")},
+            {QAccessible::Button, QStringLiteral("button ")},
+            {QAccessible::StaticText, QStringLiteral("text ")}};
+        for (QQuickItem *child : item->childItems()) {
+            if (!child->isVisible())
+                continue;
+            QAccessibleInterface *reader = QAccessible::queryAccessibleInterface(child);
+            const QString role = reader ? roles.value(reader->role()) : QString();
+            const QString name = role.isEmpty() ? QString() : reader->text(QAccessible::Name);
+            const bool repeated = reader && reader->role() == QAccessible::StaticText && !spoken->isEmpty() &&
+                                  spoken->first().contains(child->property("text").toString());
+            if (!name.isEmpty() && !repeated)
+                spoken->append(role + name +
+                               (reader->state().focused ? QStringLiteral(" (focus)") : QString()));
+            if (role.isEmpty() || reader->role() == QAccessible::Pane)
+                collectSpoken(child, spoken);
+        }
+    }
+
+    static QStringList spokenBy(ContentProvider *provider, const ShowSpec &spec) {
+        QuickOverlayWindow window;
+        window.view()->resize(540, 700);
+        window.setContent(provider, spec, Presentation::Interactive, 0, 1.0);
+        window.show();
+        QStringList spoken;
+        if (QTest::qWaitForWindowExposed(window.view())) {
+            // Not the sentence of ErrorState, which the pane says.
+            collectSpoken(window.view()->rootObject(), &spoken);
+        }
+        window.clearContent();
+        return spoken;
     }
 };
 

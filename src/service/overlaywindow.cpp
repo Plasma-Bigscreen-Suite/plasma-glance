@@ -63,6 +63,11 @@ void PresentationModel::set(const ShowSpec &spec, Presentation presentation, int
     Q_EMIT changed();
 }
 
+void PresentationModel::clearTitle() {
+    m_title.clear();
+    Q_EMIT changed();
+}
+
 QuickOverlayWindow::QuickOverlayWindow(QObject *parent)
     : OverlayWindow(parent), m_view(new QQuickView), m_model(new PresentationModel(this)) {
     m_view->setColor(Qt::transparent);
@@ -104,6 +109,7 @@ void QuickOverlayWindow::setContent(ContentProvider *provider, const ShowSpec &s
 void QuickOverlayWindow::clearContent() {
     m_provider = nullptr;
     m_view->rootObject()->setProperty("provider", QVariant::fromValue<QObject *>(nullptr));
+    m_model->clearTitle();
 }
 
 void QuickOverlayWindow::show() {
@@ -119,8 +125,9 @@ void QuickOverlayWindow::hide() {
 bool QuickOverlayWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() != QEvent::KeyPress)
         return OverlayWindow::eventFilter(watched, event);
-    const int key = static_cast<QKeyEvent *>(event)->key();
-    if (m_provider && m_provider->handleKey(key))
+    const auto *press = static_cast<QKeyEvent *>(event);
+    const int key = press->key();
+    if (m_provider && (press->isAutoRepeat() ? m_provider->handleRepeat(key) : m_provider->handleKey(key)))
         return true;
     if (isBackKey(key)) {
         Q_EMIT backRequested();

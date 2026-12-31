@@ -1,3 +1,5 @@
+#include "engine.h"
+#include "events.h"
 #include "request.h"
 
 #include <QJsonArray>
@@ -52,6 +54,20 @@ QJsonObject open(const QString &experience, const QJsonValue &params = QJsonValu
     for (auto it = extra.begin(); it != extra.end(); ++it)
         request.insert(it.key(), it.value());
     return request;
+}
+
+QJsonObject card(const QJsonObject &extra = {}) {
+    QJsonObject object{
+        {QStringLiteral("type"), QStringLiteral("card")},
+        {QStringLiteral("schema"), 1},
+        {QStringLiteral("layout"), QStringLiteral("list")},
+        {QStringLiteral("title"), QStringLiteral("Films")},
+        {QStringLiteral("expires"), 60},
+        {QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Alien")},
+                                                         {QStringLiteral("ref"), QString(22, u'r')}}}}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        object.insert(it.key(), it.value());
+    return object;
 }
 
 QJsonObject timerParams(const QJsonObject &extra = {}) {
@@ -193,7 +209,7 @@ private Q_SLOTS:
         QCOMPARE(spec.duration, 30);
         QCOMPARE(spec.priority, 50);
         QVERIFY(spec.muted);
-        QVERIFY(!spec.pauseMedia);
+        QVERIFY(spec.pauseMedia);
         QVERIFY(spec.expandable);
         QCOMPARE(spec.animation, QStringLiteral("fade"));
         QVERIFY(!result.request.needsResolve);
@@ -266,21 +282,21 @@ private Q_SLOTS:
         ParseContext context{{kHa}, &m_registry};
         context.defaultPosition = QStringLiteral("bottom_left");
         context.defaultDuration = 0;
-        context.defaultPauseMedia = true;
+        context.defaultPauseMedia = false;
         ParseResult result = parseRequest(json(show(cameraContent())), context);
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.position, QStringLiteral("bottom_left"));
         QCOMPARE(result.request.show.duration, 0);
-        QVERIFY(result.request.show.pauseMedia);
+        QVERIFY(!result.request.show.pauseMedia);
         // What the request says wins.
         result =
             parseRequest(json(show(cameraContent(), {{QStringLiteral("position"), QStringLiteral("center")},
                                                      {QStringLiteral("duration"), 5},
-                                                     {QStringLiteral("pause_media"), false}})),
+                                                     {QStringLiteral("pause_media"), true}})),
                          context);
         QCOMPARE(result.request.show.position, QStringLiteral("center"));
         QCOMPARE(result.request.show.duration, 5);
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         // An experience keeps its own placement and policy.
         result = parseRequest(json(open(QStringLiteral("tv-controls"))), context);
         QVERIFY(!result.error);
@@ -345,6 +361,91 @@ private Q_SLOTS:
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.message.size(), 500);
         QCOMPARE(result.request.show.content.icon, QStringLiteral("dialog-information"));
+    }
+
+    void showCardParses() {
+        const ParseResult result = parse(show(card()));
+        QVERIFY(!result.error);
+        const Content &content = result.request.show.content;
+        QCOMPARE(content.type, QStringLiteral("card"));
+        QCOMPARE(content.title, QStringLiteral("Films"));
+        QVERIFY(content.card.layout == CardLayout::List);
+        QCOMPARE(content.card.title, QStringLiteral("Films"));
+        QCOMPARE(content.card.items.size(), 1);
+        QCOMPARE(content.card.items.first().label, QStringLiteral("Alien"));
+        QCOMPARE(content.card.items.first().ref, QString(22, u'r'));
+        QCOMPARE(content.card.expires, 60);
+        QVERIFY(!result.request.needsResolve);
+        // A card is as tall as its content, like other text.
+        QCOMPARE(result.request.show.aspect, QStringLiteral("auto"));
+
+        const auto code = [this](const QJsonObject &changes) {
+            return errorCodeName(parse(show(card(changes))).error->code);
+        };
+        QCOMPARE(code({{QStringLiteral("mood"), 1}}), QStringLiteral("invalid_request"));
+        QCOMPARE(code({{QStringLiteral("schema"), 2}}), QStringLiteral("unsupported"));
+        QCOMPARE(code({{QStringLiteral("layout"), QStringLiteral("table")}}), QStringLiteral("unsupported"));
+    }
+
+    // Numbers no double holds, and nesting without end: refused, never an error of another kind.
+    void cardsThatCannotBeMeasured_data() {
+        QTest::addColumn<QByteArray>("field");
+        QTest::newRow("huge page_size") << "\"page_size\":1" + QByteArray(400, '0');
+        QTest::newRow("huge negative page_size") << "\"page_size\":-1" + QByteArray(5000, '0');
+        QTest::newRow("huge exponent") << QByteArray("\"expires\":1e999");
+        QTest::newRow("nested too deeply") << "\"summary\":" + QByteArray(3000, '[') + QByteArray(3000, ']');
+        QTest::newRow("nested") << "\"summary\":" + QByteArray(500, '[') + QByteArray(500, ']');
+        QTest::newRow("half a character") << QByteArray(R"("summary":"a\ud800b")");
+        QTest::newRow("half a character in a key") << QByteArray(R"("a\ud800b":1)");
+    }
+
+    void cardsThatCannotBeMeasured() {
+        QFETCH(QByteArray, field);
+        const QByteArray text = R"({"id":"r1","command":"show","content":{"type":"card","schema":1,)"
+                                R"("layout":"text","title":"t","items":[{"text":"x"}],)" +
+                                field + "}}";
+        const ParseResult result = parseRequest(text, ParseContext{{kHa}, &m_registry});
+        QVERIFY(result.error);
+        QCOMPARE(errorCodeName(result.error->code), QStringLiteral("invalid_request"));
+    }
+
+    // The two are separate limits: the engine pauses the duration, never the end of a card.
+    void expiresLeavesDurationAlone() {
+        for (const int duration : {0, 20, 300}) {
+            const ShowSpec spec = parse(show(card(), {{QStringLiteral("duration"), duration}})).request.show;
+            QCOMPARE(spec.duration, duration);
+            QCOMPARE(spec.content.card.expires, 60);
+        }
+        QCOMPARE(parse(show(card({{QStringLiteral("expires"), 5}}))).request.show.duration, 30);
+    }
+
+    void cardIsNotAnExperience() {
+        const QString id = QStringLiteral("card");
+        QCOMPARE(errorCodeName(parse(open(id, card())).error->code), QStringLiteral("not_found"));
+        const ParseResult shown = parse(show({{QStringLiteral("type"), QStringLiteral("experience")},
+                                              {QStringLiteral("experience"), id},
+                                              {QStringLiteral("params"), card()}}));
+        QCOMPARE(errorCodeName(shown.error->code), QStringLiteral("not_found"));
+    }
+
+    // A reference is for the bridge only: the state and the events name the card, not its refs.
+    void refsStayOutOfStateAndEvents() {
+        const QString ref(22, u'r');
+        const QJsonObject action{{QStringLiteral("label"), QStringLiteral("Play")},
+                                 {QStringLiteral("ref"), ref}};
+        const ShowSpec spec =
+            parse(show(card({{QStringLiteral("actions"), QJsonArray{action}}}))).request.show;
+        Engine engine([] { return qint64(0); }, QStringLiteral("g"));
+        QVERIFY(!engine.show(spec, Origin::Automation).error);
+        const QJsonObject active = engine.stateJson().value(QStringLiteral("active")).toObject();
+        QCOMPARE(active.value(QStringLiteral("content_type")).toString(), QStringLiteral("card"));
+        QCOMPARE(active.value(QStringLiteral("title")).toString(), QStringLiteral("Films"));
+        QVERIFY(!json(engine.stateJson()).contains(ref.toUtf8()));
+        const QJsonObject event = overlayEvent(QStringLiteral("shown"), *engine.active(), QString());
+        QVERIFY(!json(event).contains(ref.toUtf8()));
+        // Private like any other text: nothing of it while the session is locked.
+        QVERIFY(engine.setLocked(true));
+        QVERIFY(engine.show(spec, Origin::Automation).error->code == ErrorCode::Locked);
     }
 
     void controlCharactersRejected_data() {
@@ -641,14 +742,14 @@ private Q_SLOTS:
         QVERIFY(!result.error);
         QCOMPARE(result.request.show.content.type, QStringLiteral("camera"));
         QCOMPARE(result.request.show.content.title, QStringLiteral("Front door"));
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         QVERIFY(result.request.show.muted);
 
         result = parse(open(QStringLiteral("camera"),
                             QJsonObject{{QStringLiteral("entity"), QStringLiteral("camera.a")}},
-                            {{QStringLiteral("pause_media"), true}}));
+                            {{QStringLiteral("pause_media"), false}}));
         QVERIFY(!result.error);
-        QVERIFY(result.request.show.pauseMedia);
+        QVERIFY(!result.request.show.pauseMedia);
         QVERIFY(result.request.needsResolve);
 
         result = parse(open(QStringLiteral("video"),
@@ -724,6 +825,9 @@ private Q_SLOTS:
         b = a;
         b.endsAt = 1;
         QVERIFY(!(a == b));
+        b = a;
+        b.card.items = {CardItem()};
+        QVERIFY(!(a == b));
     }
 
     void openTimer() {
@@ -736,7 +840,7 @@ private Q_SLOTS:
         QCOMPARE(content.timerDuration, 300);
         QCOMPARE(content.title, QString());
         QCOMPARE(result.request.show.presentation, Presentation::Fullscreen);
-        QVERIFY(!result.request.show.pauseMedia);
+        QVERIFY(result.request.show.pauseMedia);
         QCOMPARE(result.request.show.duration, 0);
 
         result = parse(open(QStringLiteral("timer"),
@@ -818,8 +922,6 @@ private Q_SLOTS:
             << timer(timerParams({{QStringLiteral("title"), QStringLiteral("x")}}));
         QTest::newRow("timer passive") << open(QStringLiteral("timer"), timerParams(),
                                                {{QStringLiteral("presentation"), QStringLiteral("passive")}});
-        QTest::newRow("timer pause media")
-            << open(QStringLiteral("timer"), timerParams(), {{QStringLiteral("pause_media"), true}});
 
         QTest::newRow("weather no params") << open(QStringLiteral("weather"));
         QTest::newRow("weather no current") << weather({{QStringLiteral("title"), QStringLiteral("x")}});
@@ -980,7 +1082,7 @@ private Q_SLOTS:
                                               {QStringLiteral("margin"), 10},
                                               {QStringLiteral("priority"), 70}});
         QTest::newRow("open camera") << open(QStringLiteral("camera"), withSources,
-                                             {{QStringLiteral("pause_media"), true}});
+                                             {{QStringLiteral("pause_media"), false}});
         QTest::newRow("open cameras")
             << open(QStringLiteral("cameras"), QJsonObject{{QStringLiteral("cameras"), grid}});
     }

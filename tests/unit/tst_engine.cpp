@@ -19,6 +19,14 @@ ShowSpec spec(int priority = 50, int duration = 30, Presentation presentation = 
     return s;
 }
 
+ShowSpec cardThatExpires(int expires, int priority = 50, int duration = 0,
+                         Presentation presentation = Presentation::Passive, const QString &key = QString()) {
+    ShowSpec s = spec(priority, duration, presentation, key);
+    s.content.type = QStringLiteral("card");
+    s.content.card.expires = expires;
+    return s;
+}
+
 ShowSpec experience(const QString &id = QStringLiteral("tv-controls")) {
     ShowSpec s = spec(50, 0, Presentation::Fullscreen);
     s.content.type = id;
@@ -154,6 +162,9 @@ private Q_SLOTS:
         QCOMPARE(e.queue().at(0).id, second);
         QCOMPARE(e.queue().at(1).id, fourth);
         QCOMPARE(e.queue().at(2).id, third);
+        QCOMPARE(e.find(third), &e.queue().at(2));
+        QCOMPARE(e.find(e.active()->id), e.active());
+        QCOMPARE(e.find(QStringLiteral("none")), nullptr);
         QVERIFY(!e.dismiss(QString(), false).error);
         QCOMPARE(e.active()->id, second);
         QCOMPARE(e.msUntilExpiry(), 30000);
@@ -208,6 +219,197 @@ private Q_SLOTS:
         other.show(experience(), Origin::Automation);
         const QString higher = idOf(other.show(spec(60), Origin::Automation));
         QCOMPARE(other.active()->id, higher);
+    }
+
+    // ---- takeovers: a fullscreen overlay over another one
+
+    static ShowSpec fullscreen(int priority, int duration = 0, const QString &key = QString()) {
+        return spec(priority, duration, Presentation::Fullscreen, key);
+    }
+
+    void cameraInterruptsAProfileAndBackReturnsToIt() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50, 60), Origin::Person));
+        m_now += 10000;
+        const QString door = idOf(e.show(fullscreen(80, 30), Origin::Automation));
+        QCOMPARE(e.active()->id, door);
+        QCOMPARE(e.stateJson().value(QStringLiteral("queued")).toInt(), 1);
+        // What arrives meanwhile waits behind the profile, whatever its priority.
+        const QString note = idOf(e.show(spec(70), Origin::Automation));
+        QCOMPARE(e.active()->id, door);
+        m_now += 5000;
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QVERIFY(e.active()->person);
+        QCOMPARE(e.msUntilExpiry(), 50000);
+        // By expiry too.
+        e.show(fullscreen(80, 30), Origin::Automation);
+        m_now += 30000;
+        QVERIFY(e.expire());
+        QCOMPARE(e.active()->id, profile);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, note);
+    }
+
+    // A corner card a person expanded comes back expanded, also with new content (signed addresses
+    // that arrived meanwhile), and shrinks to its corner as before.
+    void interruptedCardKeepsItsExpansion() {
+        Engine e = engine();
+        const QString card =
+            idOf(e.show(spec(50, 30, Presentation::Passive, QStringLiteral("k")), Origin::Automation));
+        m_now += 10000;
+        QVERIFY(!e.expand(card, Origin::Person).error);
+        e.show(fullscreen(80), Origin::Automation);
+        QVERIFY(e.active()->id != card);
+        QCOMPARE(idOf(e.show(spec(50, 20, Presentation::Passive, QStringLiteral("k")), Origin::Automation)),
+                 card);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, card);
+        QCOMPARE(e.active()->revision, 1);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QVERIFY(e.active()->person);
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.stateName(), QStringLiteral("passive"));
+        QCOMPARE(e.msUntilExpiry(), 20000);
+    }
+
+    // The interrupted overlay gets other content that is not fullscreen: it waits in the queue like
+    // any other, not in the stack.
+    void replacedWhileSuspendedLeavesTheStack() {
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive}) {
+            Engine e = engine();
+            const QString profile = idOf(e.show(fullscreen(50, 0, QStringLiteral("k")), Origin::Person));
+            const QString door = idOf(e.show(fullscreen(80), Origin::Automation));
+            const QString note = idOf(e.show(spec(70), Origin::Automation));
+            QCOMPARE(e.queue().first().id, profile);
+            // Other fullscreen content keeps its place.
+            QCOMPARE(idOf(e.show(fullscreen(50, 0, QStringLiteral("k")), Origin::Person)), profile);
+            QCOMPARE(e.queue().first().id, profile);
+            QVERIFY(e.queue().first().suspended);
+            QCOMPARE(idOf(e.show(spec(50, 30, presentation, QStringLiteral("k")), Origin::Automation)),
+                     profile);
+            QCOMPARE(e.active()->id, door);
+            QCOMPARE(e.queue().size(), 2);
+            QCOMPARE(e.queue().at(0).id, note);
+            QCOMPARE(e.queue().at(1).id, profile);
+            QVERIFY(!e.queue().at(1).suspended);
+            QCOMPARE(e.queue().at(1).remainingMs, 30000);
+        }
+    }
+
+    // The service stops the time while the overlay waits to get on screen.
+    void timeWaitsForTheScreen() {
+        Engine e = engine();
+        e.setCounting(false); // nothing is shown
+        const QString id = idOf(e.show(spec(50, 30), Origin::Automation));
+        e.setCounting(false);
+        m_now += 60000;
+        QVERIFY(!e.expire());
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.msLeft(), 30000);
+        QVERIFY(e.stateJson()
+                    .value(QStringLiteral("active"))
+                    .toObject()
+                    .value(QStringLiteral("expires_at"))
+                    .isNull());
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), 30000);
+        m_now += 10000;
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), 20000);
+        // An expanded overlay has no countdown, on screen or not.
+        QVERIFY(!e.expand(id, Origin::Person).error);
+        e.setCounting(true);
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.msLeft(), 20000);
+    }
+
+    void equalPriorityDoesNotPreempt() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50), Origin::Automation));
+        const QString other = idOf(e.show(fullscreen(50), Origin::Person));
+        const QString lower = idOf(e.show(fullscreen(40), Origin::Person));
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.queue().at(0).id, other);
+        QCOMPARE(e.queue().at(1).id, lower);
+    }
+
+    // Only a fullscreen overlay interrupts what a person opened, and only a fullscreen one of theirs.
+    void onlyFullscreenInterruptsAPerson() {
+        Engine e = engine();
+        const QString profile = idOf(e.show(fullscreen(50), Origin::Person));
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive})
+            e.show(spec(90, 0, presentation), Origin::Automation);
+        QCOMPARE(e.active()->id, profile);
+        Engine card = engine();
+        const QString interactive = idOf(card.show(spec(50, 0, Presentation::Interactive), Origin::Person));
+        card.show(fullscreen(90), Origin::Automation);
+        QCOMPARE(card.active()->id, interactive);
+    }
+
+    // Back on an overlay that is still on screen while the one that interrupted it gets ready.
+    void backOnTheInterruptedOne() {
+        Engine e = engine();
+        const QString card = idOf(e.show(spec(50, 30), Origin::Automation));
+        QVERIFY(!e.expand(card, Origin::Person).error);
+        const QString profile = idOf(e.show(fullscreen(60), Origin::Automation));
+        QVERIFY(!e.back(card).error);
+        QCOMPARE(e.active()->id, profile);
+        QCOMPARE(e.queue().size(), 1);
+        QCOMPARE(e.queue().first().presentation, Presentation::Passive);
+        QVERIFY(!e.queue().first().suspended);
+        const QString door = idOf(e.show(fullscreen(80), Origin::Automation));
+        QVERIFY(!e.back(profile).error);
+        QCOMPARE(e.active()->id, door);
+        QCOMPARE(e.queue().size(), 1);
+        QVERIFY(!e.back(door).error);
+        QCOMPARE(e.active()->id, card);
+        QCOMPARE(e.stateName(), QStringLiteral("passive"));
+        QCOMPARE(e.msUntilExpiry(), 30000);
+    }
+
+    void stackIsBoundedAtFour() {
+        Engine e = engine();
+        QStringList ids;
+        for (int i = 0; i <= kMaxSuspended; ++i)
+            ids.append(idOf(e.show(fullscreen(10 * (i + 1)), Origin::Person)));
+        QCOMPARE(e.active()->id, ids.last());
+        QCOMPARE(e.queue().size(), kMaxSuspended);
+        // One more waits for its turn like any other.
+        const QString waiting = idOf(e.show(fullscreen(100), Origin::Automation));
+        QCOMPARE(e.active()->id, ids.last());
+        QCOMPARE(e.queue().last().id, waiting);
+        while (ids.size() > 1) {
+            ids.removeLast();
+            QVERIFY(!e.back().error);
+            QCOMPARE(e.active()->id, ids.last());
+        }
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, waiting);
+        QVERIFY(!e.back().error);
+        QVERIFY(!e.active());
+    }
+
+    void lockClearsTheStack() {
+        Engine e = engine();
+        e.show(fullscreen(50), Origin::Person);
+        e.show(fullscreen(80), Origin::Automation);
+        QVERIFY(e.setLocked(true));
+        QVERIFY(!e.active() && e.queue().isEmpty());
+        QVERIFY(!e.setLocked(false));
+        QCOMPARE(e.stateName(), QStringLiteral("idle"));
+    }
+
+    void dismissReachesIntoTheStack() {
+        Engine e = engine();
+        const QString first = idOf(e.show(fullscreen(50), Origin::Person));
+        const QString second = idOf(e.show(fullscreen(60), Origin::Automation));
+        e.show(fullscreen(70), Origin::Automation);
+        QVERIFY(!e.dismiss(second, false).error);
+        QVERIFY(!e.back().error);
+        QCOMPARE(e.active()->id, first);
     }
 
     // A remote button pressed twice: one menu, whatever the request ids.
@@ -509,6 +711,131 @@ private Q_SLOTS:
         // An overlay without a key is not found by the key it is refreshed under.
         QVERIFY(e.idOfKey(QStringLiteral("glance.t-3")).isEmpty());
         QVERIFY(e.idOfKey(QString()).isEmpty());
+    }
+
+    void cardGoesAfterTheShorterOfDurationAndExpires_data() {
+        QTest::addColumn<int>("duration");
+        QTest::addColumn<int>("seconds");
+        QTest::newRow("no duration") << 0 << 60;
+        QTest::newRow("longer duration") << 300 << 60;
+        QTest::newRow("shorter duration") << 20 << 20;
+    }
+
+    void cardGoesAfterTheShorterOfDurationAndExpires() {
+        QFETCH(int, duration);
+        QFETCH(int, seconds);
+        Engine e = engine();
+        e.show(cardThatExpires(60, 50, duration), Origin::Automation);
+        QCOMPARE(e.msUntilExpiry(), seconds * 1000);
+        QCOMPARE(e.stateJson()
+                     .value(QStringLiteral("active"))
+                     .toObject()
+                     .value(QStringLiteral("expires_at"))
+                     .toInteger(),
+                 m_now / 1000 + seconds);
+        m_now += seconds * 1000 - 1;
+        QVERIFY(!e.expire());
+        m_now += 1;
+        QVERIFY(e.expire());
+        QVERIFY(!e.active());
+    }
+
+    // The references of a card are good until then, whatever happens to it meanwhile.
+    void expiresIsNotPausedWhileExpanded() {
+        Engine e = engine();
+        e.show(cardThatExpires(60, 50, 30), Origin::Automation);
+        m_now += 10000;
+        QVERIFY(!e.expand(QString(), Origin::Person).error);
+        // The duration waits, the end does not.
+        QCOMPARE(e.msUntilExpiry(), 50000);
+        QCOMPARE(e.msLeft(), 20000);
+        m_now += 45000;
+        QCOMPARE(e.msLeft(), 5000);
+        QVERIFY(!e.minimize(QString()).error);
+        QCOMPARE(e.msUntilExpiry(), 5000);
+        QVERIFY(!e.expand(QString(), Origin::Person).error);
+        m_now += 5000;
+        QVERIFY(e.expire());
+        QVERIFY(!e.active());
+    }
+
+    void expiresIsNotPausedBeforeTheScreen() {
+        Engine e = engine();
+        e.show(cardThatExpires(60, 50, 30, Presentation::Fullscreen), Origin::Person);
+        e.setCounting(false);
+        m_now += 60000;
+        QCOMPARE(e.msUntilExpiry(), 0);
+        QVERIFY(e.expire());
+    }
+
+    void queuedCardIsDroppedUnseen() {
+        Engine e = engine();
+        const QString note = idOf(e.show(spec(50, 0), Origin::Automation));
+        const QString later = idOf(e.show(cardThatExpires(60), Origin::Automation));
+        e.show(cardThatExpires(10), Origin::Automation);
+        QCOMPARE(e.queue().size(), 2);
+        QVERIFY(e.hasDeadline());
+        // Nothing on screen runs out; the next to go waits.
+        QCOMPARE(e.msUntilExpiry(), -1);
+        QCOMPARE(e.msUntilNextExpiry(), 10000);
+        m_now += 10000;
+        QCOMPARE(e.msUntilNextExpiry(), 0);
+        QVERIFY(e.expire());
+        QCOMPARE(e.active()->id, note);
+        QCOMPARE(e.queue().size(), 1);
+        QCOMPARE(e.queue().first().id, later);
+        QCOMPARE(e.msUntilNextExpiry(), 50000);
+        // Its turn comes at the very moment it is over: it is never shown.
+        m_now += 50000;
+        QVERIFY(!e.dismiss(note, false).error);
+        QVERIFY(!e.active());
+        QVERIFY(e.queue().isEmpty());
+        QCOMPARE(e.msUntilNextExpiry(), -1);
+    }
+
+    void suspendedCardIsDropped() {
+        Engine e = engine();
+        e.show(cardThatExpires(60, 50, 0, Presentation::Fullscreen), Origin::Automation);
+        const QString door = idOf(e.show(spec(80, 0, Presentation::Fullscreen), Origin::Automation));
+        QVERIFY(e.queue().first().suspended);
+        m_now += 60000;
+        QVERIFY(e.expire());
+        QCOMPARE(e.active()->id, door);
+        QVERIFY(e.queue().isEmpty());
+    }
+
+    // Both run out at once: what follows is what still has time.
+    void nothingOverdueFollows() {
+        Engine e = engine();
+        e.show(cardThatExpires(10, 60), Origin::Automation);
+        e.show(cardThatExpires(10), Origin::Automation);
+        const QString note = idOf(e.show(spec(40), Origin::Automation));
+        m_now += 10000;
+        QVERIFY(e.expire());
+        QCOMPARE(e.active()->id, note);
+    }
+
+    void keyReplaceGivesTheCardItsNewEnd() {
+        const QString key = QStringLiteral("k");
+        Engine e = engine();
+        const QString id =
+            idOf(e.show(cardThatExpires(60, 50, 0, Presentation::Passive, key), Origin::Automation));
+        QVERIFY(!e.expand(id, Origin::Person).error);
+        m_now += 50000;
+        QCOMPARE(idOf(e.show(cardThatExpires(30, 50, 0, Presentation::Passive, key), Origin::Automation)),
+                 id);
+        QCOMPARE(e.stateName(), QStringLiteral("fullscreen"));
+        QCOMPARE(e.msUntilExpiry(), 30000);
+        QVERIFY(e.hasDeadline());
+        // Without `expires` it has no end, also where it waits.
+        e.show(spec(80, 0, Presentation::Fullscreen), Origin::Automation);
+        QCOMPARE(e.msUntilNextExpiry(), 30000);
+        e.show(spec(50, 0, Presentation::Passive, key), Origin::Automation);
+        QCOMPARE(e.msUntilNextExpiry(), -1);
+        // A duration is none.
+        e.show(spec(90, 30, Presentation::Fullscreen), Origin::Automation);
+        QVERIFY(e.msUntilNextExpiry() > 0);
+        QVERIFY(!e.hasDeadline());
     }
 };
 

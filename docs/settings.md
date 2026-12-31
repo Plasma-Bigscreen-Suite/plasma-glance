@@ -60,7 +60,7 @@ sections themselves. A value Glance does not know yet reads "Unknown", with a li
 | --- | --- | --- | --- |
 | Overlays | Position | `default_position` | Top right (default), Top left, Bottom right, Bottom left, Centre |
 | Overlays | Shown for | `default_duration` | Until dismissed, 5 s to 1 h; default 30 s |
-| Overlays | Pause when expanded | `default_pause_media` | Off (default), On |
+| Overlays | Pause when expanded | `default_pause_media` | On (default), Off |
 | Appearance | Animations | `motion` | Full (default), Reduced, None |
 | Appearance | Edge margin | `overscan` | 0 to 15 %, default 5 % |
 | Appearance | Text size | `text_scale` | 80 % to 150 %, default 100 % |
@@ -106,13 +106,13 @@ know.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trusted_origins` | `[]` | The origins (`scheme://host:port`, nothing after it) that pictures, videos, camera streams and dashboards may come from. With none, only notifications, sensor cards and the TV controls work. At most 32. |
+| `trusted_origins` | `[]` | The origins (`scheme://host:port`, nothing after it) that pictures, videos, camera streams and dashboards may come from. With none, only content without them works: notifications, sensor cards, cards (posters without their pictures), timer and weather cards and the TV controls. At most 32. |
 | `overscan` | `0.05` | The margin kept free on every edge, as a fraction of the screen, 0 to 0.15. |
 | `motion` | `"full"` | Animations: `full`, `reduced` (shorter) or `none`. |
 | `cameras` | `[]` | Camera entities (`camera.<name>`) offered as buttons in the TV controls. At most 12. |
 | `default_position` | `"top_right"` | Where a `show` appears when the request has no `position`: `top_right`, `top_left`, `bottom_right`, `bottom_left` or `center`. |
 | `default_duration` | `30` | How many seconds a `show` stays when the request has no `duration`, 0 to 3600; 0 until dismissed. |
-| `default_pause_media` | `false` | Whether a `show` without `pause_media` pauses what is playing when it is shown full screen. |
+| `default_pause_media` | `true` | Whether a `show` without `pause_media` pauses what is playing, and has it let go of the sound output, when it is shown full screen. A file that says `false` keeps what is playing; so does one with any other value that is not `true`, with a warning. The settings window always writes this key once it was changed there, also when it is On. |
 | `text_scale` | `1.0` | A factor on the text of every overlay, 0.8 to 1.5. A notification or sensor card grows with its text. |
 
 The three `default_` settings apply to `show` only; an experience opened with `open` keeps its
@@ -123,7 +123,7 @@ section 2 describes.
 An origin is compared after normalisation: lower case, with the default port filled in, so
 `https://HA.example` and `https://ha.example:443` are the same origin.
 
-A wrong entry does not stop Glance: it is ignored, the rest of the file is used, and the reason is
+A wrong entry does not stop Glance: it is ignored (for `default_pause_media` it means `false`), the rest of the file is used, and the reason is
 written to the service's log (`journalctl --user -u plasma-glance`). An unknown key is ignored the
 same way, and so are the entries of a list beyond its limit. A file larger than 64 KiB or that is
 not a JSON object is ignored as a whole. The settings window checks a value exactly as the file is

@@ -162,6 +162,30 @@ private Q_SLOTS:
         QCOMPARE(step(reason::command),
                  (QStringList{QStringLiteral("dismissed:command g-1"), QStringLiteral("shown g-2")}));
     }
+
+    // A card that ran out while it waited went for that reason, whatever made room for it.
+    void overdueCardsLeaveWithTimeout() {
+        ShowSpec card = note();
+        card.content.type = QStringLiteral("card");
+        card.content.card.expires = 60;
+        m_engine.show(note(), Origin::Automation);
+        m_engine.show(card, Origin::Automation);
+        m_engine.show(note(), Origin::Automation);
+        step();
+        m_now += 60000;
+        m_engine.dismiss(QString(), false);
+        QCOMPARE(step(reason::user),
+                 (QStringList{QStringLiteral("dismissed:user g-1"), QStringLiteral("shown g-3"),
+                              QStringLiteral("dismissed:timeout g-2")}));
+        // One that still had time goes for the reason given.
+        m_engine.show(card, Origin::Automation);
+        m_engine.dismiss(QString(), true);
+        step();
+        m_engine.show(card, Origin::Automation);
+        step();
+        m_engine.dismiss(QString(), false);
+        QCOMPARE(step(reason::user), QStringList{QStringLiteral("dismissed:user g-5")});
+    }
 };
 
 QTEST_GUILESS_MAIN(EventsTest)

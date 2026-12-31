@@ -2,12 +2,25 @@
 
 #include <QJsonValue>
 
+#include <algorithm>
+
 namespace glance {
 
 namespace {
 
 QJsonValue orNull(const QString &text) {
     return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
+}
+
+// The shorter of two times left, where -1 is no end.
+qint64 sooner(qint64 a, qint64 b) {
+    if (a < 0 || b < 0)
+        return qMax(a, b);
+    return qMin(a, b);
+}
+
+qint64 untilDeadline(const Overlay &overlay, qint64 now) {
+    return overlay.deadline < 0 ? -1 : qMax<qint64>(0, overlay.deadline - now);
 }
 
 } // namespace
@@ -49,21 +62,62 @@ void Engine::activate(Overlay overlay) {
         pause(overlay);
     else
         resume(overlay);
+    overlay.suspended = false;
     m_active = overlay;
 }
 
 void Engine::promoteNext() {
     m_active.reset();
+    dropOverdue();
     if (!m_queue.isEmpty())
         activate(m_queue.takeFirst());
 }
 
-void Engine::enqueue(const Overlay &overlay) {
-    // Highest priority first; first-in first-out within a priority.
-    qsizetype index = 0;
+bool Engine::dropOverdue() {
+    return m_queue.removeIf([now = m_clock()](const Overlay &overlay) { return overlay.overdue(now); }) > 0;
+}
+
+void Engine::restart(Overlay &overlay) const {
+    const int expires = overlay.spec.content.card.expires;
+    overlay.remainingMs = overlay.spec.duration > 0 ? overlay.spec.duration * 1000LL : -1;
+    overlay.runningSince = -1;
+    overlay.deadline = expires > 0 ? m_clock() + expires * 1000LL : -1;
+}
+
+void Engine::enqueue(Overlay overlay) {
+    overlay.suspended = false;
+    // Behind the suspended ones; highest priority first, first-in first-out within a priority.
+    qsizetype index = m_queue.size();
+    while (index > 0 && !m_queue.at(index - 1).suspended)
+        --index;
     while (index < m_queue.size() && m_queue.at(index).spec.priority >= overlay.spec.priority)
         ++index;
     m_queue.insert(index, overlay);
+}
+
+bool Engine::preempts(const ShowSpec &spec) const {
+    if (spec.priority <= m_active->spec.priority)
+        return false;
+    if (m_active->presentation != Presentation::Fullscreen)
+        return !(m_active->focused() && m_active->person);
+    if (m_active->person && spec.presentation != Presentation::Fullscreen)
+        return false;
+    const auto suspended = std::count_if(m_queue.cbegin(), m_queue.cend(),
+                                         [](const Overlay &overlay) { return overlay.suspended; });
+    return suspended < kMaxSuspended;
+}
+
+void Engine::replace(Overlay &overlay, const ShowSpec &spec, Origin origin) const {
+    // New content for an overlay a person expanded (a camera whose signed URLs were refreshed) stays
+    // expanded, unless the new content may not be.
+    const bool keepExpanded = overlay.expanded() && spec.expandable;
+    overlay.spec = spec;
+    ++overlay.revision;
+    if (!keepExpanded) {
+        overlay.presentation = spec.presentation;
+        overlay.person = origin == Origin::Person;
+    }
+    restart(overlay);
 }
 
 Outcome Engine::show(const ShowSpec &spec, Origin origin) {
@@ -87,29 +141,21 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
     if (!spec.key.isEmpty()) {
         if (m_active && m_active->key() == spec.key) {
             Overlay replaced = *m_active;
-            // New content for an overlay a person expanded (a camera whose signed URLs were
-            // refreshed) stays expanded, unless the new content may not be.
-            const bool keepExpanded = replaced.expanded() && spec.expandable;
-            replaced.spec = spec;
-            ++replaced.revision;
-            if (!keepExpanded) {
-                replaced.presentation = spec.presentation;
-                replaced.person = origin == Origin::Person;
-            }
-            replaced.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
-            replaced.runningSince = -1;
+            replace(replaced, spec, origin);
             activate(replaced);
             return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
-        for (Overlay &queued : m_queue) {
-            if (queued.key() == spec.key) {
-                queued.spec = spec;
-                ++queued.revision;
-                queued.presentation = spec.presentation;
-                queued.person = origin == Origin::Person;
-                queued.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
-                return ok({{QStringLiteral("overlay_id"), queued.id}});
+        for (qsizetype i = 0; i < m_queue.size(); ++i) {
+            if (m_queue.at(i).key() != spec.key)
+                continue;
+            replace(m_queue[i], spec, origin);
+            const Overlay replaced = m_queue.at(i);
+            // Only what is fullscreen waits in the stack; anything else queues like a new one.
+            if (replaced.suspended && replaced.presentation != Presentation::Fullscreen) {
+                m_queue.removeAt(i);
+                enqueue(replaced);
             }
+            return ok({{QStringLiteral("overlay_id"), replaced.id}});
         }
     }
 
@@ -117,18 +163,18 @@ Outcome Engine::show(const ShowSpec &spec, Origin origin) {
     overlay.spec = spec;
     overlay.presentation = spec.presentation;
     overlay.person = origin == Origin::Person;
-    overlay.remainingMs = spec.duration > 0 ? spec.duration * 1000LL : -1;
+    restart(overlay);
 
     if (!m_active) {
         overlay.id = QStringLiteral("%1-%2").arg(m_idPrefix).arg(++m_counter);
         activate(overlay);
         return ok({{QStringLiteral("overlay_id"), overlay.id}});
     }
-    const bool protectedActive = m_active->focused() && m_active->person;
-    if (spec.priority > m_active->spec.priority && !protectedActive) {
+    if (preempts(spec)) {
         overlay.id = QStringLiteral("%1-%2").arg(m_idPrefix).arg(++m_counter);
         Overlay preempted = *m_active;
         pause(preempted);
+        preempted.suspended = preempted.presentation == Presentation::Fullscreen;
         // Back to the head of the queue with its remaining time. It was accepted before, so it
         // may take the queue past its limit.
         m_queue.prepend(preempted);
@@ -193,6 +239,20 @@ Outcome Engine::minimize(const QString &overlayId) {
     return ok();
 }
 
+Outcome Engine::back(const QString &shown) {
+    const auto it = std::find_if(m_queue.cbegin(), m_queue.cend(),
+                                 [&shown](const Overlay &overlay) { return overlay.id == shown; });
+    if (it == m_queue.cend())
+        return minimize(QString());
+    Overlay overlay = *it;
+    m_queue.erase(it);
+    if (overlay.expanded()) {
+        overlay.presentation = overlay.spec.presentation;
+        enqueue(overlay);
+    }
+    return ok();
+}
+
 Outcome Engine::dismiss(const QString &overlayId, bool all) {
     if (all) {
         m_queue.clear();
@@ -233,23 +293,58 @@ QString Engine::idOfKey(const QString &key) const {
     return {};
 }
 
+const Overlay *Engine::find(const QString &id) const {
+    if (m_active && m_active->id == id)
+        return &*m_active;
+    const auto queued = std::find_if(m_queue.cbegin(), m_queue.cend(),
+                                     [&id](const Overlay &overlay) { return overlay.id == id; });
+    return queued == m_queue.cend() ? nullptr : &*queued;
+}
+
 bool Engine::expire() {
-    if (!m_active || msUntilExpiry() != 0)
-        return false;
+    const bool dropped = dropOverdue();
+    if (msUntilExpiry() != 0)
+        return dropped;
     promoteNext();
     return true;
 }
 
 qint64 Engine::msUntilExpiry() const {
-    if (!m_active || m_active->remainingMs < 0 || m_active->runningSince < 0)
+    if (!m_active)
         return -1;
-    return qMax<qint64>(0, m_active->remainingMs - (m_clock() - m_active->runningSince));
+    const qint64 now = m_clock();
+    qint64 left = -1;
+    if (m_active->remainingMs >= 0 && m_active->runningSince >= 0)
+        left = qMax<qint64>(0, m_active->remainingMs - (now - m_active->runningSince));
+    return sooner(left, untilDeadline(*m_active, now));
+}
+
+qint64 Engine::msUntilNextExpiry() const {
+    qint64 left = msUntilExpiry();
+    for (const Overlay &queued : m_queue)
+        left = sooner(left, untilDeadline(queued, m_clock()));
+    return left;
+}
+
+bool Engine::hasDeadline() const {
+    return (m_active && m_active->deadline >= 0) ||
+           std::any_of(m_queue.begin(), m_queue.end(),
+                       [](const Overlay &queued) { return queued.deadline >= 0; });
 }
 
 qint64 Engine::msLeft() const {
     if (m_active && m_active->runningSince < 0)
-        return m_active->remainingMs;
+        return sooner(m_active->remainingMs, untilDeadline(*m_active, m_clock()));
     return msUntilExpiry();
+}
+
+void Engine::setCounting(bool counting) {
+    if (!m_active)
+        return;
+    if (counting && !m_active->expanded())
+        resume(*m_active);
+    else
+        pause(*m_active);
 }
 
 bool Engine::setLocked(bool locked) {

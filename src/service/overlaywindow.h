@@ -54,6 +54,8 @@ class PresentationModel : public QObject {
 public:
     using QObject::QObject;
     void set(const ShowSpec &spec, Presentation presentation, int motionMs, double scale, double textScale);
+    // The content is gone, and its title with it.
+    void clearTitle();
 
     QString title() const { return m_title; }
     int radius() const { return m_radius; }

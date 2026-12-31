@@ -48,6 +48,7 @@ Item {
             unit: root.unit
             visible: root.shown && root.provider.status === "error"
             text: root.shown ? root.provider.errorText : ""
+            room: root.shown ? (root.provider.sentence ?? null) : null
         }
     }
 }

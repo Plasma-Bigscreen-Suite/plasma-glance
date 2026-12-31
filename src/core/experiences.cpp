@@ -21,7 +21,7 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
     entry.requiredParams = {QStringLiteral("entity")};
     entry.presentations = any;
     entry.needsKeyboard = false;
-    entry.interruption = QStringLiteral("optional_off");
+    entry.interruption = QStringLiteral("optional_on");
     entry.audio = QStringLiteral("muted");
     m_entries.append(entry);
 
@@ -42,10 +42,10 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
     entry.requiredParams = {QStringLiteral("url")};
     entry.presentations = any;
     entry.needsKeyboard = false;
+    entry.interruption = QStringLiteral("optional_on");
     m_entries.append(entry);
 
     entry.id = entry.contentType = QStringLiteral("video");
-    entry.interruption = QStringLiteral("optional_on");
     entry.audio = QStringLiteral("on");
     m_entries.append(entry);
 
@@ -56,7 +56,6 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
     entry.requiredParams = {QStringLiteral("ends_at"), QStringLiteral("duration")};
     entry.presentations = focused;
     entry.needsKeyboard = true;
-    entry.interruption = QStringLiteral("never");
     entry.audio = QStringLiteral("none");
     m_entries.append(entry);
 
@@ -70,7 +69,6 @@ ExperienceRegistry::ExperienceRegistry(bool webEngine) : m_webEngine(webEngine) 
         entry.params = {QStringLiteral("url")};
         entry.presentations = focused;
         entry.needsKeyboard = true;
-        entry.interruption = QStringLiteral("optional_off");
         entry.audio = QStringLiteral("muted");
         m_entries.append(entry);
     }

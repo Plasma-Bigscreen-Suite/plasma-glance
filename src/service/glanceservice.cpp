@@ -10,12 +10,16 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QUuid>
 
 #include <algorithm>
 
 namespace glance {
 
 namespace {
+
+// How often to look at the clock while something has a deadline.
+constexpr qint64 kClockCheckMs = 2000;
 
 QStringList entitiesOf(const Request &request) {
     QStringList entities;
@@ -33,14 +37,22 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     m_expiry.setSingleShot(true);
     m_expiry.setTimerType(Qt::PreciseTimer);
     connect(&m_expiry, &QTimer::timeout, this, [this] {
-        // Not yet expired (the timer fired a little early): changed() sets it again.
-        m_engine.expire();
-        changed(reason::timeout);
+        if (m_engine.expire())
+            changed(reason::timeout);
+        else
+            schedule(); // too early, or only a look at the clock
     });
     m_deps.presenter->setEngine(&m_engine);
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
+    connect(m_deps.presenter, &Presenter::bridgeAnswered, this, [this] {
+        m_engine.setCounting(!m_deps.presenter->waitsForBridge());
+        // A card that was still on screen took keys until now.
+        forgetCard();
+        schedule();
+        announce();
+    });
     connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
-        m_engine.back();
+        m_engine.back(m_deps.presenter->applied().overlayId);
         changed(reason::user);
     });
     connect(m_deps.presenter, &Presenter::contentGaveUp, this, [this](const QString &overlayId) {
@@ -55,6 +67,10 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
         changed(reason::locked);
     });
     m_engine.setLocked(m_deps.lock->locked());
+    m_deps.cards->overlayId = [this] { return m_engine.active() ? m_engine.active()->id : QString(); };
+    m_deps.cards->select = [this](const QString &ref, const std::function<void()> &failed) {
+        select(ref, failed);
+    };
     // An origin that became trusted (in the settings window or the file) is no longer waiting.
     connect(m_deps.settings, &SettingsStore::changed, this, [this] {
         if (m_deps.settings->settings().trustedOrigins.contains(m_pendingOrigin))
@@ -72,10 +88,17 @@ QJsonObject GlanceService::stateJson() const {
     state.insert(QStringLiteral("capabilities"), QJsonArray::fromStringList(commandNames()));
     state.insert(QStringLiteral("experiences"), m_registry.toJson());
     state.insert(QStringLiteral("interruption"), m_deps.presenter->holdsInterruption());
-    // What this build adds within protocol 1: `key` on expand, minimize and dismiss, and the
-    // OverlayEvent signal with `last_dismissed`.
+    const QString sound = m_deps.presenter->sound();
+    state.insert(QStringLiteral("sound"), sound.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(sound));
+    // What this build adds within protocol 1: `key` on expand, minimize and dismiss, the
+    // OverlayEvent signal with `last_dismissed`, taking the sound output before a fullscreen overlay,
+    // with `sound`, and cards in all seven layouts, whose choices go back to Home Assistant.
     state.insert(QStringLiteral("features"),
-                 QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events")});
+                 QJsonArray{QStringLiteral("key_targets"), QStringLiteral("overlay_events"),
+                            QStringLiteral("sound_takeover"), QStringLiteral("cards"),
+                            QStringLiteral("card_select")});
+    state.insert(QStringLiteral("card_schema"), 1);
+    state.insert(QStringLiteral("card_layouts"), QJsonArray::fromStringList(cardLayoutNames()));
     state.insert(QStringLiteral("last_dismissed"), m_lastDismissed);
     return state;
 }
@@ -212,12 +235,43 @@ void GlanceService::forward(const ParseResult &parsed, Reply reply) {
     });
 }
 
+void GlanceService::select(const QString &ref, const std::function<void()> &failed) {
+    const Visible shown = m_deps.presenter->applied();
+    // The time of a card can be over before the timer looked at the clock.
+    if (m_engine.expire())
+        changed(reason::timeout);
+    const auto stillThere = [this, shown] {
+        const Overlay *overlay = m_engine.find(shown.overlayId);
+        return overlay && overlay->revision == shown.revision;
+    };
+    // The card is gone, or stays on screen only until its new content is.
+    if (!stillThere())
+        return;
+    const QJsonObject arguments{{QStringLiteral("overlay_id"), shown.overlayId},
+                                {QStringLiteral("ref"), ref}};
+    const QJsonObject request{
+        {QStringLiteral("request_id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {QStringLiteral("command"), QStringLiteral("select")},
+        {QStringLiteral("arguments"), arguments}};
+    m_deps.bridge->forward(request, [this, shown, stillThere, failed](std::optional<Error> error) {
+        qCInfo(lcService) << "a choice on a card was"
+                          << (error ? errorCodeName(error->code) : QStringLiteral("delivered"));
+        if (error) {
+            failed();
+        } else if (stillThere()) {
+            m_engine.dismiss(shown.overlayId, false);
+            changed(reason::user);
+        }
+    });
+}
+
 void GlanceService::giveUp(quint64 serial) {
     const auto it = std::find_if(m_forwards.begin(), m_forwards.end(),
                                  [serial](const Forward &forward) { return forward.serial == serial; });
     if (it == m_forwards.end())
         return; // Home Assistant answered in time.
     ShowSpec spec;
+    spec.pauseMedia = m_deps.settings->settings().defaultPauseMedia;
     spec.content.type = QStringLiteral("notification");
     spec.content.title = QStringLiteral("Camera unavailable");
     spec.content.message = it->entities.join(QStringLiteral(", "));
@@ -251,6 +305,7 @@ void GlanceService::cameraRefused(const QString &origin) {
         return;
     m_blockedCards.insert(origin, now);
     ShowSpec spec;
+    spec.pauseMedia = m_deps.settings->settings().defaultPauseMedia;
     spec.content.type = QStringLiteral("notification");
     spec.content.title = QStringLiteral("Camera blocked");
     spec.content.message = QStringLiteral("Open Glance Settings to allow %1.").arg(origin);
@@ -313,16 +368,34 @@ void GlanceService::changed(const QString &reason) {
         else
             it = m_refreshes.erase(it);
     }
+    // An overlay's time starts when it is on screen.
+    m_engine.setCounting(!m_deps.presenter->waitsForBridge());
     // State (and StateChanged) go out before a surface that takes the keyboard is mapped, so the
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();
     m_deps.presenter->reconcile();
-    const qint64 left = m_engine.msUntilExpiry();
-    if (left < 0)
-        m_expiry.stop();
-    else
-        m_expiry.start(static_cast<int>(qMin<qint64>(left, 24 * 3600 * 1000)));
+    // Only now: the view of a card takes keys until the presenter took it off.
+    forgetCard();
+    schedule();
     announce();
+}
+
+void GlanceService::forgetCard() {
+    const Overlay *overlay = m_engine.find(m_deps.cards->last.overlayId);
+    if (!overlay || overlay->spec.content.type != QLatin1String("card"))
+        m_deps.cards->last = {};
+}
+
+void GlanceService::schedule() {
+    const qint64 left = m_engine.msUntilNextExpiry();
+    if (left < 0) {
+        m_expiry.stop();
+        return;
+    }
+    // A deadline holds by the clock, also when that was set or the machine slept, and a timer stands
+    // still in a sleep.
+    const qint64 longest = m_engine.hasDeadline() ? kClockCheckMs : 24 * 3600 * 1000LL;
+    m_expiry.start(static_cast<int>(qMin(left, longest)));
 }
 
 void GlanceService::announce() {

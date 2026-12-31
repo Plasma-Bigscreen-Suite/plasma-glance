@@ -1,35 +1,28 @@
-// The quick menu, the timer and the weather card, and camera cards, in the real overlay window
-// (offscreen), at 1280x720 and 1920x1080: the views load without errors, every tile is inside the
-// panel and nothing is clipped, a camera's whole picture is shown, and each is drawn over a
-// stand-in for the programme as the television would show it.
-// The pictures go to $GLANCE_SHOTS_DIR when it is set, else to a temporary folder.
+// The quick menu, the timer and the weather card and camera cards in the real overlay window, at 1280x720
+// and 1920x1080 (shots.h): every tile is inside the panel, nothing is clipped, and a camera's whole
+// picture is shown. And, without pictures: what a screen reader gets from every view of a card.
 #include "bridgeclient.h"
 #include "controlsbackend.h"
 #include "fakebridge.h"
+#include "fakehttpserver.h"
 #include "fakemedia.h"
 #include "fakeplayers.h"
-#include "geometry.h"
-#include "overlaywindow.h"
 #include "providers/cameraprovider.h"
 #include "providers/controlsprovider.h"
 #include "providers/timerprovider.h"
 #include "providers/weatherprovider.h"
 #include "settingsstore.h"
+#include "shots.h"
 
-#include <QDir>
+#include <QAccessible>
+#include <QBuffer>
 #include <QFile>
-#include <QIcon>
 #include <QJsonArray>
-#include <QLinearGradient>
-#include <QPainter>
-#include <QQuickItem>
-#include <QQuickView>
-#include <QTemporaryDir>
-#include <QTest>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
 #include <QVideoFrame>
 #include <QVideoSink>
 
-#include <functional>
 #include <numeric>
 
 using namespace testing;
@@ -67,28 +60,6 @@ QJsonObject bridgeSnapshot() {
             {QStringLiteral("apps"), apps}};
 }
 
-// A stand-in for the programme: an evening sky with hills, so the panel's translucency shows.
-QImage programme(const QSize &screen) {
-    QImage image(screen, QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&image);
-    QLinearGradient sky(0, 0, 0, screen.height());
-    sky.setColorAt(0, QColor(0x2b, 0x4c, 0x7e));
-    sky.setColorAt(0.6, QColor(0xe0, 0x8a, 0x4f));
-    sky.setColorAt(1, QColor(0x3a, 0x2a, 0x3f));
-    painter.fillRect(image.rect(), sky);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0x23, 0x3d, 0x2b));
-    painter.drawEllipse(
-        QRectF(-0.2 * screen.width(), 0.7 * screen.height(), 0.9 * screen.width(), 0.6 * screen.height()));
-    painter.setBrush(QColor(0x1b, 0x30, 0x22));
-    painter.drawEllipse(
-        QRectF(0.4 * screen.width(), 0.65 * screen.height(), 0.9 * screen.width(), 0.7 * screen.height()));
-    painter.setBrush(QColor(0xff, 0xe6, 0xa8));
-    painter.drawEllipse(QPointF(0.75 * screen.width(), 0.35 * screen.height()), 0.05 * screen.height(),
-                        0.05 * screen.height());
-    return image;
-}
-
 // A generated test picture (no camera image): a coloured field with a grid, a circle in the middle
 // and a bright frame along every edge, so a cropped or stretched picture shows at once.
 QImage testPicture(const QSize &size, const QString &label) {
@@ -121,128 +92,66 @@ QImage testPicture(const QSize &size, const QString &label) {
     return image;
 }
 
-// The first item below `item` of class `className`.
-QQuickItem *findItem(QQuickItem *item, const char *className) {
+// All items below `item` that are shown, in order.
+QList<QQuickItem *> shownItems(const QQuickItem *item) {
+    QList<QQuickItem *> shown;
     for (QQuickItem *child : item->childItems()) {
-        if (child->inherits(className))
-            return child;
-        if (QQuickItem *found = findItem(child, className))
-            return found;
+        if (child->isVisible())
+            shown << child << shownItems(child);
     }
-    return nullptr;
+    return shown;
 }
 
-// Every item below `item` that is shown lies inside `bounds` (scene coordinates).
-void checkInside(QQuickItem *item, const QRectF &bounds, const QString &where) {
-    for (QQuickItem *child : item->childItems()) {
-        if (!child->isVisible() || child->width() <= 0 || child->height() <= 0)
+// The name a screen reader gets for `item`; empty where it passes over it.
+QString spokenName(QQuickItem *item) {
+    QAccessibleInterface *reader = QAccessible::queryAccessibleInterface(item);
+    return reader ? reader->text(QAccessible::Name) : QString();
+}
+
+// Every text on the screen is plain text, has a name itself or inside something that has, and is said:
+// as it stands or, for the number of the page, in words. What holds a text and says it is not repeated
+// by the text.
+void checkSpoken(const QList<QQuickItem *> &shown) {
+    QStringList names;
+    for (QQuickItem *item : shown)
+        names.append(spokenName(item));
+    const QString all = names.join(QLatin1Char('\n'));
+    for (QQuickItem *item : shown) {
+        const QString text = item->inherits("QQuickText") ? item->property("text").toString() : QString();
+        if (text.isEmpty())
             continue;
-        const QRectF rect = child->mapRectToScene(QRectF(0, 0, child->width(), child->height()));
-        QVERIFY2(bounds.adjusted(-0.5, -0.5, 0.5, 0.5).contains(rect),
-                 qPrintable(QStringLiteral("%1: %2 %3,%4 %5x%6 outside")
-                                .arg(where, QString::fromLatin1(child->metaObject()->className()))
-                                .arg(rect.x())
-                                .arg(rect.y())
-                                .arg(rect.width())
-                                .arg(rect.height())));
-        checkInside(child, bounds, where);
+        const QByteArray where = text.toUtf8();
+        QVERIFY2(item->property("textFormat").toInt() == Qt::PlainText, where);
+        const QString own = spokenName(item);
+        QStringList around;
+        for (QQuickItem *above = item->parentItem(); above; above = above->parentItem())
+            around.append(spokenName(above));
+        around.removeAll(QString());
+        QVERIFY2(!own.isEmpty() || !around.isEmpty(), "no name: " + where);
+        QVERIFY2(all.contains(text) || (item->objectName() == QLatin1String("page") && !own.isEmpty()),
+                 "not said: " + where);
+        QVERIFY2(own.isEmpty() || !around.join(QLatin1Char('\n')).contains(text), "said twice: " + where);
     }
 }
 
-// Every Text under `item` that is shown fits its box or elides.
-void checkText(QQuickItem *item, const QString &where) {
-    for (QQuickItem *child : item->childItems()) {
-        if (!child->isVisible())
-            continue;
-        if (child->inherits("QQuickText")) {
-            const bool truncated = child->property("truncated").toBool();
-            QVERIFY2(!truncated, qPrintable(where + QStringLiteral(": elided \"") +
-                                            child->property("text").toString() + QLatin1Char('"')));
-        }
-        checkText(child, where);
+// The names of what has the focus.
+QStringList focusedNames(const QList<QQuickItem *> &shown) {
+    QStringList names;
+    for (QQuickItem *item : shown) {
+        QAccessibleInterface *reader = QAccessible::queryAccessibleInterface(item);
+        if (reader && reader->state().focused)
+            names.append(reader->text(QAccessible::Name));
     }
-}
-
-// The view the overlay's loader made for `provider`.
-QQuickItem *viewOf(QQuickItem *item, QObject *provider) {
-    for (QQuickItem *child : item->childItems()) {
-        if (child->property("provider").value<QObject *>() == provider &&
-            child->property("textScale").isValid())
-            return child;
-        if (QQuickItem *found = viewOf(child, provider))
-            return found;
-    }
-    return nullptr;
+    return names;
 }
 
 } // namespace
 
-class ScreenshotsTest : public QObject {
+class ScreenshotsTest : public Shots {
     Q_OBJECT
 
-    QString m_shots;
-    QTemporaryDir m_temp;
-
-    // Shows `provider` as Glance would place it on `screen` and saves the screen as `name`.png.
-    // `check` looks at the view before the window closes. `video`: the picture a VideoOutput shows.
-    // The offscreen software renderer draws no video, so the picture is painted where the view's
-    // own VideoOutput says it shows it (its contentRect): the geometry is the view's, not the test's.
-    void shoot(const QString &name, const QSize &screen, ContentProvider *provider, const ShowSpec &spec,
-               Presentation presentation, const std::function<void(QQuickItem *view)> &check = {},
-               const QImage &video = QImage()) {
-        const QRect rect =
-            rectOf(screen, place(screen, spec, presentation, 0.05, 0, provider->pictureSize()));
-        QuickOverlayWindow window;
-        window.view()->resize(rect.size());
-        provider->setScreen(screen, 0.05);
-        provider->setPresentation(presentation);
-        window.setContent(provider, spec, presentation, 0, 1.0);
-        window.show();
-        QVERIFY(QTest::qWaitForWindowExposed(window.view()));
-        QTest::qWait(300);
-        QVERIFY2(window.errors().isEmpty(), qPrintable(window.errors().join(QLatin1Char('\n'))));
-        QQuickItem *view = viewOf(window.view()->rootObject(), provider);
-        QVERIFY(view);
-        checkInside(view, QRectF(QPointF(0, 0), rect.size()), name);
-        checkText(view, name);
-        if (check)
-            check(view);
-        QImage surface = window.view()->grabWindow();
-        if (!video.isNull()) {
-            QQuickItem *output = findItem(view, "QQuickVideoOutput");
-            QVERIFY(output);
-            const QRectF where = output->mapRectToScene(output->property("contentRect").toRectF());
-            QPainter onSurface(&surface);
-            onSurface.setRenderHint(QPainter::SmoothPixmapTransform);
-            onSurface.drawImage(where, video);
-        }
-        QCOMPARE(surface.size(), rect.size());
-        // Inside the overscan-safe margin.
-        const QRect safe =
-            QRect(QPoint(0, 0), screen)
-                .marginsRemoved(QMargins(qRound(0.05 * screen.width()), qRound(0.05 * screen.height()),
-                                         qRound(0.05 * screen.width()), qRound(0.05 * screen.height())));
-        QVERIFY(presentation == Presentation::Fullscreen && !sidePanel(spec.content) ? true
-                                                                                     : safe.contains(rect));
-        QImage image = programme(screen);
-        QPainter painter(&image);
-        painter.drawImage(rect.topLeft(), surface);
-        painter.end();
-        QVERIFY(image.save(m_shots + QLatin1Char('/') + name + QStringLiteral(".png")));
-        window.clearContent();
-    }
-
 private Q_SLOTS:
-    void initTestCase() {
-        m_shots = qEnvironmentVariable("GLANCE_SHOTS_DIR");
-        if (m_shots.isEmpty())
-            m_shots = m_temp.path();
-        QDir().mkpath(m_shots);
-        // The television's icon theme when it is installed (the offscreen platform has no theme of its
-        // own); without one the views draw discs.
-        QIcon::setThemeSearchPaths(QIcon::themeSearchPaths() << QStringLiteral("/usr/share/icons"));
-        QIcon::setThemeName(QStringLiteral("breeze"));
-    }
+    void initTestCase() { prepare(); }
 
     void quickMenu_data() {
         QTest::addColumn<QSize>("screen");
@@ -411,6 +320,149 @@ private Q_SLOTS:
                     picture);
                 provider.stop();
             }
+        }
+    }
+
+    // `order`: what has the focus, from the first page on with every press of Down.
+    void everyCardViewNamesItsContent_data() {
+        QTest::addColumn<QJsonObject>("content");
+        QTest::addColumn<QStringList>("order");
+        const QString page = QStringLiteral("Tonight. In short");
+        const QString more = QStringLiteral("More");
+        const QJsonObject common{{QStringLiteral("summary"), QStringLiteral("In short")},
+                                 {QStringLiteral("expires"), 60},
+                                 {QStringLiteral("page_size"), 2}};
+        QJsonObject withButton = common;
+        withButton.insert(QStringLiteral("actions"), QJsonArray{cardAction(more)});
+        const auto add = [](const char *name, const char *layout, const QJsonArray &items,
+                            const QJsonObject &extra, const QStringList &order) {
+            QTest::newRow(name) << cardJson(QString::fromLatin1(layout), items, extra) << order;
+        };
+
+        const QStringList paragraphs{QStringLiteral("One"), QStringLiteral("Two"), QStringLiteral("Three")};
+        add("text", "text", textItems(paragraphs), common, {page, page});
+        add("key_value", "key_value", readings(3), common, {page, page});
+        add("key_value, a few rows", "key_value", readings(3), {}, {QStringLiteral("Tonight")});
+        // The second one cannot be chosen.
+        QJsonArray list = films(3);
+        QJsonObject plain = list.at(1).toObject();
+        plain.remove(QStringLiteral("ref"));
+        list[1] = plain;
+        const QStringList chosen{QStringLiteral("Film 1, 1921"), more, QStringLiteral("Film 3, 1923"), more};
+        add("list", "list", list, withButton, chosen);
+        // The first has a picture, the others are tiles of text.
+        QJsonArray tiles = list;
+        QJsonObject pictured = tiles.at(0).toObject();
+        pictured.insert(QStringLiteral("image"), QStringLiteral("<origin>/poster/1"));
+        tiles[0] = pictured;
+        add("poster_grid", "poster_grid", tiles, withButton, chosen);
+        // The server has none at this address: a tile of text as well.
+        pictured.insert(QStringLiteral("image"), QStringLiteral("<origin>/poster/2"));
+        tiles[0] = pictured;
+        add("poster_grid, a picture that fails", "poster_grid", tiles, withButton, chosen);
+        QJsonObject chart = common;
+        chart.insert(QStringLiteral("unit"), QStringLiteral("kg"));
+        add("chart", "chart",
+            bars({{QStringLiteral("A"), 3}, {QStringLiteral("B"), -1.5}, {QStringLiteral("C"), 0}}), chart,
+            {page, page});
+        QJsonObject table = withButton;
+        table.insert(QStringLiteral("columns"),
+                     QJsonArray{QStringLiteral("Left one"), QStringLiteral("Right one")});
+        add("comparison", "comparison",
+            {compared(QStringLiteral("Year"), {QStringLiteral("1922"), QStringLiteral("1927")}),
+             compared(QStringLiteral("Length"), {QStringLiteral("94 min"), QString()}),
+             compared(QStringLiteral("Sound"), {QStringLiteral("no"), QStringLiteral("yes")})},
+            table, {more, more});
+        add("steps", "steps", textItems(paragraphs), common, {page, page});
+        for (const char *state : {"empty", "offline", "error"}) {
+            QJsonObject extra = common;
+            extra.insert(QStringLiteral("state"), QString::fromLatin1(state));
+            add(state, "list", {}, extra, {page});
+        }
+        QJsonObject offline = withButton;
+        offline.insert(QStringLiteral("state"), QStringLiteral("offline"));
+        add("offline, with a button", "list", {}, offline, {more});
+    }
+
+    void everyCardViewNamesItsContent() {
+        QFETCH(QJsonObject, content);
+        QFETCH(QStringList, order);
+        FakeHttpServer server;
+        QImage picture(20, 30, QImage::Format_RGB32);
+        picture.fill(Qt::darkGreen);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        picture.save(&buffer, "PNG");
+        server.route(QStringLiteral("/poster/1"), body(bytes, "image/png"));
+        QTemporaryDir dir;
+        QFile file(dir.path() + QStringLiteral("/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"trusted_origins\": [\"" + server.origin().toUtf8() + "\"]}");
+        file.close();
+        SettingsStore settings(dir.path());
+        QNetworkAccessManager network;
+        ProviderContext context;
+        context.settings = &settings;
+        context.network = &network;
+        context.cards = std::make_shared<CardDesk>();
+        context.cards->select = [](const QString &, const std::function<void()> &failed) { failed(); };
+        const QJsonObject resolved = QJsonDocument::fromJson(QJsonDocument(content).toJson().replace(
+                                                                 "<origin>", server.origin().toUtf8()))
+                                         .object();
+
+        for (const Presentation presentation : {Presentation::Passive, Presentation::Interactive}) {
+            const ShowSpec spec = cardSpec(resolved, presentation, {server.origin()});
+            const auto provider = cardProvider(spec, context);
+            QuickOverlayWindow window;
+            window.view()->engine()->addImageProvider(QStringLiteral("card"),
+                                                      new CardImages(context.cards->pictures));
+            window.view()->resize(960, 900);
+            window.setContent(provider.get(), spec, presentation, 0, 1.0);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(window.view()));
+            const auto shown = [&window] { return shownItems(window.view()->rootObject()); };
+            if (content.value(QStringLiteral("layout")) == QLatin1String("poster_grid")) {
+                const auto pictures = [&shown] {
+                    const QList<QQuickItem *> items = shown();
+                    return std::count_if(items.cbegin(), items.cend(), [](const QQuickItem *item) {
+                        return item->objectName() == QLatin1String("picture");
+                    });
+                };
+                QTRY_COMPARE(server.requested.size(), presentation == Presentation::Passive ? 1 : 2);
+                const bool fails = server.requested.contains(QStringLiteral("/poster/2"));
+                QTRY_COMPARE(server.open(), 0);
+                QTRY_COMPARE(pictures(), fails ? 0 : 1);
+            }
+            checkSpoken(shown());
+            if (QTest::currentTestFailed())
+                return;
+            if (presentation == Presentation::Passive) {
+                QCOMPARE(focusedNames(shown()), QStringList());
+                window.clearContent();
+                continue;
+            }
+            for (const QString &name : std::as_const(order)) {
+                QTRY_COMPARE(focusedNames(shown()), QStringList{name});
+                checkSpoken(shown());
+                if (QTest::currentTestFailed())
+                    return;
+                provider->handleKey(Qt::Key_Down);
+            }
+            // At the end it stays.
+            QCOMPARE(focusedNames(shown()), QStringList{order.last()});
+            // Why nothing came of a choice.
+            if (provider->handleKey(Qt::Key_Return)) {
+                const QString sentence = QStringLiteral("Home Assistant did not answer");
+                QStringList names;
+                const QList<QQuickItem *> items = shown();
+                for (QQuickItem *item : items)
+                    names.append(spokenName(item));
+                QCOMPARE(names.count(sentence), 1);
+                QCOMPARE(focusedNames(shown()), QStringList{order.last()});
+                checkSpoken(shown());
+            }
+            window.clearContent();
         }
     }
 };

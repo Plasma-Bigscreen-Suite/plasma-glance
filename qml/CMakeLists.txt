@@ -25,6 +25,17 @@ qt_add_qml_module(glance_views
         ControlsView.qml
         TimerView.qml
         WeatherView.qml
+        CardPage.qml
+        CardFooter.qml
+        CardTextView.qml
+        CardRowsView.qml
+        CardRow.qml
+        CardLines.qml
+        CardGridView.qml
+        CardTile.qml
+        CardTableView.qml
+        CardTableRow.qml
+        CardChartView.qml
         Settings.qml
         ${_glance_optional_views}
 )
