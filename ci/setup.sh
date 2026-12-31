@@ -1,5 +1,5 @@
 #!/bin/sh
-# ci/setup.sh build|lint|test|kwin|kit ...: run as root inside Fedora (the image ci.yml pins).
+# ci/setup.sh build|lint|test|kwin|kit|ccache ...: run as root inside Fedora (the image ci.yml pins).
 # Installs the packages of the given profiles from Fedora's own archive. "kit" also installs the
 # suite's contract kit into /opt/kit-venv. The release is not built here: see ci/setup-sdk.sh.
 set -eu
@@ -30,6 +30,8 @@ for profile in "$@"; do
             kwin=1
             ;;
         kit) kit=1 ;;
+        # Only for the test levels, whose workflow keeps the cache; never where a release is built.
+        ccache) packages="$packages ccache" ;;
         *) echo "unknown profile: $profile" >&2; exit 2 ;;
     esac
 done

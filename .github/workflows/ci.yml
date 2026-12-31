@@ -36,7 +36,10 @@ jobs:
         XDG_RUNTIME_DIR=/tmp/xdg-runtime
       setup-lint: sh ci/setup.sh build lint
       combine-levels: unit component integration
-      setup-combined: sh ci/setup.sh build test kwin kit
+      setup-combined: sh ci/setup.sh build test kwin kit ccache
+      # What the levels compile, kept between runs: only runs of main save it, and nothing that is
+      # released uses it (`package` and `build` compile everything).
+      compiler-cache: ccache
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
         shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
