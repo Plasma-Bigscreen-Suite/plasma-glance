@@ -22,8 +22,8 @@ TimerFace timerFace(double endsAt, int duration, qint64 nowMs) {
         return {QStringLiteral("Done"), 1.0, true, -1};
     const qint64 seconds = (remaining + 999) / 1000;
     const double total = std::max(1, duration) * 1000.0;
-    return {clockText(seconds), std::clamp(1.0 - remaining / total, 0.0, 1.0), false,
-            remaining - (seconds - 1) * 1000};
+    const double progress = std::clamp(1.0 - remaining / total, 0.0, 1.0);
+    return {clockText(seconds), progress, false, remaining - (seconds - 1) * 1000};
 }
 
 namespace {

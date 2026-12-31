@@ -39,7 +39,7 @@ curl -fsSL https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/late
 `PLASMA_GLANCE_VERSION=v1.2.3` installs that release instead of the latest.
 
 The prebuilt binaries are used when the machine has the same architecture, and Qt and
-LayerShellQt at least as new as the release was built with (KDE neon "user" archive). Otherwise
+LayerShellQt at least as new as the release was built with (Qt 6.12.0, LayerShellQt 6.8.4). Otherwise
 `install.sh` builds the release's source, which needs CMake, a C++20 compiler and the Qt 6.8+
 development packages (Core, Gui, Quick, Qml, DBus, Network, Multimedia) and LayerShellQt.
 
@@ -228,10 +228,13 @@ remote, audio, and the `dashboard` build.
 cmake -S . -B build -DGLANCE_COVERAGE=ON -DGLANCE_WERROR=ON && cmake --build build -j"$(nproc)"
 ctest --test-dir build -L unit|component|integration --output-on-failure
 sh ci/qmllint.sh
-sh ci/package.sh 0.0.0
+sh ci/package.sh 0.0.0          # after ci/setup-sdk.sh, in ubuntu:24.04
+sh ci/verify-package.sh 0.0.0
 ```
 
-See [AGENTS.md](AGENTS.md) for the rules the code follows.
+CI tests in Fedora 45 and builds the release in `ubuntu:24.04` with the Qt SDK; a separate scheduled
+workflow runs the tests and installs the release on KDE neon's own packages. See
+[AGENTS.md](AGENTS.md) for the rules the code follows.
 
 ### Standard settings editor pilot
 

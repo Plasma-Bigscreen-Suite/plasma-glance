@@ -29,12 +29,29 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
 - Every merge to `main` is released and installed unattended on televisions by the nightly update.
   Settings (`~/.config/plasma-glance/settings.json`) and the on-disk layout stay backward
   compatible, and `packaging/install.sh` must always be able to roll back to the previous release.
-- The CI container is pinned by digest and the KDE neon archive key by checksum
-  (`ci/setup.sh`, `ci/neon-archive-keyring.asc`). Both are refreshed by hand: pull
-  `ubuntu:24.04`, take its digest from `docker inspect --format '{{index .RepoDigests 0}}'` and
-  replace it in every workflow; download the key from `https://archive.neon.kde.org/public.key`,
-  compare its fingerprint with the one KDE publishes, and update the file and its `sha256sum` in
-  `ci/setup.sh`.
+- CI and releases do not depend on the KDE neon archive, whose outages would stop every merge and
+  release. Lint (`forbid-hosts` in `ci.yml`) fails when anything but documentation names it. Only
+  `.github/workflows/neon-live.yml` and its `ci/setup-neon.sh` may: twice a week and on demand they
+  run the tests, and install the release, on the televisions' own packages. Nothing waits for that
+  workflow; look at it after a change to the overlay window, the media code or the packaging. It says
+  so when it failed because the archive is down.
+- Lint and the tests run in Fedora 45 with its own Qt, LayerShellQt and KWin (`ci/setup.sh`). The
+  three levels run one after the other in one job, `ci / unit`, on one build. The unit and component
+  tests run side by side: no test may use a fixed port, or a path or bus that another one uses.
+- The test levels compile through ccache, whose cache only runs of `main` save. Nothing that is
+  released may use a cache or another job's files (`workflow-policy` in `ci.yml` checks it). CI must
+  pass without the cache: `.github/workflows/drills.yml` runs it that way every month.
+- The release is built in `ubuntu:24.04`, the base of the televisions' system, with Qt 6.12.0 from
+  the Qt SDK and LayerShellQt 6.8.4 from source (`ci/setup-sdk.sh`): the versions the televisions
+  run. The `elf-floor` steps of `ci.yml` fail a release that needs more than they have. Raise these
+  versions, also in `ci/package.sh` and those steps, only after the televisions have the newer ones;
+  otherwise every update has to be built on the television. Never build release binaries in Fedora:
+  they would need its glibc.
+- Refreshed by hand: the container images' digests (pull the image, take its digest from
+  `docker inspect --format '{{index .RepoDigests 0}}'` and replace it in every workflow), the KDE
+  tags with their commits in `ci/setup-sdk.sh`, and the neon archive key, for the live workflow only
+  (download `https://archive.neon.kde.org/public.key`, compare its fingerprint with the one KDE
+  publishes, and update `ci/neon-archive-keyring.asc` and its `sha256sum` in `ci/setup-neon.sh`).
 
 ## Layout
 
@@ -48,7 +65,8 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   link handler's desktop file.
 - `tests/{unit,component,integration}`, `tests/support` (fakes, `with-kwin.sh`, `StubHome`),
   `tests/fixtures` (pictures, an HLS clip, the installer stubs).
-- `ci`: setup, per-level runs, packaging (`ci/package.sh`), gcovr and tool pins.
+- `ci`: setup, per-level runs, packaging (`ci/package.sh`, `ci/verify-package.sh`),
+  gcovr and tool pins.
 
 ## Commands
 
@@ -57,5 +75,6 @@ cmake -S . -B build -DGLANCE_COVERAGE=ON -DGLANCE_WERROR=ON && cmake --build bui
 ctest --test-dir build -L unit|component|integration --output-on-failure
 sh ci/run-level.sh integration        # what CI runs, with coverage and the contract kit
 sh ci/qmllint.sh
-sh ci/package.sh 0.0.0                # release assets and both install paths
+sh ci/package.sh 0.0.0                # release assets, after ci/setup-sdk.sh
+sh ci/verify-package.sh 0.0.0         # installs them, prebuilt and from source
 ```

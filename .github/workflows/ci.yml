@@ -1,14 +1,27 @@
 # CI on every push and pull request; every push to main that passes CI is released as vX.Y.Z.
 # Keep the job id `report`: the required status check is `report / CI passed`.
-# Every job that builds runs in ubuntu:24.04 (pinned by digest) with the KDE neon "user" archive
-# added by ci/setup.sh: the Qt and LayerShellQt the televisions run.
+# Lint and the tests run in Fedora 45 with its Qt, LayerShellQt and KWin (ci/setup.sh). The release is
+# built in ubuntu:24.04, the base of the televisions' system, with the televisions' Qt version from
+# the Qt SDK and their LayerShellQt version from source (ci/setup-sdk.sh). Both images are pinned by
+# digest. Nothing here may use the KDE neon archive, whose outages would stop every merge and release
+# (forbid-hosts below checks it); a separate scheduled workflow tests on the televisions' own packages.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
+    inputs:
+      drill:
+        description: >-
+          Prove what ordinary runs do not show. cold-cache compiles the test levels from an empty
+          compiler cache and must pass; missing-results lets the component level leave no results,
+          and `report / CI passed` must fail.
+        type: choice
+        options: [none, cold-cache, missing-results]
+        default: none
 
 # Pushes to the default branch share one group and never cancel each other, so releases are made
 # in order; pull requests get a group per ref and cancel older runs.
@@ -19,34 +32,94 @@ concurrency:
 permissions: {}
 
 jobs:
-  # Lint and the three test levels through the shared C++ workflow, in ubuntu:24.04 with the KDE
-  # neon packages from ci/setup.sh: checks `ci / lint`, `ci / unit` and so on.
-  # The cpp.yml reference moves to @latest once shreyasajj/ci releases it, before this merges.
+  # Lint and the three test levels through the shared C++ workflow, in Fedora with the packages from
+  # ci/setup.sh. The levels share one build, so they run one after the other in one job, `ci / unit`,
+  # each with its own home, session and coverage counters; one that fails does not stop the next.
   ci:
     permissions:
       contents: read
     uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
     with:
-      container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      bootstrap: dnf -y -q install git python3 bash
       env: |
         XDG_RUNTIME_DIR=/tmp/xdg-runtime
       setup-lint: sh ci/setup.sh build lint
-      setup: sh ci/setup.sh build test
-      setup-integration: sh ci/setup.sh build test kwin kit
+      combine-levels: unit component integration
+      setup-combined: sh ci/setup.sh build test kwin kit ccache
+      # What the levels compile, kept between runs: only runs of main save it, and nothing that is
+      # released uses it (`package` and `build` compile everything).
+      compiler-cache: ccache
+      cache-key-commands: ${{ inputs.drill == 'cold-cache' && format('echo drill {0}', github.run_id) || '' }}
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
         shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
         qmllint: sh ci/qmllint.sh
+      # The live KDE neon archive, and the files that may use it: nothing else may run them.
+      forbid-hosts: |
+        archive.neon.kde.org
+        .github/workflows/neon-live.yml
+        ci/setup-neon.sh
+      forbid-hosts-allow: |
+        .github/workflows/neon-live.yml
+        ci/setup-neon.sh
+      # No cache and no other job's files in a release, and only main writes caches.
+      workflow-policy: true
       unit: sh ci/run-level.sh unit
-      component: sh ci/run-level.sh component
+      component: ${{ inputs.drill == 'missing-results' && 'true' || 'sh ci/run-level.sh component' }}
       # With the suite's contract kit; a missing compositor fails the layer-shell test here instead
       # of skipping it.
       integration: >-
         CONTRACT_KIT=/opt/kit-venv/bin/bigscreen-contract GLANCE_NO_KWIN_EXIT=1
         sh ci/run-level.sh integration
+      # A test that is missing or skips itself fails its level.
+      expected-unit: |
+        unit_cards
+        unit_command
+        unit_controls
+        unit_engine
+        unit_events
+        unit_experiences
+        unit_geometry
+        unit_mjpeg
+        unit_protocol
+        unit_request
+        unit_settings
+        unit_sourceplan
+        unit_transition
+        unit_update
+        unit_urls
+      expected-component: |
+        component_adapters
+        component_cameraprovider
+        component_camerasprovider
+        component_cardproviders
+        component_controlsbackend
+        component_controlsprovider
+        component_dbusadaptor
+        component_settingscontroller
+        component_settingswindow
+        component_updatetriggers
+        component_getsh
+        component_installer
+        component_updater
+        component_framesources
+        component_glanceservice
+        component_httpfetch
+        component_mediabackend
+        component_overlaywindow
+        component_pictureprovider
+        component_presenter
+        component_screenshots
+        component_videoprovider
+      expected-integration: |
+        integration_flow
+        integration_layershell
+        integration_update_flow
+        test_contract.py
 
-  # Builds the release assets as a release would and installs both of them (prebuilt and from
-  # source) in a throw-away home: proves the install paths on every run.
+  # Builds the release assets exactly as the build job does and installs both of them (prebuilt and
+  # from source) in a throw-away home: proves the install paths on every run.
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -62,15 +135,80 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: KDE neon packages
+      - name: Qt SDK and LayerShellQt
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sh ci/setup.sh build test
-      - name: Package and install
+          sh ci/setup-sdk.sh
+      - name: Package
         run: sh ci/package.sh 0.0.0
+      # What the televisions have: Ubuntu 24.04 with Qt 6.12. The private symbols are those of the
+      # code Qt's QML compiler generates; v0.6.4, built with KDE neon's Qt, needs the same three.
+      - name: ABI floor
+        uses: shreyasajj/ci/actions/elf-floor@c3feab462abd1a868e5fd72dbfcf0f472a03f130 # v1.6.0
+        with:
+          paths: dist/plasma-glance-0.0.0-x86_64.tar.gz
+          glibc: "2.39"
+          glibcxx: "3.4.33"
+          qt: "6.12"
+          forbid-qt-private: "true"
+          allow-qt-private: |
+            _ZN11QQmlPrivate18AOTCompiledContext4markEP7QObjectPN3QV49MarkStackE
+            _ZN11QQmlPrivate18AOTCompiledContext4markERK8QVariantPN3QV49MarkStackE
+            _ZN11QQmlPrivate19AOTLookupValidation23validateLookupSignatureEP10QQmlEnginePN3QV412CompiledData15CompilationUnitERKNS0_6LookupERKSt7variantIJNS0_17PropertySignatureENS0_16EnumKeySignatureENS0_15MethodSignatureEEE
+          allow-needed: |
+            libc.so.6
+            libgcc_s.so.1
+            libm.so.6
+            libstdc++.so.6
+            libLayerShellQtInterface.so.6
+            libQt6Core.so.6
+            libQt6DBus.so.6
+            libQt6Gui.so.6
+            libQt6Multimedia.so.6
+            libQt6Network.so.6
+            libQt6Qml.so.6
+            libQt6Quick.so.6
+      - name: Install
+        run: sh ci/verify-package.sh 0.0.0
+      # Not named release-*: publish attaches every artifact of that name.
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-check
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+  # The same assets on Fedora's own Qt and LayerShellQt. Fedora versions Qt's private symbols
+  # differently, so the prebuilt binaries cannot start there: the installer must notice and build
+  # the release from source.
+  package-fedora:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+    env:
+      XDG_RUNTIME_DIR: /tmp/xdg-runtime
+    permissions:
+      contents: read
+    steps:
+      - name: Tools the checkout needs
+        run: dnf -y -q install git python3 bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fedora packages
+        run: sh ci/setup.sh build test
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-check
+          path: dist
+      - name: Install
+        run: sh ci/verify-package.sh 0.0.0 no-prebuilt
 
   report:
-    needs: [ci, package]
+    needs: [ci, package, package-fedora]
     if: always()
     permissions:
       contents: read
@@ -79,6 +217,8 @@ jobs:
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
+      # A level that leaves no results, or an expected test that was skipped, fails.
+      strict-results: true
 
   version:
     needs: report
@@ -106,15 +246,46 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: KDE neon packages
+      - name: Qt SDK and LayerShellQt
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sh ci/setup.sh build test
+          sh ci/setup-sdk.sh
       # The version exists only in the tag, the build and the source tarball's VERSION file.
       - name: Assets
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: sh ci/package.sh "$VERSION"
+      # What the televisions have: Ubuntu 24.04 with Qt 6.12. The private symbols are those of the
+      # code Qt's QML compiler generates; v0.6.4, built with KDE neon's Qt, needs the same three.
+      - name: ABI floor
+        uses: shreyasajj/ci/actions/elf-floor@c3feab462abd1a868e5fd72dbfcf0f472a03f130 # v1.6.0
+        with:
+          paths: dist/plasma-glance-${{ needs.version.outputs.version }}-x86_64.tar.gz
+          glibc: "2.39"
+          glibcxx: "3.4.33"
+          qt: "6.12"
+          forbid-qt-private: "true"
+          allow-qt-private: |
+            _ZN11QQmlPrivate18AOTCompiledContext4markEP7QObjectPN3QV49MarkStackE
+            _ZN11QQmlPrivate18AOTCompiledContext4markERK8QVariantPN3QV49MarkStackE
+            _ZN11QQmlPrivate19AOTLookupValidation23validateLookupSignatureEP10QQmlEnginePN3QV412CompiledData15CompilationUnitERKNS0_6LookupERKSt7variantIJNS0_17PropertySignatureENS0_16EnumKeySignatureENS0_15MethodSignatureEEE
+          allow-needed: |
+            libc.so.6
+            libgcc_s.so.1
+            libm.so.6
+            libstdc++.so.6
+            libLayerShellQtInterface.so.6
+            libQt6Core.so.6
+            libQt6DBus.so.6
+            libQt6Gui.so.6
+            libQt6Multimedia.so.6
+            libQt6Network.so.6
+            libQt6Qml.so.6
+            libQt6Quick.so.6
+      - name: Install
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: sh ci/verify-package.sh "$VERSION"
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

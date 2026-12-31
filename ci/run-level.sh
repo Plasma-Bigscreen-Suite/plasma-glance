@@ -11,8 +11,12 @@ command -v ninja >/dev/null 2>&1 && generator="-G Ninja"
 cmake -S . -B build $generator -DCMAKE_BUILD_TYPE=Debug -DGLANCE_COVERAGE=ON -DGLANCE_WERROR=ON
 cmake --build build -j"$(nproc)"
 find build -name '*.gcda' -delete
+# The tests mostly wait, and each has its own home and bus, so they run side by side. Not those of
+# the integration level: they start the whole service, a compositor and a video player.
+jobs=$(nproc)
+[ "$level" != integration ] || jobs=1
 status=0
-ctest --test-dir build -L "$level" --output-on-failure \
+ctest --test-dir build -L "$level" -j"$jobs" --no-tests=error --output-on-failure \
       --output-junit "$(realpath "$CI_RESULTS_DIR")/$level.xml" || status=$?
 # The suite's contract kit against the real service, when installed ($CONTRACT_KIT): it starts its
 # own dbus-daemon, a fake bridge and screen saver, and the service with fresh HOME and XDG folders.
