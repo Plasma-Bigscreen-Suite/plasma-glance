@@ -11,7 +11,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
+    inputs:
+      drill:
+        description: >-
+          Prove what ordinary runs do not show. cold-cache compiles the test levels from an empty
+          compiler cache and must pass; missing-results lets the component level leave no results,
+          and `report / CI passed` must fail.
+        type: choice
+        options: [none, cold-cache, missing-results]
+        default: none
 
 # Pushes to the default branch share one group and never cancel each other, so releases are made
 # in order; pull requests get a group per ref and cancel older runs.
@@ -40,6 +50,7 @@ jobs:
       # What the levels compile, kept between runs: only runs of main save it, and nothing that is
       # released uses it (`package` and `build` compile everything).
       compiler-cache: ccache
+      cache-key-commands: ${{ inputs.drill == 'cold-cache' && format('echo drill {0}', github.run_id) || '' }}
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
         shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
@@ -52,8 +63,10 @@ jobs:
       forbid-hosts-allow: |
         .github/workflows/neon-live.yml
         ci/setup-neon.sh
+      # No cache and no other job's files in a release, and only main writes caches.
+      workflow-policy: true
       unit: sh ci/run-level.sh unit
-      component: sh ci/run-level.sh component
+      component: ${{ inputs.drill == 'missing-results' && 'true' || 'sh ci/run-level.sh component' }}
       # With the suite's contract kit; a missing compositor fails the layer-shell test here instead
       # of skipping it.
       integration: >-
