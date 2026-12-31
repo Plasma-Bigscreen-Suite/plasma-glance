@@ -35,7 +35,12 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   run the tests, and install the release, on the televisions' own packages. Nothing waits for that
   workflow; look at it after a change to the overlay window, the media code or the packaging. It says
   so when it failed because the archive is down.
-- Lint and the tests run in Fedora 45 with its own Qt, LayerShellQt and KWin (`ci/setup.sh`).
+- Lint and the tests run in Fedora 45 with its own Qt, LayerShellQt and KWin (`ci/setup.sh`). The
+  three levels run one after the other in one job, `ci / unit`, on one build. The unit and component
+  tests run side by side: no test may use a fixed port, or a path or bus that another one uses.
+- The test levels compile through ccache, whose cache only runs of `main` save. Nothing that is
+  released may use a cache or another job's files (`workflow-policy` in `ci.yml` checks it). CI must
+  pass without the cache: `.github/workflows/drills.yml` runs it that way every month.
 - The release is built in `ubuntu:24.04`, the base of the televisions' system, with Qt 6.12.0 from
   the Qt SDK and LayerShellQt 6.8.4 from source (`ci/setup-sdk.sh`): the versions the televisions
   run. The `elf-floor` steps of `ci.yml` fail a release that needs more than they have. Raise these
