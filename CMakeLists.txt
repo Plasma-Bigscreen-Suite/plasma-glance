@@ -36,7 +36,8 @@ if(GLANCE_WERROR)
 endif()
 add_compile_definitions(QT_NO_CAST_FROM_ASCII QT_NO_KEYWORDS GLANCE_VERSION="${GLANCE_VERSION}")
 if(GLANCE_COVERAGE)
-    add_compile_options(--coverage -O0 -g)
+    # Pictures are decoded on pool threads; without atomic counters gcov can report negative hits.
+    add_compile_options(--coverage -O0 -g -fprofile-update=atomic)
     add_link_options(--coverage)
 endif()
 
