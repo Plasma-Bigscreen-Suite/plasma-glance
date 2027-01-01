@@ -1,0 +1,359 @@
+# An outage drill, once a month and on demand: the jobs every pull request waits for, with KDE neon's
+# servers out of reach. It fails when something they need comes from there again. (neon-live.yml is
+# the other side: the tests on neon's packages.)
+# The jobs are those of ci.yml, written out because ci.yml cannot be called without the permissions
+# of its release jobs: change them together. Nothing waits for this workflow, and its result job is
+# not the required check.
+name: KDE neon outage drill
+
+on:
+  schedule:
+    - cron: "20 3 7 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: neon-outage
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Lint and the three test levels through the shared C++ workflow, in Fedora with the packages from
+  # ci/setup.sh. The levels share one build, so they run one after the other in one job, `ci / unit`,
+  # each with its own home, session and coverage counters; one that fails does not stop the next.
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: &hosts |
+        archive.neon.kde.org
+        origin.archive.neon.kde.org
+        files.kde.org
+      container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      bootstrap: dnf -y -q install git python3 bash
+      env: |
+        XDG_RUNTIME_DIR=/tmp/xdg-runtime
+      setup-lint: sh ci/setup.sh build lint
+      combine-levels: unit component integration
+      setup-combined: sh ci/setup.sh build test kwin kit ccache
+      # What the levels compile, kept between runs: only runs of main save it, and nothing that is
+      # released uses it (`package` and `build` compile everything).
+      compiler-cache: ccache
+      lint: |
+        clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
+        shellcheck: shellcheck ci/*.sh tests/support/*.sh tests/platforms/*.sh packaging/*.sh tests/fixtures/*.sh tests/fixtures/stubs/*
+        qmllint: sh ci/qmllint.sh
+      # The live KDE neon archive, and the files that may use it: nothing else may run them.
+      forbid-hosts: |
+        archive.neon.kde.org
+        .github/workflows/neon-live.yml
+        ci/setup-neon.sh
+      forbid-hosts-allow: |
+        .github/workflows/neon-outage.yml
+        .github/workflows/neon-live.yml
+        ci/setup-neon.sh
+      # No cache and no other job's files in a release, and only main writes caches.
+      workflow-policy: true
+      unit: sh ci/run-level.sh unit
+      component: sh ci/run-level.sh component
+      # With the suite's contract kit; a missing compositor fails the layer-shell test here instead
+      # of skipping it.
+      integration: >-
+        CONTRACT_KIT=/opt/kit-venv/bin/bigscreen-contract GLANCE_NO_KWIN_EXIT=1
+        sh ci/run-level.sh integration
+      # A test that is missing or skips itself fails its level.
+      expected-unit: |
+        unit_buildrecord
+        unit_cards
+        unit_command
+        unit_controls
+        unit_engine
+        unit_events
+        unit_experiences
+        unit_geometry
+        unit_mjpeg
+        unit_protocol
+        unit_request
+        unit_settings
+        unit_sourceplan
+        unit_suiteservice
+        unit_transition
+        unit_update
+        unit_urls
+      expected-component: |
+        component_adapters
+        component_cameraprovider
+        component_camerasprovider
+        component_cardproviders
+        component_controlsbackend
+        component_controlsprovider
+        component_dbusadaptor
+        component_settingscontroller
+        component_settingswindow
+        component_updatetriggers
+        component_getsh
+        component_installer
+        component_updater
+        component_framesources
+        component_glanceservice
+        component_httpfetch
+        component_mediabackend
+        component_overlaywindow
+        component_pictureprovider
+        component_presenter
+        component_screenshots
+        component_videoprovider
+        test_fits
+        test_portable_install
+        test_systemd_unchanged
+      expected-integration: |
+        integration_flow
+        integration_layershell
+        integration_update_flow
+        test_contract.py
+
+  # Builds the release assets exactly as the build job does and installs both of them (prebuilt and
+  # from source) in a throw-away home: proves the install paths on every run.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+    env:
+      XDG_RUNTIME_DIR: /tmp/xdg-runtime
+    permissions:
+      contents: read
+    steps:
+      - name: Blackhole hosts
+        uses: shreyasajj/ci/actions/blackhole-hosts@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        with:
+          hosts: *hosts
+      - name: Tools the checkout needs
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Qt SDK and LayerShellQt
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh ci/setup-sdk.sh
+      - name: Package
+        run: sh ci/package.sh 0.0.0
+      # What the televisions have: Ubuntu 24.04 with Qt 6.12. The private symbols are those of the
+      # code Qt's QML compiler generates; v0.6.4, built with KDE neon's Qt, needs the same three.
+      - name: ABI floor
+        uses: shreyasajj/ci/actions/elf-floor@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        with:
+          paths: dist/plasma-glance-0.0.0-x86_64.tar.gz
+          glibc: "2.39"
+          glibcxx: "3.4.33"
+          qt: "6.12"
+          forbid-qt-private: "true"
+          allow-qt-private: |
+            _ZN11QQmlPrivate18AOTCompiledContext4markEP7QObjectPN3QV49MarkStackE
+            _ZN11QQmlPrivate18AOTCompiledContext4markERK8QVariantPN3QV49MarkStackE
+            _ZN11QQmlPrivate19AOTLookupValidation23validateLookupSignatureEP10QQmlEnginePN3QV412CompiledData15CompilationUnitERKNS0_6LookupERKSt7variantIJNS0_17PropertySignatureENS0_16EnumKeySignatureENS0_15MethodSignatureEEE
+          allow-needed: |
+            libc.so.6
+            libgcc_s.so.1
+            libm.so.6
+            libstdc++.so.6
+            libLayerShellQtInterface.so.6
+            libQt6Core.so.6
+            libQt6DBus.so.6
+            libQt6Gui.so.6
+            libQt6Multimedia.so.6
+            libQt6Network.so.6
+            libQt6Qml.so.6
+            libQt6Quick.so.6
+      - name: Install
+        run: sh ci/verify-package.sh 0.0.0
+      # Not named release-*: publish attaches every artifact of that name.
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-check
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+  # The same assets on Fedora's own Qt and LayerShellQt. Fedora versions Qt's private symbols
+  # differently, so the prebuilt binaries cannot start there: the installer must notice and build
+  # the release from source.
+  package-fedora:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+    env:
+      XDG_RUNTIME_DIR: /tmp/xdg-runtime
+    permissions:
+      contents: read
+    steps:
+      - name: Blackhole hosts
+        uses: shreyasajj/ci/actions/blackhole-hosts@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        with:
+          hosts: *hosts
+      - name: Tools the checkout needs
+        run: dnf -y -q install git python3 bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fedora packages
+        run: sh ci/setup.sh build test
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-check
+          path: dist
+      - name: Install
+        run: sh ci/verify-package.sh 0.0.0 no-prebuilt
+
+  # The release files of `package` through a whole life on other systems, with real programs under a
+  # real compositor (tests/platforms): installation, the same again, status, a new login, an update that
+  # waits while something is shown, one that fails and is undone, uninstallation. Each runs in an image
+  # of its own, pinned by digest there. Fedora has systemd, and a Qt the released service cannot use.
+  fedora:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: *hosts
+      name: fedora
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh fedora "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        fedora_log_in
+        fedora_static_check
+        fedora_named_packages
+        fedora_existing_television
+        fedora_existing_television_goes_back
+        fedora_existing_television_builds
+        fedora_existing_television_ends
+        fedora_install
+        fedora_install_again
+        fedora_status
+        fedora_relogin
+        fedora_busy_upgrade
+        fedora_upgrade
+        fedora_failed_upgrade
+        fedora_crashing_upgrade
+        fedora_uninstall
+
+  # The nearest to a television: its Ubuntu, systemd, Qt and LayerShellQt. It begins, as Fedora's, with
+  # the last published release, which updates itself to this one and is gone back to.
+  ubuntu:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: *hosts
+      name: ubuntu
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh ubuntu "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        ubuntu_log_in
+        ubuntu_static_check
+        ubuntu_existing_television
+        ubuntu_existing_television_goes_back
+        ubuntu_existing_television_ends
+        ubuntu_install
+        ubuntu_install_again
+        ubuntu_status
+        ubuntu_relogin
+        ubuntu_busy_upgrade
+        ubuntu_upgrade
+        ubuntu_failed_upgrade
+        ubuntu_crashing_upgrade
+        ubuntu_uninstall
+
+  # Ubuntu 24.04 with its own Qt, which is too old even to build for: it says so and changes nothing.
+  ubuntu-stock:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: *hosts
+      name: stock
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh stock "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 20
+      expected-integration: |
+        stock_named_packages
+        stock_too_old
+
+  # musl and busybox, no systemd: the prebuilt programs must be passed over and the source built.
+  alpine:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: *hosts
+      name: alpine
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh alpine "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 75
+      expected-integration: |
+        alpine_log_in
+        alpine_static_check
+        alpine_named_packages
+        alpine_scripts_tests
+        alpine_install_alone
+        alpine_uninstall_alone
+        alpine_install
+        alpine_install_again
+        alpine_status
+        alpine_relogin
+        alpine_busy_upgrade
+        alpine_upgrade
+        alpine_failed_upgrade
+        alpine_crashing_upgrade
+        alpine_uninstall
+
+  # A system nobody described: its os-release is nonsense, it has no package manager, no systemd and not
+  # all of Qt Multimedia.
+  unknown-distribution:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      blackhole-hosts: *hosts
+      name: unknown
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh unknown "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        unknown_log_in
+        unknown_static_check
+        unknown_nothing_to_build_with
+        unknown_install_alone
+        unknown_uninstall_alone
+        unknown_install
+        unknown_install_again
+        unknown_status
+        unknown_relogin
+        unknown_busy_upgrade
+        unknown_upgrade
+        unknown_failed_upgrade
+        unknown_crashing_upgrade
+        unknown_uninstall
+
+  result:
+    needs: [ci, package, package-fedora, fedora, ubuntu, ubuntu-stock, alpine, unknown-distribution]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100
+      strict-results: true
