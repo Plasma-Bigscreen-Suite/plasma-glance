@@ -116,6 +116,7 @@ jobs:
         component_screenshots
         component_videoprovider
         test_fits
+        test_outage_drill
         test_portable_install
         test_systemd_unchanged
       expected-integration: |

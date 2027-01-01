@@ -1,9 +1,10 @@
 # An outage drill, once a month and on demand: the jobs every pull request waits for, with KDE neon's
 # servers out of reach. It fails when something they need comes from there again. (neon-live.yml is
 # the other side: the tests on neon's packages.)
-# The jobs are those of ci.yml, written out because ci.yml cannot be called without the permissions
-# of its release jobs: change them together. Nothing waits for this workflow, and its result job is
-# not the required check.
+# The jobs are ci.yml's, with no cache that could stand in for a download
+# (tests/portable/test_outage_drill.py keeps them the same). They are not a call of ci.yml, which
+# would need this run to grant its release job `contents: write`. The report has another job id, so
+# that a drill on a branch cannot answer for the required check of its pull request.
 name: KDE neon outage drill
 
 on:
@@ -37,9 +38,6 @@ jobs:
       setup-lint: sh ci/setup.sh build lint
       combine-levels: unit component integration
       setup-combined: sh ci/setup.sh build test kwin kit ccache
-      # What the levels compile, kept between runs: only runs of main save it, and nothing that is
-      # released uses it (`package` and `build` compile everything).
-      compiler-cache: ccache
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
         shellcheck: shellcheck ci/*.sh tests/support/*.sh tests/platforms/*.sh packaging/*.sh tests/fixtures/*.sh tests/fixtures/stubs/*
@@ -50,8 +48,8 @@ jobs:
         .github/workflows/neon-live.yml
         ci/setup-neon.sh
       forbid-hosts-allow: |
-        .github/workflows/neon-outage.yml
         .github/workflows/neon-live.yml
+        .github/workflows/neon-outage.yml
         ci/setup-neon.sh
       # No cache and no other job's files in a release, and only main writes caches.
       workflow-policy: true
@@ -105,6 +103,7 @@ jobs:
         component_screenshots
         component_videoprovider
         test_fits
+        test_outage_drill
         test_portable_install
         test_systemd_unchanged
       expected-integration: |
@@ -346,7 +345,7 @@ jobs:
         unknown_crashing_upgrade
         unknown_uninstall
 
-  result:
+  drill-report:
     needs: [ci, package, package-fedora, fedora, ubuntu, ubuntu-stock, alpine, unknown-distribution]
     if: always()
     permissions:
