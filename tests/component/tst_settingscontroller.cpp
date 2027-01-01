@@ -14,6 +14,7 @@
 #include <QGuiApplication>
 #include <QInputMethod>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 using namespace testing;
@@ -785,6 +786,34 @@ private Q_SLOTS:
         f.systemd.refuse = {QStringLiteral("StartUnit")};
         f.press(Qt::Key_Return);
         QTRY_COMPARE(f.model->message(), QStringLiteral("systemd refused the update"));
+    }
+
+    void nightlyUpdateByTheSuite() {
+        // Where the suite runs the timer, it is the suite that is asked, and named.
+        Fixture f;
+        QTemporaryDir data;
+        const QByteArray home = qgetenv("HOME");
+        const auto restore = qScopeGuard([home] { qputenv("HOME", home); });
+        qputenv("HOME", data.path().toUtf8());
+        QVERIFY(writeFile(data.path() + QStringLiteral("/services.json"), "{}"));
+        QVERIFY(writeFile(data.path() + QStringLiteral("/.local/bin/bigscreen-suite"),
+                          "#!/bin/sh\n[ \"$2\" = status ] || exit 1\n"
+                          "echo '{\"load\": \"loaded\", \"enabled\": true}'\n",
+                          true));
+        UpdateTimer updates(QDBusConnection::sessionBus(), 2000, data.path(), QStringLiteral("0.1.0"));
+        SettingsController model(*f.harness.settings, *f.harness.service, *f.harness.bridge, updates);
+        for (int section = 0; section < Updates; ++section)
+            model.key(Qt::Key_Down, false);
+        QCOMPARE(model.rows().at(0).toMap().value(QStringLiteral("hint")).toString(),
+                 QStringLiteral("bigscreen-suite has not said yet whether the update timer is on"));
+        QTRY_COMPARE(updates.state(), UpdateTimer::State::On);
+        model.key(Qt::Key_Return, false);
+        model.key(Qt::Key_Return, false);
+        QTRY_COMPARE(model.message(), QStringLiteral("bigscreen-suite refused the change"));
+        model.key(Qt::Key_Down, false);
+        model.key(Qt::Key_Return, false);
+        QTRY_COMPARE(model.message(), QStringLiteral("bigscreen-suite refused the update"));
+        QCOMPARE(f.systemd.calls.size(), 1);
     }
 
     void updatesCard() {

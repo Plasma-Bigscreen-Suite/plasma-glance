@@ -23,6 +23,7 @@ struct Call {
     QString program;
     QStringList arguments;
     QString pinned;
+    QString report;
 };
 
 } // namespace
@@ -39,16 +40,25 @@ private:
     int getExit = 0;
     // The installer writes failed-version, as install.sh does when it rolls back.
     bool rollBack = false;
+    // What the installer writes into PLASMA_GLANCE_REPORT, and into the release it built here.
+    QByteArray reported;
+    QByteArray builtHere;
     FILE *out = nullptr;
     FILE *err = nullptr;
 
     ProcessRunner fake() {
         return [this](const QString &program, const QStringList &arguments, const QProcessEnvironment &env) {
-            calls.append({program, arguments, env.value(QStringLiteral("PLASMA_GLANCE_VERSION"))});
+            calls.append({program, arguments, env.value(QStringLiteral("PLASMA_GLANCE_VERSION")),
+                          env.value(QStringLiteral("PLASMA_GLANCE_REPORT"))});
             if (program == QLatin1String("curl"))
                 return ProcessResult{curlExit, latest};
             if (rollBack)
                 writeFile(dir.path() + QStringLiteral("/failed-version"), "0.2.0\n");
+            if (!reported.isEmpty())
+                writeFile(calls.last().report, reported);
+            if (!builtHere.isEmpty())
+                writeFile(dir.path() + QStringLiteral("/releases/0.2.0/share/plasma-glance/BUILT_HERE"),
+                          builtHere);
             return ProcessResult{getExit, QStringLiteral("installer output\n")};
         };
     }
@@ -82,6 +92,8 @@ private Q_SLOTS:
         curlExit = 0;
         getExit = 0;
         rollBack = false;
+        reported.clear();
+        builtHere.clear();
         out = std::tmpfile();
         err = std::tmpfile();
         writeFile(dir.path() + QStringLiteral("/get.sh"), "true\n");
@@ -186,6 +198,42 @@ private Q_SLOTS:
         writeFile(dir.path() + QStringLiteral("/get.sh"), "true\n");
         QCOMPARE(update(), 1);
         QCOMPARE(record().result, QStringLiteral("The update to v0.2.0 failed"));
+    }
+
+    void recordsWhyAReleaseCannotBeInstalled() {
+        getExit = 1;
+        reported = "the released programs cannot be used (no), and cmake is needed\n";
+        QCOMPARE(update(), 1);
+        const QString why = QStringLiteral("v0.2.0 cannot be installed here: the released programs cannot be "
+                                           "used (no), and cmake is needed");
+        QCOMPARE(record().result, why);
+        QVERIFY(contents(err).contains(why + QStringLiteral("; nothing was switched")));
+        QVERIFY(!contents(err).contains(QStringLiteral("failed")));
+        // The file is this run's own, and gone after it.
+        QVERIFY(!calls.last().report.isEmpty());
+        QVERIFY(!QFile::exists(calls.last().report));
+        // A staged release that no longer fits says so too.
+        stage(QStringLiteral("v0.2.0"));
+        reported = "they do not fit this system: x\n";
+        QCOMPARE(update(), 1);
+        QCOMPARE(record().result,
+                 QStringLiteral("v0.2.0 cannot be installed here: they do not fit this system: x"));
+    }
+
+    void recordsWhatASuccessLeavesOpen() {
+        reported = "; it starts at the next login\n";
+        QCOMPARE(update(), 0);
+        QCOMPARE(record().result, QStringLiteral("Updated to v0.2.0; it starts at the next login"));
+        reported.clear();
+        builtHere = "they do not fit this system: x\n";
+        QCOMPARE(update(), 0);
+        QCOMPARE(record().result, QStringLiteral("Updated to v0.2.0; built here, because the released "
+                                                 "programs cannot be used (they do not fit this system: x)"));
+        getExit = 75;
+        QFile::remove(dir.path() + QStringLiteral("/update-state.json"));
+        QCOMPARE(update(), 75);
+        QCOMPARE(record().result, QStringLiteral("Found v0.2.0, staged; built here, because the released "
+                                                 "programs cannot be used (they do not fit this system: x)"));
     }
 
     void switchesToTheStagedReleaseWithoutTheNetwork() {

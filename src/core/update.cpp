@@ -73,7 +73,7 @@ QByteArray updateRecordToJson(const UpdateRecord &record) {
 UpdateRecord parseUpdateRecord(const QByteArray &json) {
     const QJsonObject object = QJsonDocument::fromJson(json).object();
     const auto text = [&object](const char *key) {
-        return object.value(QLatin1String(key)).toString().left(200);
+        return object.value(QLatin1String(key)).toString().left(1000);
     };
     UpdateRecord record;
     record.checked = text("checked");

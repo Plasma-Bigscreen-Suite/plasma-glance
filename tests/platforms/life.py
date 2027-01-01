@@ -1,0 +1,643 @@
+"""One installation from its first day to its last, on the system it runs on: run.sh prepares it.
+
+    life.py PLATFORM RELEASES RESULT.xml
+
+The steps build on each other, so after one that fails the rest are not run, and count as failed.
+Releases come from a server on this machine, over https: the suite and Glance's updater take nothing
+less. Standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+NAME = "plasma-glance"
+SERVICE, UPDATE, TIMER = f"{NAME}.service", f"{NAME}-update.service", f"{NAME}-update.timer"
+PATHS = "/Plasma-Bigscreen-Suite/plasma-glance/releases"
+SDK = Path("/opt/qt/6.12.0/gcc_64")  # the system's Qt where ci/setup-sdk.sh made it that
+SETTINGS = {"settings.json": '{"corner_radius": 7, "colour": "kept"}\n'}
+FIRST = Path("/opt/first")  # what run.sh did before the tools to build with were there
+LONG = 1500  # seconds: a build from source on a busy machine
+
+
+def until(what, seconds: float = 40) -> bool:
+    end = time.monotonic() + seconds
+    while not what():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def certificate(folder: Path) -> tuple[Path, Path]:
+    """(the CA to trust, the server's certificate and key), made for this run."""
+    ca, server = folder / "ca.pem", folder / "server.pem"
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+    (folder / "ext").write_text(
+        "subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n"
+        "keyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+    )
+    for argv in (
+        ["req", "-x509", *ec, "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=test CA",
+         "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"],
+        ["req", *ec, "-keyout", "key", "-out", "csr", "-subj", "/CN=127.0.0.1"],
+        ["x509", "-req", "-in", "csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "cert",
+         "-days", "2", "-extfile", "ext"],
+    ):
+        subprocess.run(["openssl", *argv], cwd=folder, check=True, capture_output=True)
+    server.write_text((folder / "cert").read_text() + (folder / "key").read_text())
+    return ca, server
+
+
+class Releases:
+    """GitHub's three addresses: latest (a redirect), tag/<tag> and download/<tag>/<file>."""
+
+    def __init__(self, folder: Path, work: Path) -> None:
+        self.latest = ""
+        self.requests: list[str] = []
+        self.ca, server = certificate(work)
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                if self.command == "GET":
+                    outer.requests.append(self.path)
+                word = self.path.removeprefix(PATHS + "/").split("/")
+                file = folder / word[1].removeprefix("v") / word[2] if len(word) == 3 else None
+                known = re.fullmatch(r"[A-Za-z0-9._/-]+", self.path) and ".." not in self.path
+                body = b""
+                if not known or not self.path.startswith(PATHS + "/"):
+                    self.send_response(404)
+                elif word == ["latest"] and outer.latest:
+                    self.send_response(302)
+                    self.send_header("Location", f"{PATHS}/tag/v{outer.latest}")
+                elif word[0] == "tag" and len(word) == 2:
+                    self.send_response(200)
+                elif word[0] == "download" and file and file.is_file():
+                    self.send_response(200)
+                    body = file.read_bytes()
+                else:
+                    self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+
+            do_HEAD = do_GET
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(server)
+        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+
+class Life:
+    def __init__(self, platform: str, releases: Path) -> None:
+        self.platform, self.releases = platform, releases
+        self.systemd = platform in ("fedora", "ubuntu")
+        # Where the released programs cannot run, every installation of them is a build.
+        self.builds = platform in ("fedora", "alpine")
+        self.home = Path(os.environ["HOME"])
+        self.data = self.home / f".local/share/{NAME}"
+        self.config = self.home / f".config/{NAME}"
+        self.command = self.home / f".local/bin/{NAME}"
+        self.suite_command = self.home / ".local/bin/bigscreen-suite"
+        self.units = self.home / ".config/systemd/user"
+        self.activation = self.home / ".local/share/dbus-1/services/org.bigscreen.Glance.service"
+        self.work = Path(tempfile.mkdtemp())
+        if platform == "stock":
+            return  # only what run.sh did there is looked at
+        self.server = Releases(releases, self.work)
+        address = f"https://127.0.0.1:{self.server.httpd.server_address[1]}"
+        kept = ("HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+        self.env = {name: os.environ[name] for name in kept} | {
+            "PATH": f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin" + (f":{SDK}/bin" if SDK.exists() else ""),
+            "LANG": "C.UTF-8",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "QT_QUICK_BACKEND": "software",  # without a graphics card
+            "PLASMA_GLANCE_RELEASES": address + PATHS,
+            "BIGSCREEN_SUITE_GITHUB": address,
+            "CURL_CA_BUNDLE": str(self.server.ca),
+            "SSL_CERT_FILE": str(self.server.ca),
+        }
+
+    # What the steps are made of ---------------------------------------------------------------
+
+    def run(self, *argv, code: int | None = 0, **extra: str) -> str:
+        done = subprocess.run([str(a) for a in argv], env={**self.env, **extra}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=LONG)
+        print(f"$ {' '.join(map(str, argv))}\n{done.stdout}[{done.returncode}]", flush=True)
+        assert code is None or done.returncode == code, f"exit status {done.returncode}, not {code}:\n{done.stdout[-3000:]}"
+        return done.stdout
+
+    def get(self, *arguments: str, code: int = 0, **extra: str) -> str:
+        """The one-line installation of the latest release."""
+        script = self.releases / self.server.latest / "get.sh"
+        return self.run("sh", script, *arguments, code=code, **extra)
+
+    def log_in(self) -> None:
+        screen = ["kwin_wayland", "--virtual", "--socket", "wayland-0", "--width", "1280", "--height", "720"]
+        painted = {"KWIN_COMPOSE": "Q"}  # without a graphics card
+        if self.systemd:
+            # The nightly update, too, may only see this server.
+            names = ("WAYLAND_DISPLAY", "PLASMA_GLANCE_RELEASES", "CURL_CA_BUNDLE", "QT_QUICK_BACKEND")
+            self.run("systemctl", "--user", "set-environment", *(f"{name}={self.env[name]}" for name in names))
+            self.run("systemd-run", "--user", "--unit", "screen", "--setenv", "KWIN_COMPOSE=Q", *screen)
+            # A session as Plasma's: what is wanted by graphical-session.target starts and ends with it.
+            self.units.mkdir(parents=True, exist_ok=True)
+            (self.units / "tv-session.target").write_text(
+                "[Unit]\nBindsTo=graphical-session.target\nBefore=graphical-session.target\n")
+            self.run("systemctl", "--user", "daemon-reload")
+            self.run("systemctl", "--user", "start", "tv-session.target")
+        else:
+            with (self.work / "kwin.log").open("a") as log:
+                self.screen = subprocess.Popen(screen, env=self.env | painted, stdout=log, stderr=log)
+        if not until(self.display().exists):
+            log = self.work / "kwin.log"
+            raise AssertionError("no compositor: " + (log.read_text()[-2000:] if log.exists() else ""))
+
+    def display(self) -> Path:
+        return Path(self.env["XDG_RUNTIME_DIR"]) / "wayland-0"
+
+    def current(self) -> str:
+        link = self.data / "current"
+        return link.readlink().name if link.is_symlink() else ""
+
+    def answers(self, version: str) -> bool:
+        done = subprocess.run([self.command, "state"], env=self.env, capture_output=True, text=True, timeout=60)
+        return re.search(rf'"version":\s*"{re.escape(version)}"', done.stdout) is not None
+
+    def service(self, *arguments: str, code: int | None = 0) -> str:
+        return self.run(self.suite_command, "service", *arguments, code=code)
+
+    def runs(self, version: str) -> None:
+        """`version` is what is installed, and its service is up and says so over D-Bus."""
+        assert self.current() == version, f"{self.current()} is installed, not {version}"
+        assert self.run(self.command, "--version").strip() == f"{NAME} {version}"
+        assert until(lambda: self.answers(version)), f"the service of {version} does not answer"
+        if self.systemd:
+            self.run("systemctl", "--user", "is-active", SERVICE)
+        else:
+            self.service("status", SERVICE)
+            self.no_units()
+            assert self.screen.poll() is None, "the compositor ended"
+
+    def no_units(self) -> None:
+        assert not list(self.units.glob(f"{NAME}*")) and not self.activation.exists()
+
+    def updates_on(self) -> bool:
+        if self.systemd:
+            return self.run("systemctl", "--user", "is-enabled", TIMER, code=None).strip() == "enabled"
+        return json.loads(self.service("status", TIMER, "--json", code=None))["enabled"]
+
+    def no_nightly_update(self) -> None:
+        """It is on after an installation; off again here, so that updates come when a step wants them."""
+        assert self.updates_on()
+        if self.systemd:
+            self.run("systemctl", "--user", "disable", "--now", TIMER)
+            assert until(lambda: self.run("systemctl", "--user", "is-active", UPDATE, code=None).strip() == "inactive")
+        else:
+            self.service("auto-update", TIMER, "off")
+        assert not self.updates_on()
+
+    def updated(self, version: str) -> None:
+        """Installed by its updater. With systemd that turns the timer on, as it always did; the suite's
+        is left alone."""
+        self.runs(version)
+        if self.systemd:
+            self.no_nightly_update()
+        assert not self.updates_on()
+        self.settings_are_untouched()
+
+    def settings_are_untouched(self) -> None:
+        for name, content in SETTINGS.items():
+            path = self.config / name
+            assert path.read_text() == content, f"{name} was changed"
+            assert path.stat().st_mode & 0o777 == 0o600, f"{name} is readable by others"
+
+    def system_files(self) -> dict[str, bytes]:
+        """What an installation leaves outside its own folder."""
+        entries = sorted((self.home / ".local/share/applications").glob(f"{NAME}*.desktop"))
+        files = [*sorted(self.units.glob(f"{NAME}*")), self.activation, *entries]
+        return {str(path.relative_to(self.home)): path.read_bytes() for path in files if path.exists()}
+
+    def invocations(self) -> dict[str, str]:
+        """Every start of every unit of the user has an id of its own."""
+        listed = self.run("systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", "--full")
+        found = {}
+        for unit in (line.split()[0] for line in listed.splitlines() if line.strip()):
+            shown = subprocess.run(["systemctl", "--user", "show", "-P", "InvocationID", "--", unit],
+                                   env=self.env, capture_output=True, text=True)
+            found[unit] = shown.stdout.strip()
+        return found
+
+    def update(self, code: int) -> str:
+        """What happens at night: the unit on systemd, elsewhere the program the job runs."""
+        if not self.systemd:
+            return self.run(self.command, "update", code=code)
+        self.run("systemctl", "--user", "reset-failed", UPDATE, code=None)  # more often than once a night
+        self.run("systemctl", "--user", "start", UPDATE, code=None)
+        result = self.run("systemctl", "--user", "show", "-P", "ExecMainStatus", UPDATE).strip()
+        said = self.run("journalctl", "--user", "--no-pager", "-o", "cat", "-n", "60", "-u", UPDATE, code=None)
+        self.run("systemctl", "--user", "stop", UPDATE)  # a failed one would try again in five minutes
+        assert result == str(code), f"the update ended with {result}, not {code}"
+        return said
+
+    def record(self) -> str:
+        return json.loads((self.data / "update-state.json").read_text())["result"]
+
+    def process(self) -> str:
+        """The process that has Glance's name on the bus."""
+        return self.run("dbus-send", "--session", "--print-reply=literal", "--dest=org.freedesktop.DBus",
+                        "/org/freedesktop/DBus", "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                        "string:org.bigscreen.Glance").split()[-1]
+
+    # The steps --------------------------------------------------------------------------------
+
+    def static_check(self) -> None:
+        """fits.awk and the suite's probe agree about real programs on this real system."""
+        sys.path.insert(0, str(self.releases))
+        import bigscreen_probe as probe
+
+        host = probe.Host(self.env)
+        tools = [shutil.which(name, path=self.env["PATH"]) for name in ("tar", "od", "awk", "sh")]
+        places = {}
+        for version in [v for v in ("0.0.0", "0.7.0", "9.0.0") if (self.releases / v).exists()]:
+            place = self.work / f"unpacked-{version}"
+            place.mkdir()
+            self.run("tar", "-xzf", self.releases / version / f"{NAME}-{version}-x86_64.tar.gz", "-C", place)
+            places[version] = [*place.glob("*/bin/*")]
+        system = [p for p in sorted(Path("/usr/bin").iterdir()) if p.is_file() and os.access(p, os.R_OK)]
+        system = [p for p in system if p.open("rb").read(4) == b"\x7fELF"]
+        system = system[:: max(1, len(system) // 25)] + [Path(shutil.which("kwin_wayland"))]
+        places["the system"] = system
+        for where, programs in places.items():
+            assert programs
+            for number, program in enumerate(programs):
+                alone = self.work / f"one-{number}"
+                alone.mkdir()
+                copy = Path(shutil.copy(program, alone))
+                theirs = sorted(code for code, _ in probe.unpacked(host, str(alone)))
+                asked = subprocess.run(["awk", "-f", ROOT / "packaging/fits.awk", *tools, "--", copy],
+                                       env={**self.env, "LC_ALL": "C"}, capture_output=True, text=True)
+                ours = sorted(line.split("\t")[0] for line in asked.stdout.splitlines())
+                print(f"{where}: {program.name}: {asked.stdout.strip() or 'fits'}")
+                assert asked.stderr == "", asked.stderr
+                assert ours == theirs, f"{program}: here {ours}, the suite's probe {theirs}"
+                assert (asked.returncode == 0) == (ours == [])
+                # Fedora 45 names Qt's private symbols after its version, and only the service needs them.
+                public = self.platform == "fedora" and (where == "9.0.0" or program.name == NAME)
+                fits = where == "the system" or self.platform in ("unknown", "ubuntu") or public
+                assert (ours == []) == fits, f"{program}: {asked.stdout}"
+                shutil.rmtree(alone)
+
+    def scripts_tests(self) -> None:
+        """The tests of the scripts, with this system's own sh, awk, od, tar and mv."""
+        for name in ("test_fits", "test_portable_install", "test_systemd_unchanged"):
+            self.run("python3", ROOT / f"tests/portable/{name}.py",
+                     SUITE_PROBE=str(self.releases / "bigscreen_probe.py"))
+
+    def named_packages(self) -> None:
+        """Before there was anything to build with, the installer named the packages, in the words of
+        this system's package manager, and changed nothing; the line was then run as it was printed
+        (run.sh), and everything built here since was built with what it installed."""
+        said = (FIRST / "said.txt").read_text()
+        print(said)
+        line = {
+            "fedora": "  as root: dnf install cmake gcc-c++ make qt6-qtbase-devel qt6-qtdeclarative-devel "
+                      "qt6-qtmultimedia-devel qt6-qtwayland-devel layer-shell-qt-devel",
+            "alpine": "  as root: apk add cmake g++ make qt6-qtbase-dev qt6-qtdeclarative-dev "
+                      "qt6-qtmultimedia-dev qt6-qtwayland-dev layer-shell-qt-dev",
+            "stock": "  as root: apt install cmake g++ make qt6-base-dev qt6-declarative-dev "
+                     "qt6-multimedia-dev qt6-wayland-dev liblayershellqtinterface-dev",
+        }[self.platform]
+        assert line in said.splitlines()
+        assert (FIRST / "status").read_text().strip() == "1"
+        assert "cmake and a C++ compiler are needed to build it" in said
+        assert "Nothing that was installed before has been changed." in said
+        assert (FIRST / "left.txt").read_text() == "", "nothing was installed"
+        if self.platform == "fedora":
+            assert re.search(r"they do not fit this system: plasma-glance-service: libQt6Qml\.so\.6 .*Qt_6_PRIVATE_API",
+                             said), "what the released service needs is said before it is run"
+        else:
+            assert "they need Qt 6.12.0, this has" in said
+
+    def too_old(self) -> None:
+        """Ubuntu's own Qt 6.4, with all the packages that were named: Glance cannot be built with it
+        either, which is said, and nothing is changed."""
+        said = (FIRST / "said-again.txt").read_text()
+        print(said)
+        assert (FIRST / "status-again").read_text().strip() == "1"
+        assert "they need Qt 6.12.0, this has 6.4" in said
+        assert "the build could not be configured" in said
+        assert "Nothing that was installed before has been changed." in said
+        assert (FIRST / "left-again.txt").read_text() == "", "nothing was installed"
+
+    def nothing_to_build_with(self) -> None:
+        """What is missing is named, with each project's address: no package manager is known here."""
+        self.server.latest = "0.0.0"
+        said = self.get("--from-source", code=1)
+        for word in ("cmake and a C++ compiler are needed", "your system's package manager",
+                     "https://cmake.org/download/", "Nothing that was installed before has been changed"):
+            assert word in said, word
+        assert not self.current() and not self.command.exists()
+
+    def built(self, said: str) -> bool:
+        """Whether the release was built here, which a release that was says itself, with the reason."""
+        was = "Building Plasma Glance" in said
+        why = self.data / f"current/share/{NAME}/BUILT_HERE"
+        assert why.exists() == was
+        if was:
+            reason = why.read_text()
+            assert re.match(r"they (do not fit this system: |need Qt 6\.12\.0, this has )", reason), reason
+            assert reason.strip() in said
+        return was
+
+    def install_alone(self) -> None:
+        """Without systemd and without the suite: installed, without services, and it says so."""
+        self.server.latest = "0.0.0"
+        said = self.get()
+        assert "installed WITHOUT its services" in said
+        assert "plasma-bigscreen-suite/releases/latest/download/get.sh" in said
+        assert self.built(said) == self.builds, "built here only where the prebuilt programs do not fit"
+        assert self.current() == "0.0.0"
+        self.no_units()
+        by_hand = subprocess.Popen([self.data / "current/bin/plasma-glance-service"],
+                                   env={**self.env, "QT_QPA_PLATFORM": "wayland"})
+        try:
+            assert until(lambda: self.answers("0.0.0")), "started by hand it does not answer"
+        finally:
+            by_hand.terminate()
+            by_hand.wait(20)
+
+    def uninstall_alone(self) -> None:
+        self.get("--uninstall")
+        self.is_gone()
+
+    def is_gone(self) -> None:
+        assert not self.data.exists() and not self.command.is_symlink()
+        assert self.system_files() == {}
+        marker = str(self.data).encode()
+        left = []
+        for path in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                line = path.read_bytes()
+            except OSError:  # it ended meanwhile
+                continue
+            if marker in line:
+                left.append(line)
+        assert left == [], left
+        self.settings_are_untouched()
+
+    def existing_television(self) -> None:
+        """0.7.0 as published, updated by its own updater: nothing it had looks different, and nothing
+        restarts but the service. And back by hand: 0.7.0 runs again, with what this release left."""
+        self.server.latest = "0.7.0"
+        said = self.get()
+        assert ("Building Plasma Glance" in said) == self.builds
+        self.runs("0.7.0")
+        assert self.updates_on()
+        assert until(lambda: self.run("systemctl", "--user", "is-active", UPDATE, code=None).strip() == "inactive")
+        files, before = self.system_files(), self.invocations()
+        assert len(files) == 6, sorted(files)
+        self.server.latest = "9.0.0"
+        assert "Updating Plasma Glance 0.7.0 to v9.0.0" in self.update(0)
+        self.runs("9.0.0")
+        assert self.record() == "Updated to v9.0.0"
+        assert self.updates_on()
+        assert self.system_files() == files, "the files outside Glance's folder are byte for byte the same"
+        after = self.invocations()
+        changed = {unit for unit in before.keys() | after.keys() if before.get(unit) != after.get(unit)}
+        print("restarted:", sorted(changed))
+        assert SERVICE in changed and changed <= {SERVICE, UPDATE}, sorted(changed)
+        assert not (self.data / "services.json").exists()
+        self.settings_are_untouched()
+
+        self.run("sh", self.data / f"releases/0.7.0/share/{NAME}/install.sh", "--no-auto-update")
+        self.runs("0.7.0")
+        assert not self.updates_on(), "or the next night would install the newer one again"
+        assert self.system_files() == files
+        self.server.latest = "0.7.0"
+        assert "is up to date" in self.run(self.command, "update")  # it reads this release's records
+        self.settings_are_untouched()
+        self.get("--uninstall")
+        self.is_gone()
+
+    def install(self) -> None:
+        """By the suite, which chooses the program and says what runs the services."""
+        self.server.latest = "0.0.0"
+        self.server.requests.clear()
+        program = self.releases / "suite.pyz"
+        said = self.run("python3", program, "install", "--self", program, "--only", "glance")
+        assert self.built(said) == self.builds
+        archive = f"{PATHS}/download/v0.0.0/{NAME}-0.0.0-x86_64.tar.gz"
+        assert self.builds or self.server.requests.count(archive) == 1, "the suite's archive is not downloaded twice"
+        self.runs("0.0.0")
+        if not self.systemd:
+            sys.path.insert(0, str(program))
+            from bigscreen_suite.services import spec
+
+            names = [service.name for service in spec.shipped(self.data / "services.json", NAME)]
+            assert names == [NAME, f"{NAME}-update"]
+        self.no_nightly_update()
+        self.settings_are_untouched()
+
+    def install_again(self) -> None:
+        """The one-line installation over it: the same programs, services and files."""
+        files = self.system_files()
+        said = self.get("--no-auto-update")
+        assert "WITHOUT" not in said
+        self.runs("0.0.0")
+        assert self.system_files() == files
+        assert not self.updates_on(), "--no-auto-update leaves it off"
+        assert [p.name for p in (self.data / "releases").iterdir()] == ["0.0.0"]
+        self.get()
+        self.no_nightly_update()
+        self.settings_are_untouched()
+
+    def status(self) -> None:
+        report = json.loads(self.run(self.suite_command, "status", "--json"))
+        expected = "systemd-user" if self.systemd else "xdg-supervisor"
+        assert report["suite"]["service_backend"] == expected
+        row = next(row for row in report["components"] if row["component"] == NAME)
+        assert (row["installed"], row["service"], row["updates"]) == ("0.0.0", "active", "off"), row
+        # The suite can read what this release says it needs, and finds the services looked after.
+        doctor = json.loads(self.run(self.suite_command, "doctor", "--json", code=None))
+        codes = {finding["code"] for finding in doctor["findings"]}
+        assert not codes & {"suite.advice-failed", "service.no-user-manager"}, codes
+        needs = json.loads((self.data / "requirements.json").read_text())
+        assert needs == json.loads((ROOT / "packaging/requirements.json").read_text())
+        # Qt Multimedia's QML module is not on the unknown system (run.sh): one limit more, with its
+        # remedy, and everything else works.
+        without = [f for f in doctor["findings"] if f["code"] == "qt.no-multimedia"]
+        assert bool(without) == (self.platform == "unknown"), without
+        check = self.run(self.data / "current/bin/plasma-glance-service", "--self-check", QT_QPA_PLATFORM="offscreen")
+        assert ("CameraView.qml" in check) == (self.platform == "unknown"), check
+
+    def relogin(self) -> None:
+        """The session ends and takes the service with it; the next login starts it."""
+        before = self.process()
+        if self.systemd:
+            self.run("systemctl", "--user", "stop", "tv-session.target")
+            assert until(lambda: self.run("systemctl", "--user", "is-active", SERVICE, code=None).strip() == "inactive")
+            self.run("systemctl", "--user", "start", "tv-session.target")
+        else:
+            self.screen.terminate()
+            self.screen.wait(20)
+            self.display().unlink(missing_ok=True)
+
+            def waits() -> bool:
+                return json.loads(self.service("status", SERVICE, "--json", code=None))["active"] == "waiting"
+
+            assert until(waits), "without a session it does not wait for the next one"
+            self.log_in()
+            entries = [e for e in (self.home / ".config/autostart").glob("*.desktop") if "supervise" in e.read_text()]
+            assert len(entries) == 1, entries
+            command = re.search(r"(?m)^Exec=(.*)$", entries[0].read_text())[1]
+            subprocess.Popen(shlex.split(command), env=self.env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.runs("0.0.0")
+        assert self.process() != before
+
+    def busy_upgrade(self) -> None:
+        """Something is on the screen: the new release waits beside the one that runs."""
+        self.run(self.command, "show", "--notify", "Hello", "--message", "from the test", "--duration", "3600")
+        process = self.process()
+        self.server.latest = "9.0.0"
+        assert "The television is busy" in self.update(75)
+        assert self.record().startswith("Found v9.0.0, staged")
+        assert self.process() == process, "it was not restarted"
+        self.runs("0.0.0")
+        assert not self.updates_on()
+        self.run(self.command, "dismiss", "--all")
+        self.settings_are_untouched()
+
+    def upgrade(self) -> None:
+        """What was staged is switched to, without a second download."""
+        self.server.requests.clear()
+        assert "Switching Plasma Glance 0.0.0 to the staged v9.0.0" in self.update(0)
+        assert self.server.requests == []
+        record = self.record()
+        # Where the released programs do not fit, the update built them, and the record says it.
+        here = "; built here, because the released programs cannot be used (they "
+        assert record.startswith("Updated to v9.0.0" + here) == (self.platform == "alpine"), record
+        assert self.platform == "alpine" or record == "Updated to v9.0.0", record
+        assert sorted(p.name for p in (self.data / "releases").iterdir()) == ["0.0.0", "9.0.0"]
+        self.updated("9.0.0")
+
+    def crashing_upgrade(self) -> None:
+        """9.0.2 takes its name on the bus and ends, again and again: what runs the services stops
+        trying, and 9.0.0 has to run again all the same, at once and for good."""
+        files = self.system_files()
+        self.server.latest = "9.0.2"
+        said = self.update(1)
+        assert "9.0.2 did not come up; going back to 9.0.0" in said, said
+        self.runs("9.0.0")
+        assert self.record() == "The update to v9.0.2 failed"
+        if self.systemd:
+            ended = self.run("journalctl", "--user", "--no-pager", "-o", "cat", "-u", SERVICE)
+            assert "Start request repeated too quickly" in ended, "it did not reach the unit's limit"
+        process = self.process()
+        time.sleep(10)
+        assert process and self.process() == process, "9.0.0 did not stay up"
+        assert self.system_files() == files
+        self.updated("9.0.0")
+
+    def failed_upgrade(self) -> None:
+        """9.0.1 passes its self-check and does not stay up: 9.0.0 is back, and 9.0.1 not tried again."""
+        files = self.system_files()
+        self.server.latest = "9.0.1"
+        said = self.update(1)
+        assert "9.0.1 did not come up; going back to 9.0.0" in said, said
+        self.runs("9.0.0")
+        assert self.record() == "The update to v9.0.1 failed"
+        assert self.system_files() == files
+        assert "9.0.1 did not work here before; staying on 9.0.0" in self.update(0)
+        self.updated("9.0.0")
+
+    def uninstall(self) -> None:
+        self.run(self.suite_command, "uninstall", "--only", "glance")
+        self.is_gone()
+        self.run(self.suite_command, "uninstall")
+        assert not self.suite_command.exists()
+
+    # All of it --------------------------------------------------------------------------------
+
+    def steps(self) -> list:
+        if self.platform == "stock":
+            return [self.named_packages, self.too_old]
+        alone = [self.install_alone, self.uninstall_alone]
+        first = {
+            "fedora": [self.named_packages, self.existing_television],
+            "ubuntu": [self.existing_television],
+            "alpine": [self.named_packages, self.scripts_tests, *alone],
+            "unknown": [self.nothing_to_build_with, *alone],
+        }[self.platform]
+        return [self.log_in, self.static_check, *first, self.install, self.install_again, self.status,
+                self.relogin, self.busy_upgrade, self.upgrade, self.failed_upgrade, self.crashing_upgrade,
+                self.uninstall]
+
+    def logs(self) -> None:
+        if self.platform == "stock":
+            return
+        for log in [*(self.home / ".local/share/bigscreen-suite/state/log").glob("*.log"), self.work / "kwin.log"]:
+            if log.exists():
+                print(f"--- {log.name}\n{log.read_text(errors='replace')[-6000:]}")
+        if self.systemd:
+            self.run("journalctl", "--user", "--no-pager", "-n", "150", code=None)
+
+
+def main(platform: str, releases: Path, result: Path) -> int:
+    life = Life(platform, releases)
+    life.config.mkdir(parents=True)
+    for name, content in SETTINGS.items():
+        (life.config / name).write_text(content)
+        (life.config / name).chmod(0o600)
+    suite, failed = ET.Element("testsuite", name=platform), ""
+    for step in life.steps():
+        name = step.__name__
+        case = ET.SubElement(suite, "testcase", classname=f"{platform}_{name}", name=name)
+        began = time.monotonic()
+        print(f"\n== {platform}: {name}", flush=True)
+        if failed:
+            ET.SubElement(case, "failure", message=f"not run, because {failed} failed")
+            continue
+        try:
+            step()
+        except Exception as error:  # noqa: BLE001 - whatever went wrong is the result of this step
+            failed = name
+            traceback.print_exc(file=sys.stdout)
+            message = "".join(c for c in f"{type(error).__name__}: {error}" if c.isprintable() or c == "\n")
+            ET.SubElement(case, "failure", message=message[:4000])
+            life.logs()
+        case.set("time", f"{time.monotonic() - began:.1f}")
+        print(f"== {name}: {'FAILED' if failed else 'ok'}", flush=True)
+    ET.ElementTree(suite).write(result, encoding="utf-8", xml_declaration=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    # The threads of the server and a compositor would keep the process.
+    code = main(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    sys.stdout.flush()
+    os._exit(code)

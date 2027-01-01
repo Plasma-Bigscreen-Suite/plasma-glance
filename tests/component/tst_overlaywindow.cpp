@@ -197,6 +197,26 @@ private Q_SLOTS:
         std::fclose(err);
     }
 
+    void selfCheckWithoutQtMultimedia() {
+        // A view whose import is not there, as CameraView.qml is without Qt Multimedia's QML module, and
+        // one that uses it, as CamerasView.qml does.
+        const QStringList views{QStringLiteral("CardTextView.qml"), QStringLiteral("NoMultimedia.qml"),
+                                QStringLiteral("UsesNoMultimedia.qml")};
+        FILE *out = std::tmpfile();
+        FILE *err = std::tmpfile();
+        QCOMPARE(runSelfCheck(views, QStringLiteral("1.2.3"), out, err), 0);
+        QVERIFY(contents(out).startsWith(QStringLiteral("ok 1.2.3 ")));
+        QCOMPARE(contents(err),
+                 QStringLiteral("Qt Multimedia's QML module is not installed; without it these do not "
+                                "show: NoMultimedia.qml, UsesNoMultimedia.qml\n"));
+        // Any other view that does not load still fails it.
+        QCOMPARE(runSelfCheck(views + QStringList{QStringLiteral("Missing.qml")}, QStringLiteral("1.2.3"),
+                              out, err),
+                 1);
+        std::fclose(out);
+        std::fclose(err);
+    }
+
     void textProviders() {
         Content sensor;
         sensor.type = QStringLiteral("sensor");

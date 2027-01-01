@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 namespace glance::cli {
 
@@ -81,23 +82,51 @@ void saveRecord(const QString &dataDir, const UpdateRecord &record, FILE *err) {
         print(err, QStringLiteral("plasma-glance: cannot write %1").arg(statePath(dataDir)));
 }
 
+// Where an installer writes what belongs into the record, its one line (PLASMA_GLANCE_REPORT).
+class Report {
+public:
+    QProcessEnvironment in(QProcessEnvironment env) const {
+        env.insert(QStringLiteral("PLASMA_GLANCE_REPORT"), path());
+        return env;
+    }
+    QString text() const { return firstLine(path()); }
+
+private:
+    QString path() const { return m_dir.filePath(QStringLiteral("report")); }
+    QTemporaryDir m_dir;
+};
+
+// That release `tag` was built here instead of using the released programs, and why; empty when not.
+QString builtHere(const QString &dataDir, const QString &tag) {
+    const QString why = firstLine(dataDir + QStringLiteral("/releases/") + releaseDirectoryName(tag) +
+                                  QStringLiteral("/share/plasma-glance/BUILT_HERE"));
+    return why.isEmpty()
+               ? QString()
+               : QStringLiteral("; built here, because the released programs cannot be used (%1)").arg(why);
+}
+
 // After an installer for `tag` ran: what it means, written down, and the exit status.
-int finish(const ProcessResult &result, const QString &tag, const QString &dataDir, UpdateRecord record,
-           FILE *out, FILE *err) {
+int finish(const ProcessResult &result, const QString &tag, const QString &dataDir, const Report &report,
+           UpdateRecord record, FILE *out, FILE *err) {
     std::fputs(qPrintable(result.out), out);
+    const QString reported = report.text();
     int status = 1;
     if (result.exitCode == 0) {
-        record.result = QStringLiteral("Updated to %1").arg(tag);
+        record.result = QStringLiteral("Updated to %1").arg(tag) + reported + builtHere(dataDir, tag);
         record.staged.clear();
         status = 0;
     } else if (result.exitCode == 75) {
         print(out, QStringLiteral("The television is busy; %1 is staged and is switched to later.").arg(tag));
-        record.result = QStringLiteral("Found %1, staged").arg(tag);
+        record.result = QStringLiteral("Found %1, staged").arg(tag) + builtHere(dataDir, tag);
         record.staged = tag;
         status = 75;
     } else {
-        print(err, QStringLiteral("plasma-glance: the update to %1 failed").arg(tag));
-        record.result = QStringLiteral("The update to %1 failed").arg(tag);
+        record.result = reported.isEmpty()
+                            ? QStringLiteral("The update to %1 failed").arg(tag)
+                            : QStringLiteral("%1 cannot be installed here: %2").arg(tag, reported);
+        print(err, reported.isEmpty()
+                       ? QStringLiteral("plasma-glance: the update to %1 failed").arg(tag)
+                       : QStringLiteral("plasma-glance: %1; nothing was switched").arg(record.result));
         // A release that failed its health check is never tried again; one still staged waits on.
         if (record.staged == tag &&
             firstLine(dataDir + QStringLiteral("/failed-version")) == releaseDirectoryName(tag))
@@ -118,6 +147,7 @@ int runUpdate(const QString &installed, const QString &dataDir, const ProcessRun
     const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     UpdateRecord record = parseUpdateRecord(readAll(statePath(dataDir)));
     record.checked = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    const Report report;
     const QString failed = firstLine(dataDir + QStringLiteral("/failed-version"));
 
     // A release staged by an earlier run that had to wait: switched to as it is, without the network.
@@ -126,8 +156,9 @@ int runUpdate(const QString &installed, const QString &dataDir, const ProcessRun
                                     QStringLiteral("/share/plasma-glance/install.sh");
     if (!waiting.isEmpty() && QFile::exists(stagedInstaller)) {
         print(out, QStringLiteral("Switching Plasma Glance %1 to the staged %2.").arg(installed, waiting));
-        return finish(run(QStringLiteral("sh"), {stagedInstaller, QStringLiteral("--update")}, env), waiting,
-                      dataDir, record, out, err);
+        return finish(
+            run(QStringLiteral("sh"), {stagedInstaller, QStringLiteral("--update")}, report.in(env)), waiting,
+            dataDir, report, record, out, err);
     }
     // Installed since, failed, or its files are gone: the release is looked for again below.
     if (waiting.isEmpty())
@@ -180,10 +211,10 @@ int runUpdate(const QString &installed, const QString &dataDir, const ProcessRun
         return stop(QStringLiteral("plasma-glance: %1 is missing; install Plasma Glance again").arg(getSh),
                     QStringLiteral("The installer is missing; install Plasma Glance again"));
     print(out, QStringLiteral("Updating Plasma Glance %1 to %2.").arg(installed, *tag));
-    QProcessEnvironment getEnv = env;
+    QProcessEnvironment getEnv = report.in(env);
     getEnv.insert(QStringLiteral("PLASMA_GLANCE_VERSION"), *tag);
     return finish(run(QStringLiteral("sh"), {getSh, QStringLiteral("--update")}, getEnv), *tag, dataDir,
-                  record, out, err);
+                  report, record, out, err);
 }
 
 } // namespace glance::cli

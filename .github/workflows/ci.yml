@@ -53,7 +53,7 @@ jobs:
       cache-key-commands: ${{ inputs.drill == 'cold-cache' && format('echo drill {0}', github.run_id) || '' }}
       lint: |
         clang-format: git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h' | xargs /opt/ci-venv/bin/clang-format --dry-run --Werror
-        shellcheck: shellcheck ci/*.sh tests/support/*.sh packaging/*.sh tests/fixtures/stubs/*
+        shellcheck: shellcheck ci/*.sh tests/support/*.sh tests/platforms/*.sh packaging/*.sh tests/fixtures/*.sh tests/fixtures/stubs/*
         qmllint: sh ci/qmllint.sh
       # The live KDE neon archive, and the files that may use it: nothing else may run them.
       forbid-hosts: |
@@ -86,6 +86,7 @@ jobs:
         unit_request
         unit_settings
         unit_sourceplan
+        unit_suiteservice
         unit_transition
         unit_update
         unit_urls
@@ -112,6 +113,9 @@ jobs:
         component_presenter
         component_screenshots
         component_videoprovider
+        test_fits
+        test_portable_install
+        test_systemd_unchanged
       expected-integration: |
         integration_flow
         integration_layershell
@@ -207,8 +211,134 @@ jobs:
       - name: Install
         run: sh ci/verify-package.sh 0.0.0 no-prebuilt
 
+  # The release files of `package` through a whole life on other systems, with real programs under a
+  # real compositor (tests/platforms): installation, the same again, status, a new login, an update that
+  # waits while something is shown, one that fails and is undone, uninstallation. Each runs in an image
+  # of its own, pinned by digest there. Fedora has systemd, and a Qt the released service cannot use.
+  fedora:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      name: fedora
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh fedora "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        fedora_log_in
+        fedora_static_check
+        fedora_named_packages
+        fedora_existing_television
+        fedora_install
+        fedora_install_again
+        fedora_status
+        fedora_relogin
+        fedora_busy_upgrade
+        fedora_upgrade
+        fedora_failed_upgrade
+        fedora_crashing_upgrade
+        fedora_uninstall
+
+  # The nearest to a television: its Ubuntu, systemd, Qt and LayerShellQt. It begins, as Fedora's, with
+  # the last published release, which updates itself to this one and is gone back to.
+  ubuntu:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      name: ubuntu
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh ubuntu "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        ubuntu_log_in
+        ubuntu_static_check
+        ubuntu_existing_television
+        ubuntu_install
+        ubuntu_install_again
+        ubuntu_status
+        ubuntu_relogin
+        ubuntu_busy_upgrade
+        ubuntu_upgrade
+        ubuntu_failed_upgrade
+        ubuntu_crashing_upgrade
+        ubuntu_uninstall
+
+  # Ubuntu 24.04 with its own Qt, which is too old even to build for: it says so and changes nothing.
+  ubuntu-stock:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      name: stock
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh stock "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 20
+      expected-integration: |
+        stock_named_packages
+        stock_too_old
+
+  # musl and busybox, no systemd: the prebuilt programs must be passed over and the source built.
+  alpine:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      name: alpine
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh alpine "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 75
+      expected-integration: |
+        alpine_log_in
+        alpine_static_check
+        alpine_named_packages
+        alpine_scripts_tests
+        alpine_install_alone
+        alpine_uninstall_alone
+        alpine_install
+        alpine_install_again
+        alpine_status
+        alpine_relogin
+        alpine_busy_upgrade
+        alpine_upgrade
+        alpine_failed_upgrade
+        alpine_crashing_upgrade
+        alpine_uninstall
+
+  # A system nobody described: its os-release is nonsense, it has no package manager, no systemd and not
+  # all of Qt Multimedia.
+  unknown-distribution:
+    needs: package
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    with:
+      name: unknown
+      download-artifacts: package-check
+      integration: sh tests/platforms/run.sh unknown "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      timeout-minutes: 60
+      expected-integration: |
+        unknown_log_in
+        unknown_static_check
+        unknown_nothing_to_build_with
+        unknown_install_alone
+        unknown_uninstall_alone
+        unknown_install
+        unknown_install_again
+        unknown_status
+        unknown_relogin
+        unknown_busy_upgrade
+        unknown_upgrade
+        unknown_failed_upgrade
+        unknown_crashing_upgrade
+        unknown_uninstall
+
   report:
-    needs: [ci, package, package-fedora]
+    needs: [ci, package, package-fedora, fedora, ubuntu, ubuntu-stock, alpine, unknown-distribution]
     if: always()
     permissions:
       contents: read

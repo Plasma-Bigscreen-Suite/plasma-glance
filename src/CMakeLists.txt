@@ -12,6 +12,7 @@ add_library(glance_core STATIC
     core/request.cpp
     core/settings.cpp
     core/sourceplan.cpp
+    core/suiteservice.cpp
     core/transition.cpp
     core/update.cpp
     core/urls.cpp
@@ -61,6 +62,7 @@ add_library(glance_service_lib STATIC
     service/unixsignals.cpp
     service/updatetimer.cpp
     service/updatetriggers.cpp
+    service/updateunits.cpp
 )
 target_include_directories(glance_service_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/service)
 target_link_libraries(glance_service_lib PUBLIC

@@ -1,6 +1,7 @@
 # Once a month, runs CI on main from an empty compiler cache: ordinary runs find a filled one, and
 # this shows that they do not need it. By hand, for this and the other drill of ci.yml:
 #   gh workflow run ci.yml -f drill=cold-cache|missing-results
+# And asks whether packaging/fits.awk is still the same as Plasma Ambient's (ci/fits.txt).
 # missing-results is not scheduled: its run has to fail, so someone has to look at it.
 name: Drills
 
@@ -21,3 +22,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f drill=cold-cache
+
+  fits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The same fits.awk as Plasma Ambient's
+        run: sh ci/fits.sh

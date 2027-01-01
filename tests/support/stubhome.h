@@ -70,8 +70,10 @@ inline QString makeReleaseTree(const QString &dir, const QString &version, const
     writeFile(share + QStringLiteral("/BUILD-INFO"), "version=" + version.toUtf8() + "\nqt=" + qt.toUtf8() +
                                                          "\nlayershellqt=" + layerShell.toUtf8() +
                                                          "\narch=" + arch.toUtf8() + "\n");
-    for (const QString &script : {QStringLiteral("install.sh"), QStringLiteral("get.sh")})
-        QFile::copy(sourceDir() + QStringLiteral("/packaging/") + script, share + QLatin1Char('/') + script);
+    for (const QString &file : {QStringLiteral("install.sh"), QStringLiteral("get.sh"),
+                                QStringLiteral("fits.awk"), QStringLiteral("services.json.in"),
+                                QStringLiteral("requirements.json"), QStringLiteral("capabilities.toml")})
+        QFile::copy(sourceDir() + QStringLiteral("/packaging/") + file, share + QLatin1Char('/') + file);
     for (const QString &sub :
          {QStringLiteral("systemd"), QStringLiteral("dbus"), QStringLiteral("applications")}) {
         const QDir from(sourceDir() + QStringLiteral("/packaging/") + sub);
@@ -97,7 +99,8 @@ public:
             QStringLiteral("grep"),      QStringLiteral("dirname"),  QStringLiteral("basename"),
             QStringLiteral("mktemp"),    QStringLiteral("tar"),      QStringLiteral("gzip"),
             QStringLiteral("sha256sum"), QStringLiteral("sleep"),    QStringLiteral("chmod"),
-            QStringLiteral("nproc"),     QStringLiteral("env"),      QStringLiteral("ls")};
+            QStringLiteral("nproc"),     QStringLiteral("env"),      QStringLiteral("ls"),
+            QStringLiteral("od"),        QStringLiteral("rmdir")};
         for (const QString &tool : tools) {
             if (withoutTools.contains(tool))
                 continue;
@@ -115,6 +118,9 @@ public:
         env.insert(QStringLiteral("TMPDIR"), root() + QStringLiteral("/tmp"));
         env.insert(QStringLiteral("STUB_LOG"), logPath());
         env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+        // A glibc system: its loader's cache is there, and ldconfig (a stub) is asked what is in it.
+        env.insert(QStringLiteral("GLANCE_ROOT"), root());
+        writeFile(root() + QStringLiteral("/etc/ld.so.cache"), QByteArray());
         writeFile(logPath(), QByteArray());
     }
 
