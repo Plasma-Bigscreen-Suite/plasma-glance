@@ -45,6 +45,10 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   run the tests, and install the release, on the televisions' own packages. Nothing waits for that
   workflow; look at it after a change to the overlay window, the media code or the packaging. It says
   so when it failed because the archive is down.
+  `.github/workflows/neon-outage.yml` names its servers too: once a month and on demand it runs the
+  jobs of `ci.yml` that a pull request waits for with them unreachable. Nothing waits for it. Its
+  jobs are a copy of those of `ci.yml`: change both together
+  (`tests/portable/test_outage_drill.py` fails otherwise).
 - Lint and the tests run in Fedora 45 with its own Qt, LayerShellQt and KWin (`ci/setup.sh`). The
   three levels run one after the other in one job, `ci / unit`, on one build. The unit and component
   tests run side by side: no test may use a fixed port, or a path or bus that another one uses.

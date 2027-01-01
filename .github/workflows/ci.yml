@@ -62,6 +62,7 @@ jobs:
         ci/setup-neon.sh
       forbid-hosts-allow: |
         .github/workflows/neon-live.yml
+        .github/workflows/neon-outage.yml
         ci/setup-neon.sh
       # No cache and no other job's files in a release, and only main writes caches.
       workflow-policy: true
@@ -115,6 +116,7 @@ jobs:
         component_screenshots
         component_videoprovider
         test_fits
+        test_outage_drill
         test_portable_install
         test_systemd_unchanged
       expected-integration: |
