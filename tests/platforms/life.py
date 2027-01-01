@@ -226,11 +226,8 @@ class Life:
         assert not self.updates_on()
 
     def updated(self, version: str) -> None:
-        """Installed by its updater. With systemd that turns the timer on, as it always did; the suite's
-        is left alone."""
+        """Installed by its updater, which leaves the nightly update as it was: off."""
         self.runs(version)
-        if self.systemd:
-            self.no_nightly_update()
         assert not self.updates_on()
         self.settings_are_untouched()
 
@@ -261,9 +258,11 @@ class Life:
         if not self.systemd:
             return self.run(self.command, "update", code=code)
         self.run("systemctl", "--user", "reset-failed", UPDATE, code=None)  # more often than once a night
+        since = int(time.time()) + 1  # what earlier ones said is not this one's
+        time.sleep(since - time.time())
         self.run("systemctl", "--user", "start", UPDATE, code=None)
         result = self.run("systemctl", "--user", "show", "-P", "ExecMainStatus", UPDATE).strip()
-        said = self.run("journalctl", "--user", "--no-pager", "-o", "cat", "-n", "60", "-u", UPDATE, code=None)
+        said = self.run("journalctl", "--user", "--no-pager", "-o", "cat", "--since", f"@{since}", "-u", UPDATE, code=None)
         self.run("systemctl", "--user", "stop", UPDATE)  # a failed one would try again in five minutes
         assert result == str(code), f"the update ended with {result}, not {code}"
         return said
@@ -450,6 +449,65 @@ class Life:
         self.server.latest = "0.7.0"
         assert "is up to date" in self.run(self.command, "update")  # it reads this release's records
         self.settings_are_untouched()
+
+    def existing_television_goes_back(self) -> None:
+        """0.7.0's own updater gets a release that crashes until systemd gives up on the service. This
+        release's installer goes back, and 0.7.0 runs at once. Its nightly update was off and stays off."""
+        files = self.system_files()
+        self.server.latest = "9.0.2"
+        said = self.update(1)
+        assert "9.0.2 did not come up; going back to 0.7.0" in said, said
+        self.runs("0.7.0")
+        assert self.record() == "The update to v9.0.2 failed"
+        ended = self.run("journalctl", "--user", "--no-pager", "-o", "cat", "-u", SERVICE)
+        assert "Start request repeated too quickly" in ended, "it did not reach the unit's limit"
+        process = self.process()
+        time.sleep(10)
+        assert process and self.process() == process, "0.7.0 did not stay up"
+        assert self.system_files() == files
+        assert not self.updates_on()
+        assert "did not work here before" in self.update(0)
+        self.settings_are_untouched()
+
+    def existing_television_builds(self) -> None:
+        """0.7.0's own updater gets releases whose programs do not fit. One cannot be built: one attempt,
+        and 0.7.0 runs on. One can, and says that it was built here, which 0.7.0 could not write down."""
+        building = "Building Plasma Glance 9.0.4"
+        self.server.latest = "9.0.4"
+        assert building in self.update(1)
+        assert (self.data / "build-failed").read_text().startswith("9.0.4\nthe released programs cannot be used (")
+        said = self.update(1)
+        assert building not in said and "it is not built again by night" in said, said
+        self.runs("0.7.0")
+
+        self.server.latest = "9.0.3"
+        said = self.update(0)
+        assert "Not using the prebuilt binaries: they do not fit this system: " in said, said
+        assert self.built(said)
+        self.runs("9.0.3")
+        assert not self.updates_on()
+        assert not (self.data / "build-failed").exists()
+        assert self.record() == "Updated to v9.0.3", "0.7.0 wrote it"
+        state = json.loads(self.run(self.command, "state"))["result"]
+        assert state["built_here"].startswith("they do not fit this system: "), state
+        for _ in range(2):
+            self.update(0)
+            assert self.record().startswith("Up to date (latest: v9.0.3); built here, because "), self.record()
+
+        # From here on by this release's updater: one attempt, no failed unit after it, and by hand again.
+        self.server.latest = "9.0.4"
+        assert building in self.update(1)
+        reason = self.record()
+        assert reason.startswith("v9.0.4 cannot be installed here: ") and "the build failed" in reason, reason
+        self.server.requests.clear()
+        assert building not in self.update(0)
+        assert self.record() == reason
+        assert not [path for path in self.server.requests if "/download/" in path], "nor downloaded again"
+        assert building in self.run(self.command, "update", code=1)
+        self.runs("9.0.3")
+        self.settings_are_untouched()
+
+    def existing_television_ends(self) -> None:
         self.get("--uninstall")
         self.is_gone()
 
@@ -481,8 +539,8 @@ class Life:
         assert self.system_files() == files
         assert not self.updates_on(), "--no-auto-update leaves it off"
         assert [p.name for p in (self.data / "releases").iterdir()] == ["0.0.0"]
-        self.get()
-        self.no_nightly_update()
+        assert "nightly update is switched off and stays off" in self.get()
+        assert not self.updates_on()
         self.settings_are_untouched()
 
     def status(self) -> None:
@@ -598,8 +656,10 @@ class Life:
             return [self.named_packages, self.too_old]
         alone = [self.install_alone, self.uninstall_alone]
         first = {
-            "fedora": [self.named_packages, self.existing_television],
-            "ubuntu": [self.existing_television],
+            "fedora": [self.named_packages, self.existing_television, self.existing_television_goes_back,
+                       self.existing_television_builds, self.existing_television_ends],
+            "ubuntu": [self.existing_television, self.existing_television_goes_back,
+                       self.existing_television_ends],
             "alpine": [self.named_packages, self.scripts_tests, *alone],
             "unknown": [self.nothing_to_build_with, *alone],
         }[self.platform]

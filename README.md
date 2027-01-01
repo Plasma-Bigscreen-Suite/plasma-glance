@@ -31,7 +31,7 @@ curl -fsSL https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/late
 | Option | Effect |
 | --- | --- |
 | `--from-source` | Build from the release's source even when the prebuilt binaries fit. |
-| `--no-auto-update` | Do not turn on the nightly update. |
+| `--no-auto-update` | Turn the nightly update off. Without it, only a first installation turns it on: an update or a second installation leaves one that is switched off as it is. |
 | `--no-start` | Install, but start nothing. |
 | `--update` | Used by the nightly update: leave a new release staged while the television shows something (exit 75). |
 | `--uninstall` | Remove Plasma Glance. |
@@ -123,6 +123,13 @@ the installed one and has not failed here before. A run that fails (for example 
 or has to wait is tried again five minutes later, at most four times an hour. A staged release is
 forgotten only when it is switched to, when a release at least as new is installed some other way,
 or when it fails its check.
+
+Where the released programs do not fit, an update builds the release here. It uses half of the
+processors (four at most) at the lowest priority (`nice -n 19`). A build that fails is not tried again
+every night: the reason stays in the record (and in `build-failed` beside it) until a newer release
+comes, or until you choose Update now or run `plasma-glance update` in a terminal. A release that was
+built here says so as long as it is installed: in Glance Settings, in the record of every check and as
+`built_here` in `plasma-glance state`.
 
 What the last run did is kept in `~/.local/share/plasma-glance/update-state.json` (the time, the
 result, and the staged release with the reason it waits). Glance Settings shows it.
@@ -237,7 +244,7 @@ What has been checked, and where. Anything not listed has not been checked.
 | Line coverage of `src/`, combined over the three levels | both | 100% |
 | `install.sh` and `get.sh` (options, rollback, checksum failures) with stubbed system tools | both | all pass |
 | Release packaging, then both install paths (prebuilt and from source) into a scratch home | GitHub Actions | pass |
-| A whole life (install, repeat, new login, update while busy, update, two kinds of failed update, uninstall) with real programs under a headless KWin | GitHub Actions, containers: Fedora 45 and Ubuntu 24.04 with systemd, Alpine 3.25, a system without a package manager | all pass |
+| A whole life (install, repeat, new login, update while busy, update, two kinds of failed update, uninstall) with real programs under a headless KWin | GitHub Actions, containers: Fedora 45 and Ubuntu 24.04 with systemd, Alpine 3.25, a system without a package manager | all pass; partial: no real login, screen or graphics card |
 | The suite's contract kit against the built service | GitHub Actions | one check open (see the pull request) |
 | The settings window, walked with remote keys only and rendered at 1920x1080 (offscreen) | KDE neon test machine | all pass |
 

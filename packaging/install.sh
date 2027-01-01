@@ -9,7 +9,9 @@
 # Exit status: 0 done, 1 failed, 2 usage, 75 the release is staged and the television is busy. Into
 # the file PLASMA_GLANCE_REPORT names, if any, goes one line: why this release cannot be installed,
 # or after an update that succeeded, why it does not run yet. A release that was built here says why
-# in its share/plasma-glance/BUILT_HERE. The updater writes all of it into its record.
+# in its share/plasma-glance/BUILT_HERE. The updater writes all of it into its record. A release whose
+# build failed here is in build-failed in the data folder, with the reason: the nightly update does not
+# build it again.
 #
 # Whether prebuilt binaries fit is read from the files (fits.awk) before any of them is run. What
 # runs the services is found out by choose_services below: unit files that are there stay in use, and
@@ -331,8 +333,9 @@ trap cleanup EXIT
 mkdir -p "$data/releases"
 rm -rf "$stage"
 
+# The release in $1 starts here. Every symbol is looked up at once: fits.awk compares versions only.
 self_check() {
-    QT_QPA_PLATFORM=offscreen "$stage/bin/plasma-glance-service" --self-check >/dev/null 2>&1
+    LD_BIND_NOW=1 QT_QPA_PLATFORM=offscreen "$1/bin/plasma-glance-service" --self-check >/dev/null 2>&1
 }
 
 # Why the files of the release in $1 do not fit this system; empty when nothing speaks against
@@ -405,21 +408,47 @@ package_lines() {
     [ -z "$after" ] || say "  $after"
 }
 
+# The nightly update runs this, not a person: systemd names the process it started, which is the
+# updater (0.7.0's too), and the suite's job says it itself (services.json). A terminal may have
+# systemd's variable from what it was started by, which is another program.
+nightly() {
+    [ -z "${PLASMA_GLANCE_NIGHTLY:-}" ] || return 0
+    case "${SYSTEMD_EXEC_PID:-}" in '' | *[!0-9]*) return 1 ;; esac
+    case "$(tr '\0' ' ' 2>/dev/null <"${GLANCE_ROOT:-}/proc/$SYSTEMD_EXEC_PID/cmdline")" in
+        *"/plasma-glance update "*) return 0 ;;
+    esac
+    return 1
+}
+
+report() { [ -z "${PLASMA_GLANCE_REPORT:-}" ] || printf '%s\n' "$1" >"$PLASMA_GLANCE_REPORT"; }
+
+# Writes down that building this release failed, and why ($1).
+build_failed() { printf '%s\n%s\n' "$version" "$1" >"$data/build-failed"; }
+again="It is built again only for Update now, plasma-glance update or a newer release."
+
+building=0
 cannot_build() {
     say "Plasma Glance $version cannot be installed: $1." >&2
     say "Runtime Qt: $(runtime_qt | grep . || echo none); the release was built with Qt ${qt:-unknown}." >&2
     say "To build it from source, install the tools once:" >&2
     package_lines >&2
     say "Nothing that was installed before has been changed." >&2
-    if [ -n "${PLASMA_GLANCE_REPORT:-}" ]; then
-        lines=$(package_lines | tr -s ' \n' ' ')
-        printf 'the released programs cannot be used (%s), and %s. Install the tools once: %s\n' \
-            "$problem" "$1" "${lines# }" >"$PLASMA_GLANCE_REPORT"
+    lines=$(package_lines | tr -s ' \n' ' ')
+    why="the released programs cannot be used ($problem), and $1. Install the tools once: ${lines# }"
+    if [ "$building" = 1 ]; then
+        why="${why% }. $again"
+        build_failed "$why"
+        say "$again" >&2
     fi
+    report "$why"
     exit 1
 }
 
 build_from_source() {
+    if [ "$update" = 1 ] && [ "$(head -n 1 "$data/build-failed" 2>/dev/null)" = "$version" ] && nightly; then
+        report "$(sed -n 2p "$data/build-failed")"
+        fail "building Plasma Glance $version failed here before; it is not built again by night"
+    fi
     src=$source_dir
     if [ -z "$src" ]; then
         if [ -z "$source_tarball" ] || [ ! -f "$source_tarball" ]; then
@@ -437,14 +466,33 @@ build_from_source() {
         have ninja || cannot_build "make or ninja is needed to build it"
         generator="-G Ninja"
     fi
+    jobs=$(nproc 2>/dev/null || echo 2)
+    gently=
+    if [ "$update" = 1 ]; then
+        # Somebody may be watching: half of the processors, four at most, and only what is left of them.
+        jobs=$((jobs / 2))
+        [ "$jobs" -ge 1 ] || jobs=1
+        [ "$jobs" -le 4 ] || jobs=4
+        ! have nice || gently="nice -n 19"
+    fi
     say "Building Plasma Glance $version from source (this takes a few minutes)"
     rm -rf "$stage"
+    # Already now: the updater kills a build that takes too long, and a computer can run out of memory.
+    # Ended early and in good order (the television is switched off) it did not fail. Later it did: the
+    # updater gave up after half an hour (0.7.0's) or two, and systemd then ends what is left of it.
+    building=1
+    # shellcheck disable=SC2034 # the trap uses it
+    began=$(date +%s)
+    trap '[ $(($(date +%s) - began)) -ge 1500 ] || rm -f "$data/build-failed"; exit 1' HUP INT TERM
+    build_failed "the released programs cannot be used ($problem), and building it here did not finish. $again"
     # shellcheck disable=SC2086
-    cmake $generator -S "$src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX="$stage" ||
+    $gently cmake $generator -S "$src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX="$stage" ||
         cannot_build "the build could not be configured (are the Qt development packages installed?)"
-    cmake --build "$work/build" -j"$(nproc 2>/dev/null || echo 2)" || cannot_build "the build failed"
+    $gently cmake --build "$work/build" -j"$jobs" || cannot_build "the build failed"
     cmake --install "$work/build" || cannot_build "the build could not be installed"
-    self_check || cannot_build "the binaries it built do not start"
+    self_check "$stage" || cannot_build "the binaries it built do not start"
+    trap - HUP INT TERM
+    rm -f "$data/build-failed"
     printf '%s\n' "$problem" >"$stage/share/plasma-glance/BUILT_HERE"
 }
 
@@ -455,11 +503,11 @@ if [ -n "$release" ] && [ -d "$target" ] && [ "$release" = "$(CDPATH='' cd -- "$
     # The system may have changed since. Then its files go, and the next run downloads it again.
     reasons=$(misfit "$target")
     if [ -n "$reasons" ]; then
-        [ -z "${PLASMA_GLANCE_REPORT:-}" ] || printf '%s\n' "$reasons" >"$PLASMA_GLANCE_REPORT"
+        report "$reasons"
         [ "$current" = "$target" ] || rm -rf "$target"
         fail "the staged Plasma Glance $version cannot be used: $reasons"
     fi
-    if ! QT_QPA_PLATFORM=offscreen "$target/bin/plasma-glance-service" --self-check >/dev/null 2>&1; then
+    if ! self_check "$target"; then
         printf '%s\n' "$version" >"$data/failed-version"
         fail "the staged Plasma Glance $version does not start here"
     fi
@@ -470,7 +518,7 @@ else
     if [ -z "$problem" ]; then
         mkdir -p "$stage"
         cp -R "$release/bin" "$release/share" "$stage/"
-        if ! self_check; then
+        if ! self_check "$stage"; then
             problem="they do not start here"
         fi
     fi
@@ -571,6 +619,27 @@ switch_to() {
     leaving=0
 }
 
+# Whether the nightly update that is here was switched off: in Glance Settings, with systemctl or with
+# --no-auto-update. Only an installation from nothing turns it on. After --no-start the timer is off
+# too, but so is the service.
+switched_off() {
+    timer=plasma-glance-update.timer
+    case "$services" in
+        systemd)
+            [ -f "$units/$timer" ] || return 1
+            case "$(systemctl --user is-enabled "$timer" 2>/dev/null)" in disabled | masked*) ;; *) return 1 ;; esac
+            [ "$update" = 1 ] || [ "$(systemctl --user is-enabled plasma-glance.service 2>/dev/null)" = enabled ]
+            ;;
+        suite)
+            suite_knows "$timer" || return 1
+            case "$(printf '%s' "$answer" | tr -d '[:space:]')" in *'"enabled":false'*) ;; *) return 1 ;; esac
+            ;;
+        *) return 1 ;;
+    esac
+}
+stays_off=0
+if [ "$start" = 1 ] && [ "$auto_update" = 1 ] && switched_off; then stays_off=1; fi
+
 # 5. Switch.
 previous=$current
 [ "$previous" != "$target" ] || previous=
@@ -591,7 +660,7 @@ fi
 
 # After a success: the release in use and the one before stay.
 tidy() {
-    rm -f "$data/failed-version"
+    rm -f "$data/failed-version" "$data/build-failed"
     for dir in "$data/releases"/*; do
         [ -d "$dir" ] || continue
         [ "$dir" = "$target" ] || [ "$dir" = "$previous" ] || rm -rf "$dir"
@@ -623,7 +692,9 @@ case "$services" in
     systemd)
         systemctl --user enable plasma-glance.service
         systemctl --user restart plasma-glance.service || true
-        if [ "$auto_update" = 1 ]; then
+        if [ "$stays_off" = 1 ]; then
+            :
+        elif [ "$auto_update" = 1 ]; then
             systemctl --user enable --now plasma-glance-update.timer
         else
             systemctl --user disable --now plasma-glance-update.timer || true
@@ -634,7 +705,7 @@ case "$services" in
             suite_service enable plasma-glance.service || started=0
         fi
         [ "$started" = 0 ] || suite_service restart plasma-glance.service || started=0
-        if [ "$update" = 0 ] && [ "$started" = 1 ]; then
+        if [ "$update" = 0 ] && [ "$started" = 1 ] && [ "$stays_off" = 0 ]; then
             timer=enable
             [ "$auto_update" = 1 ] || timer=disable
             suite_service "$timer" plasma-glance-update.timer || timed=0
@@ -688,9 +759,17 @@ fi
 
 tidy
 if [ -n "$later" ]; then
-    [ -z "${PLASMA_GLANCE_REPORT:-}" ] || printf '%s\n' "$later" >"$PLASMA_GLANCE_REPORT"
+    report "$later"
     say "Plasma Glance $version is installed$later."
 else
     say "Plasma Glance $version is installed and running."
+fi
+if [ "$stays_off" = 1 ] && [ "$update" = 0 ]; then
+    say "Its nightly update is switched off and stays off. To turn it on, use Glance Settings or:"
+    if [ "$services" = systemd ]; then
+        say "  systemctl --user enable --now plasma-glance-update.timer"
+    else
+        say "  bigscreen-suite service auto-update plasma-glance-update.timer on"
+    fi
 fi
 [ "$timed" = 1 ] || fail "its nightly update could not be turned on or off. See: $suite_command doctor"

@@ -472,6 +472,8 @@ QVariantList SettingsController::updateInfo() const {
     QString installed = m_updates.installed();
     if (installed.isEmpty())
         installed = m_service.stateJson().value(QStringLiteral("version")).toString();
+    if (m_updates.builtHere())
+        installed += QStringLiteral(", built here");
     QString checked = QStringLiteral("Never");
     const QDateTime when = QDateTime::fromString(record.checked, Qt::ISODate);
     if (when.isValid())

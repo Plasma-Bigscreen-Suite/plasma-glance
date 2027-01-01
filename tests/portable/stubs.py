@@ -17,7 +17,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 PACKAGING = SOURCE / "packaging"
 STUBS = SOURCE / "tests/fixtures/stubs"
 TOOLS = (
-    "sh awk basename cat cp dirname grep gzip head ln mkdir mktemp mv nproc od readlink rm rmdir sed sleep tar tr"
+    "sh awk basename cat cp date dirname grep gzip head ln mkdir mktemp mv nice nproc od readlink rm rmdir sed sleep tar tr"
 ).split()
 
 # The suite's command as far as a component sees it (`service`), as a script that logs what it is
@@ -28,15 +28,19 @@ echo "bigscreen-suite $*" >>"$STUB_LOG"
 case "$2" in
     status)
         backend=${STUB_SUITE_BACKEND:-xdg-supervisor}
+        enabled=true
+        [ ! -e "$HOME/suite/$3.off" ] || enabled=false
         if [ -e "$HOME/suite/$3" ]; then load=loaded code=0; else load=not-found code=4; fi
-        printf '{"name": "%s", "load": "%s", "active": "%s", "enabled": true, "backend": "%s"}\\n' \\
-            "$3" "$load" "${STUB_SUITE_ACTIVE:-active}" "$backend"
+        printf '{"name": "%s", "load": "%s", "active": "%s", "enabled": %s, "backend": "%s"}\\n' \\
+            "$3" "$load" "${STUB_SUITE_ACTIVE:-active}" "$enabled" "$backend"
         exit $code
         ;;
 esac
 [ "${STUB_SUITE_FAIL:-}" != "$2" ] || exit 1
 mkdir -p "$HOME/suite"
 : >"$HOME/suite/$3"
+[ "$2" != disable ] || : >"$HOME/suite/$3.off"
+[ "$2" != enable ] || rm -f "$HOME/suite/$3.off"
 """
 
 # What the command line answers: $STUB_STATE=down, the service does not; $STUB_SHOWS: what it shows.

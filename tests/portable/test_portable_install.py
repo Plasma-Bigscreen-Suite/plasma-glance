@@ -430,6 +430,177 @@ class Systemd(Case):
         self.assertIn("When this system does use systemd, run this again", said)
 
 
+class SwitchedOff(Case):
+    """Only an installation from nothing turns the nightly update on. Who switched it off keeps it off."""
+
+    systemd = True
+    TURNED_ON = "systemctl --user enable --now plasma-glance-update.timer"
+
+    def switched_off(self) -> None:
+        self.ok(self.tv.run(self.tv.release("1.0.0")))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [self.TURNED_ON])
+        # As Glance Settings or a person does it.
+        self.tv.run(write(self.tv.root / "off.sh", "systemctl --user disable --now plasma-glance-update.timer\n"))
+
+    def test_an_update_leaves_it_off(self) -> None:
+        self.switched_off()
+        self.ok(self.update("1.1.0"))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [])
+        self.ok(self.update("1.2.0", STUB_STATE="down"), 1)
+        self.assertEqual((self.tv.current, self.tv.logged(self.TURNED_ON)), ("1.1.0", []))
+        self.ok(self.tv.run(self.staged("1.3.0"), "--update"))
+        self.assertEqual((self.tv.current, self.tv.logged(self.TURNED_ON)), ("1.3.0", []))
+
+    def test_the_suite_and_a_second_installation_leave_it_off(self) -> None:
+        self.switched_off()
+        said = self.ok(self.tv.run(self.tv.release("1.1.0"), BIGSCREEN_SERVICE_BACKEND="systemd-user"))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [])
+        self.assertIn("nightly update is switched off and stays off", said)
+        self.assertIn("systemctl --user enable --now plasma-glance-update.timer", said)
+        self.ok(self.tv.run(self.tv.release("1.2.0")))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [])
+
+    def test_one_that_is_on_stays_on(self) -> None:
+        self.ok(self.tv.run(self.tv.release("1.0.0")))
+        self.ok(self.update("1.1.0"))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [self.TURNED_ON])
+
+    def test_after_no_start_nobody_switched_it_off(self) -> None:
+        self.ok(self.tv.run(self.tv.release("1.0.0"), "--no-start"))
+        self.ok(self.tv.run(self.tv.release("1.0.0")))
+        self.assertEqual(self.tv.logged(self.TURNED_ON), [self.TURNED_ON])
+
+    def test_without_systemd(self) -> None:
+        (self.tv.path / "systemctl").unlink()
+        self.tv.suite()
+        self.ok(self.tv.run(self.tv.release("1.0.0"), "--no-auto-update"))
+        self.assertIn("disable plasma-glance-update.timer", asked(self.tv))
+        said = self.ok(self.tv.run(self.tv.release("1.1.0")))
+        self.assertNotIn("enable plasma-glance-update.timer", asked(self.tv))
+        self.assertIn("nightly update is switched off and stays off", said)
+
+
+class FailedBuilds(Case):
+    """A release that cannot be built is not built again every night."""
+
+    systemd = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok(self.tv.run(self.tv.release("1.0.0")))
+        self.tv.runtime(qt="6.9.0")  # the released programs do not fit: every release is built
+
+    def updater(self, *program: str) -> dict[str, str]:
+        """The environment systemd gives the process 4711, which runs `program`."""
+        write(self.tv.root / "proc/4711/cmdline", "\0".join(program) + "\0")
+        return {"SYSTEMD_EXEC_PID": "4711"}
+
+    def nightly(self) -> dict[str, str]:
+        return self.updater(f"{self.tv.data}/current/bin/plasma-glance", "update")
+
+    def built(self) -> bool:
+        return bool(self.tv.logged("cmake -S"))
+
+    def held(self) -> str:
+        path = self.tv.data / "build-failed"
+        return path.read_text() if path.exists() else ""
+
+    def test_one_attempt_by_night(self) -> None:
+        for step, why in (("configure", "the build could not be configured"), ("build", "the build failed"),
+                          ("install", "the build could not be installed")):
+            with self.subTest(step):
+                (self.tv.data / "build-failed").unlink(missing_ok=True)
+                self.ok(self.update("1.1.0", STUB_CMAKE_FAIL=step, **self.nightly()), 1)
+                self.assertTrue(self.built())
+                first = self.reported()
+                self.assertIn(why, first)
+                self.assertIn("It is built again only for Update now, plasma-glance update or a newer release.", first)
+                self.assertEqual(self.held(), "1.1.0\n" + first)
+                said = self.ok(self.update("1.1.0", **self.nightly()), 1)
+                self.assertFalse(self.built(), "not again, though it would work now")
+                self.assertEqual(self.reported(), first, "the record keeps its reason")
+                self.assertIn("is not built again", said)
+                self.assertEqual(self.tv.current, "1.0.0")
+
+    def test_a_person_and_a_newer_release_try_again(self) -> None:
+        terminal = self.updater("/usr/bin/plasmashell")  # what it was started from has systemd's variable
+        people = ({}, {"SYSTEMD_EXEC_PID": "4712"}, {"SYSTEMD_EXEC_PID": "../x"}, terminal)
+        for version, extra in (*(("1.1.0", person) for person in people), ("1.2.0", None)):
+            with self.subTest(version=version, extra=extra):
+                write(self.tv.data / "build-failed", "1.1.0\nwhy\n")
+                extra = self.nightly() if extra is None else extra
+                self.ok(self.update(version, STUB_CMAKE_FAIL="build", **extra), 1)
+                self.assertTrue(self.built())
+                self.assertEqual(self.held().split("\n")[0], version)
+
+    def test_the_suites_nightly_job_says_so_itself(self) -> None:
+        self.ok(self.update("1.1.0", STUB_CMAKE_FAIL="build"), 1)
+        self.ok(self.update("1.1.0", PLASMA_GLANCE_NIGHTLY="1"), 1)
+        self.assertFalse(self.built())
+        job = json.loads((PACKAGING / "services.json.in").read_text())["services"][1]
+        self.assertEqual(job["environment"], {"PLASMA_GLANCE_NIGHTLY": "1"})
+
+    def test_a_success_forgets_it(self) -> None:
+        self.ok(self.update("1.1.0", STUB_CMAKE_FAIL="build"), 1)
+        self.ok(self.update("1.1.0"))
+        self.assertEqual((self.tv.current, self.held()), ("1.1.0", ""))
+
+    def test_released_programs_that_fit_by_now_are_used(self) -> None:
+        self.ok(self.update("1.1.0", STUB_CMAKE_FAIL="build"), 1)
+        self.tv.runtime()
+        self.ok(self.update("1.1.0", **self.nightly()))
+        self.assertEqual((self.tv.current, self.held(), self.built()), ("1.1.0", "", False))
+
+    def test_missing_tools_are_no_failed_build(self) -> None:
+        # They are installed, and the next night builds.
+        cmake = self.tv.path / "cmake"
+        stub = cmake.resolve()
+        cmake.unlink()
+        self.ok(self.update("1.1.0", **self.nightly()), 1)
+        self.assertEqual(self.held(), "")
+        cmake.symlink_to(stub)
+        self.ok(self.update("1.1.0", **self.nightly()))
+        self.assertEqual(self.tv.current, "1.1.0")
+
+    def interrupted(self, number: int) -> str:
+        """A build that ends with this signal to all of the installer, as systemd stops a unit."""
+        (self.tv.path / "cmake").unlink(missing_ok=True)
+        write(self.tv.path / "cmake", f'#!/bin/sh\ncp "{self.tv.data}/build-failed" "{self.tv.root}/during"\n'
+              f"kill -{number} $PPID\nexit 1\n", 0o755)
+        done = self.update("1.1.0", **self.nightly())
+        self.assertNotEqual(done.returncode, 0)
+        return self.held()
+
+    def test_switched_off_in_the_middle_is_no_failure(self) -> None:
+        self.assertEqual(self.interrupted(15), "")
+        self.assertIn("did not finish", (self.tv.root / "during").read_text())
+        # Ended by systemd after the updater gave up on it.
+        clock = self.tv.root / "clock"
+        (self.tv.path / "date").unlink()
+        write(self.tv.path / "date", f'#!/bin/sh\necho x >>"{clock}"\nexpr $(wc -l <"{clock}") \\* 1600\n', 0o755)
+        for tool in ("expr", "wc"):
+            (self.tv.path / tool).symlink_to(shutil.which(tool))
+        self.assertIn("did not finish", self.interrupted(15))
+        # Killed, as the updater does when it takes too long: not every night again.
+        self.assertIn("did not finish", self.interrupted(9))
+
+    def test_it_leaves_the_computer_to_the_person(self) -> None:
+        real = shutil.which("nice")
+        (self.tv.path / "nice").unlink()
+        write(self.tv.path / "nice", f'#!/bin/sh\necho "nice $*" >>"$STUB_LOG"\nexec {real} "$@"\n', 0o755)
+        (self.tv.path / "nproc").unlink(missing_ok=True)
+        for cores, jobs in ((1, 1), (2, 1), (4, 2), (6, 3), (32, 4)):
+            with self.subTest(cores):
+                write(self.tv.path / "nproc", f"#!/bin/sh\necho {cores}\n", 0o755)
+                self.ok(self.update(f"1.1.{cores}"))
+                build, = self.tv.logged("nice -n 19 cmake --build")
+                self.assertTrue(build.endswith(f" -j{jobs}"), build)
+        # An installation that somebody waits for uses all of it.
+        self.ok(self.tv.run(self.tv.release("1.2.0"), "--source-tarball", str(self.tv.source("1.2.0"))))
+        self.assertEqual(self.tv.logged("nice"), [])
+        self.assertTrue(self.tv.logged("cmake --build")[0].endswith(" -j32"))
+
+
 class Programs(Case):
     """A prebuilt program is started only after its file was found to fit."""
 
@@ -483,6 +654,18 @@ class Programs(Case):
         self.assertEqual((self.tv.current, self.tv.logged("service")), ("1.0.0", []))
         self.assertFalse((self.tv.data / "failed-version").exists())
         self.assertFalse((self.tv.data / "releases/1.1.0").exists(), "the next run downloads it again")
+
+    def test_a_symbol_that_is_missing_is_found_before_the_switch(self) -> None:
+        """Versions say nothing about single symbols: the self-check looks all of them up at once."""
+        installer = self.tv.release("1.0.0")
+        service = installer.parents[2] / "bin/plasma-glance-service"
+        write(service, 'echo "service $* ${LD_BIND_NOW:-}" >>"$STUB_LOG"\n'.join(("#!/bin/sh\n", "")), 0o755)
+        self.ok(self.tv.run(installer))
+        self.assertEqual(self.tv.logged("service"), ["service --self-check 1"])
+        staged = self.staged("1.1.0")
+        shutil.copy(service, self.tv.data / "releases/1.1.0/bin/plasma-glance-service")
+        self.ok(self.tv.run(staged, "--update"))
+        self.assertEqual(self.tv.logged("service"), ["service --self-check 1"])
 
     def test_a_check_that_cannot_be_made_starts_nothing(self) -> None:
         installer = self.tv.release("1.0.0")
@@ -703,6 +886,15 @@ class TheSuitesArchive(Case):
 
 
 class Everywhere(unittest.TestCase):
+    def test_every_code_is_one_of_the_suites(self) -> None:
+        """Programs match on them, so none may be made up (the suite's docs/contracts.md, section 16)."""
+        known = {"kde.bigscreen-missing", "kde.kwin-missing", "kde.layershellqt-missing", "qt.too-old",
+                 "qt.no-multimedia", "qt.no-wayland-client", "binary.no-program", "dbus.no-session-bus",
+                 "service.no-user-manager", "media.no-vaapi"}
+        needs = json.loads((PACKAGING / "requirements.json").read_text())
+        entries = needs["requires"] + [entry for feature in needs["features"] for entry in feature["requires"]]
+        self.assertEqual({entry["code"] for entry in entries} - known, set())
+
     def test_no_script_knows_a_distribution_by_name(self) -> None:
         for name in ("get.sh", "install.sh", "fits.awk"):
             text = (PACKAGING / name).read_text()

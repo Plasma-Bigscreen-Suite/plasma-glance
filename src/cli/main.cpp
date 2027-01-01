@@ -1,5 +1,6 @@
 // plasma-glance: the command line and the plasma-glance:// link handler. Thin: it builds one
 // Execute request and prints the answer.
+#include "buildrecord.h"
 #include "client.h"
 #include "command.h"
 #include "updater.h"
@@ -36,9 +37,11 @@ int main(int argc, char **argv) {
         break;
     }
     const QDBusConnection bus = QDBusConnection::sessionBus();
-    const ClientResult result = parsed.action == Action::Settings        ? runOpenSettings(bus)
-                                : parsed.action == Action::CloseSettings ? runCloseSettings(bus)
-                                                                         : runExecute(bus, parsed.request);
+    ClientResult result = parsed.action == Action::Settings        ? runOpenSettings(bus)
+                          : parsed.action == Action::CloseSettings ? runCloseSettings(bus)
+                                                                   : runExecute(bus, parsed.request);
+    if (parsed.request.value(QStringLiteral("command")) == QLatin1String("get_state"))
+        result.output = glance::withBuiltHere(result.output, dataDirectory());
     if (!result.output.isEmpty())
         std::printf("%s\n", qPrintable(result.output));
     if (!result.error.isEmpty())

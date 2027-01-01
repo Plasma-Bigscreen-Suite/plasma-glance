@@ -74,6 +74,7 @@ jobs:
         sh ci/run-level.sh integration
       # A test that is missing or skips itself fails its level.
       expected-unit: |
+        unit_buildrecord
         unit_cards
         unit_command
         unit_controls
@@ -230,6 +231,9 @@ jobs:
         fedora_static_check
         fedora_named_packages
         fedora_existing_television
+        fedora_existing_television_goes_back
+        fedora_existing_television_builds
+        fedora_existing_television_ends
         fedora_install
         fedora_install_again
         fedora_status
@@ -256,6 +260,8 @@ jobs:
         ubuntu_log_in
         ubuntu_static_check
         ubuntu_existing_television
+        ubuntu_existing_television_goes_back
+        ubuntu_existing_television_ends
         ubuntu_install
         ubuntu_install_again
         ubuntu_status

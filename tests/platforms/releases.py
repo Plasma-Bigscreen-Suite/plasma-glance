@@ -5,6 +5,8 @@
     9.0.1   newer still, and broken: it passes its self-check and ends as soon as it is started
     9.0.2   newer still, and worse: it takes its name on the bus, which is when systemd calls it
             started, and ends a second later, every time
+    9.0.3   (fedora) newer, with the programs of 0.0.0, which do not fit there: it has to be built
+    9.0.4   (fedora) the same, and its source cannot be built
     0.7.0   (fedora, ubuntu) the release televisions have now, as published
 
 and suite.pyz, the suite's released program with 0.0.0 in its tested set. Where the published programs
@@ -24,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "plasma-glance"
-NEW, BROKEN, CRASHING = "9.0.0", "9.0.1", "9.0.2"
+NEW, BROKEN, CRASHING, FOREIGN, UNBUILDABLE = "9.0.0", "9.0.1", "9.0.2", "9.0.3", "9.0.4"
 # What 9.0.1 and 9.0.2 are made of instead of Glance's own sources, quickly built.
 ENDS = r"""
 #include <QCoreApplication>
@@ -62,7 +64,7 @@ def break_it(source: Path, version: str) -> None:
     if version == CRASHING:
         targets += "target_compile_definitions(plasma-glance-service PRIVATE TAKES_THE_NAME)\n"
     path.write_text(first + targets + rest)
-    (source / "ends.cpp").write_text(ENDS)
+    (source / "ends.cpp").write_text(ENDS if version != UNBUILDABLE else "#error this release cannot be built\n")
 
 
 def run(*argv) -> None:
@@ -98,7 +100,7 @@ def make(version: str, inputs: Path, out: Path, work: Path, suite: Path, build: 
         tar.extractall(work, filter="data")
     (work / f"{NAME}-0.0.0").rename(source)
     (source / "VERSION").write_text(version + "\n")
-    if version in (BROKEN, CRASHING):
+    if version in (BROKEN, CRASHING, UNBUILDABLE):
         break_it(source, version)
     pack(source, release / f"{NAME}-{version}-source.tar.gz")
     tree = work / f"{NAME}-{version}-x86_64"
@@ -150,6 +152,8 @@ def main(platform: str, inputs: Path, out: Path) -> None:
     with tempfile.TemporaryDirectory() as work:
         for version in (NEW, BROKEN, CRASHING):
             make(version, inputs, out, Path(work), suite, build=platform != "alpine")
+        for version in (FOREIGN, UNBUILDABLE) if platform == "fedora" else ():
+            make(version, inputs, out, Path(work), suite, build=False)
     pinned(suite, out)
     run("chmod", "-R", "a+rX", out)
 

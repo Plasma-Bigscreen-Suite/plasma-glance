@@ -28,6 +28,12 @@ QUESTION = "systemctl --user show-environment"
 # too, and a release that ended again and again must not keep the one before from starting.
 RESET = "systemctl --user reset-failed plasma-glance.service"
 RESTART = "systemctl --user restart plasma-glance.service"
+# An update asks whether the nightly update is switched off, and then leaves it off. 0.7.0 turned it
+# on again with every release. The recording switches it off in "upgrade without automatic updates".
+ASKS = "systemctl --user is-enabled plasma-glance-update.timer"
+TURN_ON = "systemctl --user enable --now plasma-glance-update.timer"
+ASKED = {"install again", "upgrade", "update", "update to the staged release", "update that fails"}
+STAYS_OFF = {"update", "update to the staged release", "update that fails"}
 GET = ".local/share/plasma-glance/get.sh"
 # The one new file, in Glance's own folder: what this release needs, for the suite's `doctor`.
 NEEDS = ".local/share/plasma-glance/requirements.json"
@@ -105,6 +111,12 @@ class SystemdUnchanged(unittest.TestCase):
                     self.assertEqual(calls.count(RESET), 1)
                     self.assertEqual(calls[calls.index(RESET) + 1], RESTART)
                     calls.remove(RESET)
+                self.assertEqual(calls.count(ASKS), step in ASKED)
+                if step in ASKED:
+                    calls.remove(ASKS)
+                if step in STAYS_OFF:
+                    self.assertEqual(before["calls"].count(TURN_ON), 1)
+                    before["calls"].remove(TURN_ON)
                 self.assertEqual(now[step], before)
 
     def test_a_reset_that_fails_ends_nothing(self) -> None:

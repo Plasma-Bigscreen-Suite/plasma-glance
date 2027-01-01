@@ -438,6 +438,65 @@ private Q_SLOTS:
         QTRY_VERIFY(!f.window->view());
     }
 
+    void aLongRecordStaysOnTheCard_data() { nothingIsCutOffAtAnyEdgeMargin_data(); }
+
+    // The updater may write a thousand characters (why a release cannot be installed, and the packages
+    // to install). The card shows what there is room for; the usual records are whole.
+    void aLongRecordStaysOnTheCard() {
+        QFETCH(int, overscan);
+        Fixture f("{\"motion\": \"none\", \"overscan\": " + QByteArray::number(overscan / 100.0) + "}");
+        const auto show = [this, &f](const QString &result) {
+            glance::UpdateRecord record;
+            record.checked = QStringLiteral("2026-12-06T04:41:00Z");
+            record.result = result;
+            QVERIFY(writeFile(f.data.path() + QStringLiteral("/update-state.json"),
+                              glance::updateRecordToJson(record)));
+            QQuickView *view = f.openView();
+            QVERIFY(view);
+            key(view, Qt::Key_Down, 3);
+            QTest::qWait(50);
+        };
+        const auto find = [&f](const char *name) {
+            return f.window->view()->rootObject()->findChild<QQuickItem *>(QLatin1String(name));
+        };
+        const auto lastValue = [&find]() -> QQuickItem * {
+            for (QQuickItem *row : find("settingsUpdateInfo")->childItems().first()->childItems()) {
+                for (QQuickItem *text : row->childItems()) {
+                    if (text->objectName() == QLatin1String("settingsUpdateValue2"))
+                        return text;
+                }
+            }
+            return nullptr;
+        };
+        for (const QString &usual :
+             {QStringLiteral("v1.3.0 did not work here before; staying on 1.2.3"),
+              QStringLiteral("The installer is missing; install Plasma Glance again")}) {
+            show(usual);
+            QVERIFY(find("settingsUpdateInfo")->isVisible());
+            QVERIFY(lastValue());
+            QVERIFY(lastValue()->property("text").toString().endsWith(usual));
+            QVERIFY(!lastValue()->property("truncated").toBool());
+            f.window->close();
+            QTRY_VERIFY(!f.window->view());
+        }
+        QString why = QStringLiteral("v1.3.0 cannot be installed here: ");
+        while (why.size() < 1000)
+            why += QStringLiteral("qt6-qtdeclarative-devel ");
+        show(why.left(1000));
+        auto *card = find("settingsUpdateInfo");
+        QVERIFY(lastValue()->property("truncated").toBool());
+        QCOMPARE(lastValue()->property("text").toString().size(), 1000 + 18);
+        QVERIFY(lastValue()->property("lineCount").toInt() >= 4);
+        const QRectF shown = card->mapRectToItem(f.window->view()->rootObject(), card->boundingRect());
+        const qreal edge = 1080 - 1080 * overscan / 100.0;
+        QVERIFY2(shown.bottom() <= edge, qPrintable(QString::number(shown.bottom())));
+        if (overscan <= 5) {
+            auto *message = find("settingsMessage");
+            QVERIFY2(shown.bottom() <= message->y(), qPrintable(QString::number(shown.bottom())));
+        }
+        shoot(f.window->view(), QStringLiteral("long-record-%1").arg(overscan));
+    }
+
     void nothingIsCutOffAtAnyEdgeMargin_data() {
         QTest::addColumn<int>("overscan");
         QTest::newRow("no margin") << 0;

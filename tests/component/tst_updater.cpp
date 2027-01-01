@@ -98,7 +98,10 @@ private Q_SLOTS:
         err = std::tmpfile();
         writeFile(dir.path() + QStringLiteral("/get.sh"), "true\n");
         QFile::remove(dir.path() + QStringLiteral("/failed-version"));
+        QFile::remove(dir.path() + QStringLiteral("/build-failed"));
         QFile::remove(dir.path() + QStringLiteral("/update-state.json"));
+        qunsetenv("SYSTEMD_EXEC_PID");
+        qunsetenv("PLASMA_GLANCE_NIGHTLY");
         QDir(dir.path() + QStringLiteral("/releases")).removeRecursively();
     }
 
@@ -234,6 +237,49 @@ private Q_SLOTS:
         QCOMPARE(update(), 75);
         QCOMPARE(record().result, QStringLiteral("Found v0.2.0, staged; built here, because the released "
                                                  "programs cannot be used (they do not fit this system: x)"));
+    }
+
+    void builtHereOutlivesTheNextCheck() {
+        // Installed by an updater that did not know: the file is all there is.
+        writeFile(dir.path() + QStringLiteral("/releases/0.2.0/share/plasma-glance/BUILT_HERE"),
+                  "they do not fit this system: x\n");
+        const QString why =
+            QStringLiteral("Up to date (latest: v0.2.0); built here, because the released programs cannot be "
+                           "used (they do not fit this system: x)");
+        for (int night = 0; night < 2; ++night) {
+            QCOMPARE(update(QStringLiteral("0.2.0")), 0);
+            QCOMPARE(record().result, why);
+        }
+        QVERIFY(
+            contents(out).contains(QStringLiteral("is up to date (latest: v0.2.0); built here, because")));
+    }
+
+    void aFailedBuildIsNotTriedEveryNight() {
+        writeFile(dir.path() + QStringLiteral("/build-failed"), "0.2.0\nthe build failed\n");
+        const QString why = QStringLiteral("v0.2.0 cannot be installed here: the build failed");
+        const auto asNight = [this](const char *name, const QByteArray &value) {
+            qputenv(name, value);
+            calls.clear();
+            const int status = update();
+            qunsetenv(name);
+            return status;
+        };
+        const QByteArray self = QByteArray::number(QCoreApplication::applicationPid());
+        QCOMPARE(asNight("SYSTEMD_EXEC_PID", self), 0);
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(record().result, why);
+        QVERIFY(contents(out).contains(QStringLiteral("Staying on Plasma Glance 0.1.0. ") + why));
+        QCOMPARE(asNight("PLASMA_GLANCE_NIGHTLY", "1"), 0);
+        QCOMPARE(calls.size(), 1);
+        // A person, also in a terminal that something of systemd started; and a newer release.
+        QCOMPARE(asNight("SYSTEMD_EXEC_PID", "1"), 0);
+        QCOMPARE(calls.size(), 2);
+        QCOMPARE(record().result, QStringLiteral("Updated to v0.2.0"));
+        latest =
+            QStringLiteral("https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/tag/v0.2.1");
+        QCOMPARE(asNight("SYSTEMD_EXEC_PID", self), 0);
+        QCOMPARE(calls.size(), 2);
+        QCOMPARE(calls.last().pinned, QStringLiteral("v0.2.1"));
     }
 
     void switchesToTheStagedReleaseWithoutTheNetwork() {

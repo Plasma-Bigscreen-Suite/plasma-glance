@@ -862,6 +862,11 @@ private Q_SLOTS:
         QVERIFY(writeFile(data.path() + QStringLiteral("/update-state.json"),
                           glance::updateRecordToJson(record)));
         QCOMPARE(info(1), QStringLiteral("v0.2.0, waiting"));
+        QVERIFY(writeFile(data.path() + QStringLiteral("/releases/0.1.0/share/plasma-glance/BUILT_HERE"),
+                          "they do not fit this system\n"));
+        QCOMPARE(info(0), QStringLiteral("0.1.0, built here"));
+        // Update now builds a release again whose build failed.
+        QVERIFY(writeFile(data.path() + QStringLiteral("/build-failed"), "0.2.0\nno\n"));
 
         // Update now switches to it.
         for (int key : {Qt::Key_Down, Qt::Key_Down, Qt::Key_Down, Qt::Key_Return, Qt::Key_Down})
@@ -872,6 +877,7 @@ private Q_SLOTS:
         model.key(Qt::Key_Return, false);
         QTRY_COMPARE(model.message(), QStringLiteral("Switching to v0.2.0; Glance restarts"));
         QVERIFY(f.systemd.calls.contains(QStringLiteral("StartUnit plasma-glance-update.service replace")));
+        QVERIFY(!QFile::exists(data.path() + QStringLiteral("/build-failed")));
         // Installed since: the plain hint again.
         UpdateTimer newer(QDBusConnection::sessionBus(), 2000, data.path(), QStringLiteral("0.2.0"));
         SettingsController after(*f.harness.settings, *f.harness.service, *f.harness.bridge, newer);

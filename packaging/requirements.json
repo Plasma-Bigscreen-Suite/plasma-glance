@@ -143,7 +143,7 @@
    "requires": [
     {
      "id": "layer-shell-protocol",
-     "code": "compositor.no-layer-shell",
+     "code": "kde.kwin-missing",
      "fact": "compositor.layer_shell",
      "is": true,
      "why": "that needs a compositor with the layer-shell protocol, such as KWin 5.20 or newer",

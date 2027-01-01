@@ -32,13 +32,16 @@ public:
     void refresh();
     // Enables and starts, or stops and disables, the timer. `done` gets whether it was done.
     void setEnabled(bool enabled, std::function<void(bool ok)> done);
-    // Starts plasma-glance-update.service once. `done` gets whether it was done.
+    // Starts plasma-glance-update.service once, for a person: a release whose build failed before is
+    // built again. `done` gets whether it was done.
     void updateNow(std::function<void(bool ok)> done);
     // Starts plasma-glance-update.service if the timer is on (asked again, not remembered): for the
     // moments a waiting release may be switched to. `why` goes to the log.
     void startIfOn(const QString &why);
 
     QString installed() const { return m_installed; }
+    // Whether the installed release was built on this computer.
+    bool builtHere() const;
     // What the updater did last, read now.
     UpdateRecord record() const;
     // The staged release still waiting to be switched to; empty when none.

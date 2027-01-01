@@ -429,6 +429,12 @@ Item {
             radius: 24 * root.unit
             color: root.cardColor
 
+            FontMetrics {
+                id: valueMetrics
+
+                font.pixelSize: 28 * root.unit
+            }
+
             Column {
                 id: updateLines
 
@@ -450,6 +456,8 @@ Item {
                         spacing: 4 * root.unit
 
                         Text {
+                            id: updateLabel
+
                             width: parent.width
                             text: updateLine.modelData.label
                             color: root.secondaryColor
@@ -459,11 +467,19 @@ Item {
 
                         Text {
                             width: parent.width
+                            objectName: "settingsUpdateValue" + updateLine.index
                             text: updateLine.modelData.value
                             textFormat: Text.PlainText
                             color: root.textColor
                             font.pixelSize: 28 * root.unit
                             wrapMode: Text.Wrap
+                            // A long reason ends where the page does, but never before four lines:
+                            // update-state.json and the log have all of it.
+                            maximumLineCount: updateLine.index < 2
+                                ? 4 : Math.max(4, Math.floor((body.height - updateCard.y - 2 * updateLines.y
+                                                              - updateLine.y - updateLabel.height - updateLine.spacing)
+                                                             / valueMetrics.height))
+                            elide: Text.ElideRight
                         }
                     }
                 }

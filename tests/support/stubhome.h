@@ -100,7 +100,8 @@ public:
             QStringLiteral("mktemp"),    QStringLiteral("tar"),      QStringLiteral("gzip"),
             QStringLiteral("sha256sum"), QStringLiteral("sleep"),    QStringLiteral("chmod"),
             QStringLiteral("nproc"),     QStringLiteral("env"),      QStringLiteral("ls"),
-            QStringLiteral("od"),        QStringLiteral("rmdir")};
+            QStringLiteral("od"),        QStringLiteral("rmdir"),    QStringLiteral("nice"),
+            QStringLiteral("date")};
         for (const QString &tool : tools) {
             if (withoutTools.contains(tool))
                 continue;

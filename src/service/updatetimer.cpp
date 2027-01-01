@@ -1,5 +1,6 @@
 #include "updatetimer.h"
 
+#include "buildrecord.h"
 #include "logging.h"
 
 #include <QFile>
@@ -33,6 +34,7 @@ void UpdateTimer::setEnabled(bool enabled, std::function<void(bool)> done) {
 
 void UpdateTimer::updateNow(std::function<void(bool)> done) {
     qCInfo(lcService) << "update asked for from the settings";
+    forgetFailedBuild(m_dataDir);
     m_units->startUpdate(std::move(done));
 }
 
@@ -47,6 +49,10 @@ void UpdateTimer::startIfOn(const QString &why) {
     });
 }
 
+bool UpdateTimer::builtHere() const {
+    return !m_dataDir.isEmpty() && !builtHereReason(m_dataDir, m_installed).isEmpty();
+}
+
 UpdateRecord UpdateTimer::record() const {
     // Not told where the updater keeps it.
     if (m_dataDir.isEmpty())
@@ -56,10 +62,7 @@ UpdateRecord UpdateTimer::record() const {
 }
 
 QString UpdateTimer::waiting() const {
-    QFile failed(m_dataDir + QStringLiteral("/failed-version"));
-    const QString failedVersion =
-        failed.open(QIODevice::ReadOnly) ? QString::fromUtf8(failed.readLine()).trimmed() : QString();
-    return waitingRelease(record(), m_installed, failedVersion);
+    return waitingRelease(record(), m_installed, firstLine(m_dataDir + QStringLiteral("/failed-version")));
 }
 
 } // namespace glance
