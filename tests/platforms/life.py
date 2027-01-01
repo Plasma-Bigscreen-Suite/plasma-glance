@@ -159,6 +159,8 @@ class Life:
         return self.run("sh", script, *arguments, code=code, **extra)
 
     def log_in(self) -> None:
+        # KWin locks a session nobody touches for five minutes, and builds take longer than that.
+        (self.home / ".config/kscreenlockerrc").write_text("[Daemon]\nAutolock=false\nLockOnResume=false\n")
         screen = ["kwin_wayland", "--virtual", "--socket", "wayland-0", "--width", "1280", "--height", "720"]
         painted = {"KWIN_COMPOSE": "Q"}  # without a graphics card
         if self.systemd:
