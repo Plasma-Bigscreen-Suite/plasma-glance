@@ -50,6 +50,8 @@ install(TARGETS plasma-glance plasma-glance-service RUNTIME DESTINATION bin)
 configure_file(packaging/BUILD-INFO.in "${PROJECT_BINARY_DIR}/BUILD-INFO" @ONLY)
 install(FILES "${PROJECT_BINARY_DIR}/BUILD-INFO" DESTINATION share/plasma-glance)
 install(PROGRAMS packaging/install.sh packaging/get.sh DESTINATION share/plasma-glance)
+install(FILES packaging/fits.awk packaging/services.json.in packaging/capabilities.toml
+    packaging/requirements.json DESTINATION share/plasma-glance)
 install(DIRECTORY packaging/systemd packaging/dbus packaging/applications DESTINATION share/plasma-glance)
 
 if(BUILD_TESTING)

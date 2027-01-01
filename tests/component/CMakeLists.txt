@@ -20,3 +20,17 @@ foreach(name adapters cameraprovider camerasprovider cardgridscreenshots cardima
              pictureprovider presenter screenshots videoprovider)
     glance_test(component component_${name} SOURCES tst_${name}.cpp LIBRARIES glance_test_support glance_cli)
 endforeach()
+
+# Two views more among Glance's own, which import what is not installed (the self-check).
+qt_add_resources(component_overlaywindow absent_views PREFIX /qt/qml/org/bigscreen/glance
+    BASE ${PROJECT_SOURCE_DIR}/tests/fixtures/views
+    FILES ${PROJECT_SOURCE_DIR}/tests/fixtures/views/NoMultimedia.qml
+          ${PROJECT_SOURCE_DIR}/tests/fixtures/views/UsesNoMultimedia.qml)
+
+# The scripts of packaging/, without Qt or a session: Python's standard library and a POSIX shell. They
+# install many times, each in a home of its own.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+foreach(name test_fits test_portable_install test_systemd_unchanged)
+    add_test(NAME ${name} COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tests/portable/${name}.py)
+    set_tests_properties(${name} PROPERTIES LABELS component TIMEOUT 300)
+endforeach()

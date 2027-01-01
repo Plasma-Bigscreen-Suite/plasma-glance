@@ -303,7 +303,8 @@ QVariantList SettingsController::rows() const {
         else if (row.key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Missing)
             hint = QStringLiteral("The update timer is not installed here");
         else if (row.key == QLatin1String("auto_update") && m_updates.state() == UpdateTimer::State::Unknown)
-            hint = QStringLiteral("systemd has not said yet whether the update timer is on");
+            hint =
+                QStringLiteral("%1 has not said yet whether the update timer is on").arg(m_updates.manager());
         const bool enabled =
             updates || (row.key != QLatin1String("auto_update") && row.key != QLatin1String("update_now"));
         rows.append(QVariantMap{{QStringLiteral("key"), row.key},
@@ -471,6 +472,8 @@ QVariantList SettingsController::updateInfo() const {
     QString installed = m_updates.installed();
     if (installed.isEmpty())
         installed = m_service.stateJson().value(QStringLiteral("version")).toString();
+    if (m_updates.builtHere())
+        installed += QStringLiteral(", built here");
     QString checked = QStringLiteral("Never");
     const QDateTime when = QDateTime::fromString(record.checked, Qt::ISODate);
     if (when.isValid())
@@ -849,7 +852,7 @@ void SettingsController::run(const QString &action) {
         const bool on = updates != UpdateTimer::State::On;
         m_updates.setEnabled(on, [self, on](bool ok) {
             if (self)
-                self->setMessage(!ok  ? QStringLiteral("systemd refused the change")
+                self->setMessage(!ok  ? QStringLiteral("%1 refused the change").arg(self->m_updates.manager())
                                  : on ? QStringLiteral("The nightly update is on")
                                       : QStringLiteral("The nightly update is off"));
         });
@@ -861,7 +864,8 @@ void SettingsController::run(const QString &action) {
                 : QStringLiteral("Switching to %1; Glance restarts").arg(waiting);
         m_updates.updateNow([self, started](bool ok) {
             if (self)
-                self->setMessage(ok ? started : QStringLiteral("systemd refused the update"));
+                self->setMessage(ok ? started
+                                    : QStringLiteral("%1 refused the update").arg(self->m_updates.manager()));
         });
     }
 }

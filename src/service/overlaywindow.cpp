@@ -10,6 +10,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QtQml/QQmlExtensionPlugin>
 
@@ -32,10 +33,21 @@ int runSelfCheck(const QStringList &views, const QString &version, FILE *out, FI
     QQmlEngine engine;
     QuickOverlayWindow window;
     QStringList errors = window.errors();
+    // Qt Multimedia's QML module is a package of its own on many systems. Without it everything but
+    // cameras, pictures and video works (packaging/requirements.json says the same).
+    static const QRegularExpression absent(QStringLiteral("module \"QtMultimedia[^\"]*\" is not installed"));
+    QStringList limited;
     for (const QString &view : views) {
         QQmlComponent component(&engine, viewUrl(view));
-        errors.append(texts(component.errors()));
+        const QStringList problems = texts(component.errors());
+        if (problems.filter(absent).isEmpty())
+            errors.append(problems);
+        else
+            limited.append(view);
     }
+    if (!limited.isEmpty())
+        std::fprintf(err, "Qt Multimedia's QML module is not installed; without it these do not show: %s\n",
+                     qPrintable(limited.join(QLatin1String(", "))));
     if (!errors.isEmpty()) {
         std::fprintf(err, "self-check failed:\n%s\n", qPrintable(errors.join(QLatin1Char('\n'))));
         return 1;

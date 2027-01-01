@@ -60,6 +60,13 @@ private:
         return result;
     }
 
+    QString result() const {
+        return QJsonDocument::fromJson(readFile(s->data() + QStringLiteral("/update-state.json")))
+            .object()
+            .value(QStringLiteral("result"))
+            .toString();
+    }
+
     QString current() const { return QFileInfo(s->data() + QStringLiteral("/current")).symLinkTarget(); }
 
 private Q_SLOTS:
@@ -133,6 +140,44 @@ private Q_SLOTS:
             QJsonDocument::fromJson(readFile(s->data() + QStringLiteral("/update-state.json"))).object();
         QCOMPARE(done.value(QStringLiteral("staged")).toString(), QString());
         QCOMPARE(done.value(QStringLiteral("result")).toString(), QStringLiteral("Updated to v0.2.0"));
+    }
+
+    void saysWhyItCannotBeInstalled() {
+        publish(QStringLiteral("0.2.0"));
+        // An older Qt than the release needs, and nothing to build it with.
+        s->setRuntime(QStringLiteral("6.5.0"), QStringLiteral("6.8.2"));
+        QVERIFY(QFile::remove(s->pathDir() + QStringLiteral("/cmake")));
+        QVERIFY(writeFile(s->pathDir() + QStringLiteral("/dnf"), "#!/bin/sh\n", true));
+        s->clearLog();
+        const ScriptResult update = this->update(QStringLiteral("v0.2.0"));
+        QCOMPARE(update.exitCode, 1);
+        QVERIFY(update.err.contains(QStringLiteral("sudo dnf install cmake gcc-c++ make qt6-qtbase-devel")));
+        QVERIFY(result().startsWith(
+            QStringLiteral("v0.2.0 cannot be installed here: the released programs cannot be used (they need "
+                           "Qt 6.8.0, this has 6.5.0), and cmake and a C++ compiler are needed")));
+        QVERIFY(result().contains(QStringLiteral("sudo dnf install cmake")));
+        QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));
+        QVERIFY(!s->logged(QStringLiteral("systemctl")));
+    }
+
+    void withoutSystemdTheSuiteRestartsIt() {
+        for (const QString &tool : {QStringLiteral("systemctl"), QStringLiteral("busctl")})
+            QVERIFY(QFile::remove(s->pathDir() + QLatin1Char('/') + tool));
+        QVERIFY(QDir(s->home()).removeRecursively());
+        QVERIFY(writeFile(s->home() + QStringLiteral("/.local/bin/bigscreen-suite"),
+                          "#!/bin/sh\necho \"suite $*\" >>\"$STUB_LOG\"\n"
+                          "[ \"$2\" != status ] || echo '{\"load\": \"loaded\", \"active\": \"active\"}'\n",
+                          true));
+        const QString tree = s->root() + QStringLiteral("/packing/plasma-glance-0.1.0-x86_64");
+        QCOMPARE(s->run(tree + QStringLiteral("/share/plasma-glance/install.sh")).exitCode, 0);
+        QVERIFY(QFile::exists(s->data() + QStringLiteral("/services.json")));
+        QVERIFY(!QDir(s->units()).exists());
+        publish(QStringLiteral("0.2.0"));
+        s->clearLog();
+        QCOMPARE(update(QStringLiteral("v0.2.0")).exitCode, 0);
+        QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.2.0"));
+        QCOMPARE(result(), QStringLiteral("Updated to v0.2.0"));
+        QCOMPARE(s->count(QStringLiteral("suite service restart plasma-glance.service")), 1);
     }
 };
 

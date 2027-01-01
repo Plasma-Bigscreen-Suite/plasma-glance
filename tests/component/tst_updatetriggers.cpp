@@ -7,7 +7,11 @@
 #include "updatetimer.h"
 #include "updatetriggers.h"
 
+#include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+
+#include <optional>
 
 using namespace testing;
 using glance::UpdateTimer;
@@ -170,6 +174,68 @@ private Q_SLOTS:
         stage(QStringLiteral("v0.2.0"));
         QCOMPARE(updates->record().staged, QStringLiteral("v0.2.0"));
         QCOMPARE(updates->installed(), QStringLiteral("0.1.0"));
+    }
+
+    void withoutSystemdTheSuiteIsAsked() {
+        make();
+        systemd->calls.clear();
+        const QString home = data->path();
+        const QByteArray before = qgetenv("HOME");
+        const auto restore = qScopeGuard([before] { qputenv("HOME", before); });
+        qputenv("HOME", home.toUtf8());
+        const QString command = home + QStringLiteral("/.local/bin/bigscreen-suite");
+        QVERIFY(writeFile(command, readFile(sourceDir() + QStringLiteral("/tests/fixtures/suite-service.sh")),
+                          true));
+        QVERIFY(writeFile(home + QStringLiteral("/on"), {}));
+        // The installer's record that systemd does not run Glance.
+        QVERIFY(writeFile(home + QStringLiteral("/services.json"), "{}"));
+        const auto asked = [&home] {
+            return QString::fromUtf8(readFile(home + QStringLiteral("/suite.log")))
+                .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        };
+        UpdateTimer suite(QDBusConnection::sessionBus(), 2000, home, QStringLiteral("0.1.0"));
+        QCOMPARE(suite.manager(), QStringLiteral("bigscreen-suite"));
+        QTRY_COMPARE(suite.state(), UpdateTimer::State::On);
+        QCOMPARE(asked(), QStringList{QStringLiteral("service status plasma-glance-update.timer --json")});
+
+        std::optional<bool> answer;
+        const auto done = [&answer](bool ok) { answer = ok; };
+        suite.setEnabled(false, done);
+        QTRY_COMPARE(suite.state(), UpdateTimer::State::Off);
+        QCOMPARE(answer, true);
+        QCOMPARE(asked().at(1), QStringLiteral("service auto-update plasma-glance-update.timer off"));
+        suite.setEnabled(true, done);
+        QTRY_COMPARE(suite.state(), UpdateTimer::State::On);
+        QCOMPARE(asked().at(3), QStringLiteral("service auto-update plasma-glance-update.timer on"));
+        answer.reset();
+        suite.updateNow(done);
+        QTRY_COMPARE(answer, true);
+        QCOMPARE(asked().last(), QStringLiteral("service start plasma-glance-update.service"));
+        // A wake starts it, as with systemd.
+        const qsizetype untilNow = asked().size();
+        const UpdateTriggers wakes(suite, QDBusConnection::sessionBus(), [this] { return now; });
+        triggers.reset();
+        logind->prepareForSleep(false);
+        QTRY_COMPARE(asked().size(), untilNow + 2);
+        QCOMPARE(asked().last(), QStringLiteral("service start plasma-glance-update.service"));
+
+        // It refuses, is killed, or is not there.
+        const QRegularExpression refused(QStringLiteral("bigscreen-suite refused"));
+        for (const QByteArray &body : {QByteArray("exit 1"), QByteArray("kill -9 $$")}) {
+            QVERIFY(writeFile(command, "#!/bin/sh\n" + body + "\n", true));
+            answer.reset();
+            QTest::ignoreMessage(QtWarningMsg, refused);
+            suite.updateNow(done);
+            QTRY_COMPARE(answer, false);
+        }
+        QVERIFY(QFile::remove(command));
+        answer.reset();
+        QTest::ignoreMessage(QtWarningMsg, refused);
+        suite.updateNow(done);
+        QTRY_COMPARE(answer, false);
+        suite.refresh();
+        QTRY_COMPARE(suite.state(), UpdateTimer::State::Missing);
+        QCOMPARE(systemd->calls, QStringList());
     }
 
     void noSystemBus() {

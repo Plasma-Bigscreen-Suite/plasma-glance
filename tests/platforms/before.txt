@@ -1,0 +1,5 @@
+# The published release that televisions have: its updater installs the one under test (run.sh).
+version 0.7.0
+773c2e4e8ef2b215afdb903e11dcf22d463b744b6ec17ed33cb842488eedcc2b  get.sh
+408ef517b5c8b209e98f160d06f54a842d39d5e3832c735d40de5b537f4aa964  plasma-glance-0.7.0-source.tar.gz
+3f87449f28948cb5a7db7240838d43e5c40998a3b251e79916e20dbf02d35412  plasma-glance-0.7.0-x86_64.tar.gz

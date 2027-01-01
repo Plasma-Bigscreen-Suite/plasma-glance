@@ -1,7 +1,8 @@
 // plasma-glance update: asks GitHub which release is the latest and, when it is newer than the
 // installed one and has not failed here before, runs the installed get.sh for it. Run nightly by
 // plasma-glance-update.timer. Exit status: 0 nothing to do or updated, 75 the television was busy
-// (the release stays staged; systemd tries again later), 1 anything else.
+// (the release stays staged; systemd tries again later), 1 anything else. A release whose build failed
+// here is left alone by the nightly runs; a person who runs this has it built again.
 #pragma once
 
 #include <QProcessEnvironment>
@@ -22,8 +23,9 @@ struct ProcessResult {
 using ProcessRunner = std::function<ProcessResult(const QString &program, const QStringList &arguments,
                                                   const QProcessEnvironment &env)>;
 
-// Runs programs with QProcess, at most `limitMs` each.
-ProcessRunner processRunner(int limitMs = 30 * 60 * 1000);
+// Runs programs with QProcess, at most `limitMs` each: a build at night uses few processors and takes
+// its time.
+ProcessRunner processRunner(int limitMs = 2 * 60 * 60 * 1000);
 
 // ${XDG_DATA_HOME:-~/.local/share}/plasma-glance
 QString dataDirectory();

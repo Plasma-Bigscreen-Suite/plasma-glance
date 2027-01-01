@@ -71,7 +71,8 @@ case "$prebuilt" in
         accept "from source" --from-source "Building Plasma Glance $version from source"
         ;;
     no-prebuilt)
-        accept fallback "" "Building Plasma Glance $version from source"
+        # Found out from the files: the installer does not start programs that cannot run.
+        accept fallback "" "they do not fit this system: plasma-glance-service: .*Qt_6_PRIVATE_API"
         ;;
     *)
         echo "verify-package.sh: unknown argument: $prebuilt" >&2

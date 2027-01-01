@@ -1,0 +1,16 @@
+{"schema": 1, "backend": "@BACKEND@", "services": [
+  {"name": "plasma-glance",
+   "description": "Plasma Glance: overlays and fullscreen experiences",
+   "program": ["@DATA@/current/bin/plasma-glance-service"],
+   "environment": {"QT_QPA_PLATFORM": "wayland", "QT_MEDIA_BACKEND": "ffmpeg",
+                   "QT_FFMPEG_DECODING_HW_DEVICE_TYPES": "vaapi"},
+   "after": ["session"],
+   "bus_name": "org.bigscreen.Glance",
+   "restart": {"when": "on-failure", "delay": 2, "limit": 5, "within": 60}},
+  {"name": "plasma-glance-update",
+   "description": "Plasma Glance: install a newer release, if there is one",
+   "program": ["@DATA@/current/bin/plasma-glance", "update"],
+   "environment": {"PLASMA_GLANCE_NIGHTLY": "1"},
+   "restart": {"when": "on-failure", "delay": 300, "limit": 4, "within": 3600},
+   "schedule": {"at": "04:40", "spread": 1800, "after_session": 120}}
+]}

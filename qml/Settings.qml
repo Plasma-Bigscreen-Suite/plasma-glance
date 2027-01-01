@@ -429,6 +429,12 @@ Item {
             radius: 24 * root.unit
             color: root.cardColor
 
+            FontMetrics {
+                id: valueMetrics
+
+                font.pixelSize: 28 * root.unit
+            }
+
             Column {
                 id: updateLines
 
@@ -450,6 +456,8 @@ Item {
                         spacing: 4 * root.unit
 
                         Text {
+                            id: updateLabel
+
                             width: parent.width
                             text: updateLine.modelData.label
                             color: root.secondaryColor
@@ -459,11 +467,22 @@ Item {
 
                         Text {
                             width: parent.width
+                            objectName: "settingsUpdateValue" + updateLine.index
                             text: updateLine.modelData.value
                             textFormat: Text.PlainText
                             color: root.textColor
                             font.pixelSize: 28 * root.unit
                             wrapMode: Text.Wrap
+                            // Five lines for the three values, as many as the usual records take: the
+                            // card then ends above the hint bar at every edge margin. What lies above the
+                            // last value says how many the first two have. update-state.json and the log
+                            // have all of a longer reason.
+                            maximumLineCount: updateLine.index < 2
+                                ? 2 : Math.max(1, 5 - Math.round((updateLine.y - 2 * (updateLabel.height
+                                                                                      + updateLine.spacing
+                                                                                      + updateLines.spacing))
+                                                                 / valueMetrics.height))
+                            elide: Text.ElideRight
                         }
                     }
                 }

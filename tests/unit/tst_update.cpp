@@ -98,10 +98,10 @@ private Q_SLOTS:
         // A reason never comes without a staged release.
         const UpdateRecord record = parseUpdateRecord("{\"reason\": \"busy\"}");
         QVERIFY(record.reason.isEmpty());
-        // Overlong text is cut.
+        // Overlong text is cut; what an installer says of missing packages is longer than a line.
         const UpdateRecord longOne =
-            parseUpdateRecord(QByteArray("{\"result\": \"") + QByteArray(1000, 'x') + QByteArray("\"}"));
-        QCOMPARE(longOne.result.size(), 200);
+            parseUpdateRecord(QByteArray("{\"result\": \"") + QByteArray(2000, 'x') + QByteArray("\"}"));
+        QCOMPARE(longOne.result.size(), 1000);
     }
 
     void waiting() {

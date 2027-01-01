@@ -189,11 +189,12 @@ private Q_SLOTS:
         QCOMPARE(install(release(QStringLiteral("0.1.0"))).exitCode, 0);
         // No cmake on this television, and a Qt older than the release needs.
         QVERIFY(QFile::remove(s->pathDir() + QStringLiteral("/cmake")));
+        QVERIFY(writeFile(s->pathDir() + QStringLiteral("/apt"), "#!/bin/sh\n", true));
         s->setRuntime(QStringLiteral("6.5.0"), QStringLiteral("6.8.2"));
         s->clearLog();
         const ScriptResult result = install(release());
         QCOMPARE(result.exitCode, 1);
-        QVERIFY(result.err.contains(QStringLiteral("sudo apt install cmake g++ qt6-base-dev")));
+        QVERIFY(result.err.contains(QStringLiteral("sudo apt install cmake g++ make qt6-base-dev")));
         QVERIFY(
             result.err.contains(QStringLiteral("Runtime Qt: 6.5.0; the release was built with Qt 6.8.0")));
         QCOMPARE(current(), s->data() + QStringLiteral("/releases/0.1.0"));

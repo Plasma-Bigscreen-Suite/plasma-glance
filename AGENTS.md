@@ -17,7 +17,17 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   Qt platform (tests use `offscreen`).
 - No logic in QML: views show what a provider exposes. Every `Text` that shows request data uses
   `textFormat: Text.PlainText`.
-- Nothing spawns a process except the updater (`src/cli/updater.cpp`) and the installer scripts.
+- Nothing spawns a process except the updater (`src/cli/updater.cpp`), the installer scripts and, where
+  systemd does not run Glance, `src/service/updateunits.cpp` (the suite's command).
+- The installer finds out what a system can do; it never asks which distribution it is. Package
+  managers only word what it prints (`packaging/capabilities.toml`). No program is started before
+  `packaging/fits.awk` has read that it fits. That file is Plasma Ambient's, byte for byte: change it
+  there first (`ci/fits.txt`).
+- On a television with systemd an update changes nothing outside Glance's own folder.
+  `tests/portable/test_systemd_unchanged.py` compares every file and call with release 0.7.0, and the
+  Fedora and Ubuntu jobs of `ci.yml` do it with real programs.
+- `packaging/requirements.json` says what Glance needs and which feature is lost without what. Keep it
+  true when code starts to need something; `ci/artifacts.py` checks its form with the suite's own code.
 - Tests never use the real session bus, display or home: CTest gives every test its own `HOME` and
   XDG folders, a bus address that cannot work, and runs D-Bus tests under `dbus-run-session`. A
   test that starts a compositor or another desktop process does so only through
@@ -61,11 +71,15 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   media pipeline and content providers. Component tests with fakes on a private bus.
 - `src/cli`: the command line, link parser, D-Bus client and updater.
 - `qml`: the views, compiled into the binaries.
-- `packaging`: `install.sh`, `get.sh`, the systemd user units, the D-Bus activation file and the
-  link handler's desktop file.
+- `packaging`: `install.sh`, `get.sh`, `fits.awk` (do these programs fit?), the systemd user units, the
+  D-Bus activation file, `services.json.in` (the same services without systemd), `requirements.json`,
+  `capabilities.toml` (package names) and the desktop files.
 - `tests/{unit,component,integration}`, `tests/support` (fakes, `with-kwin.sh`, `StubHome`),
   `tests/fixtures` (pictures, an HLS clip, the installer stubs).
-- `ci`: setup, per-level runs, packaging (`ci/package.sh`, `ci/verify-package.sh`),
+- `tests/portable`: the scripts of `packaging` on any POSIX system, with Python's standard library
+  only; part of the component level. `tests/platforms`: a whole life on real systems in containers.
+- `ci`: setup, per-level runs, packaging (`ci/package.sh`, `ci/verify-package.sh`), what a release says
+  of itself (`ci/artifacts.py`, checked with the suite's release in `ci/suite.txt`),
   gcovr and tool pins.
 
 ## Commands
@@ -77,4 +91,6 @@ sh ci/run-level.sh integration        # what CI runs, with coverage and the cont
 sh ci/qmllint.sh
 sh ci/package.sh 0.0.0                # release assets, after ci/setup-sdk.sh
 sh ci/verify-package.sh 0.0.0         # installs them, prebuilt and from source
+python3 tests/portable/test_portable_install.py   # the scripts alone, on any system
+sh tests/platforms/run.sh fedora INPUTS RESULTS   # needs docker and the files of ci/package.sh
 ```
