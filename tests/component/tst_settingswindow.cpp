@@ -22,6 +22,8 @@
 #include <QQuickView>
 #include <QTemporaryDir>
 
+#include <algorithm>
+
 using namespace testing;
 using glance::SettingsWindow;
 
@@ -438,24 +440,18 @@ private Q_SLOTS:
         QTRY_VERIFY(!f.window->view());
     }
 
-    void aLongRecordStaysOnTheCard_data() { nothingIsCutOffAtAnyEdgeMargin_data(); }
+    void aLongRecordStaysOnTheCard_data() {
+        QTest::addColumn<int>("overscan");
+        for (int percent = 0; percent <= 15; ++percent)
+            QTest::addRow("margin %d %%", percent) << percent;
+    }
 
     // The updater may write a thousand characters (why a release cannot be installed, and the packages
-    // to install). The card shows what there is room for; the usual records are whole.
+    // to install). At every edge margin the card then is no taller than with the usual records, which
+    // are whole, and stays clear of the hint bar.
     void aLongRecordStaysOnTheCard() {
         QFETCH(int, overscan);
         Fixture f("{\"motion\": \"none\", \"overscan\": " + QByteArray::number(overscan / 100.0) + "}");
-        const auto show = [this, &f](const QString &result) {
-            glance::UpdateRecord record;
-            record.checked = QStringLiteral("2026-12-06T04:41:00Z");
-            record.result = result;
-            QVERIFY(writeFile(f.data.path() + QStringLiteral("/update-state.json"),
-                              glance::updateRecordToJson(record)));
-            QQuickView *view = f.openView();
-            QVERIFY(view);
-            key(view, Qt::Key_Down, 3);
-            QTest::qWait(50);
-        };
         const auto find = [&f](const char *name) {
             return f.window->view()->rootObject()->findChild<QQuickItem *>(QLatin1String(name));
         };
@@ -468,33 +464,48 @@ private Q_SLOTS:
             }
             return nullptr;
         };
-        for (const QString &usual :
-             {QStringLiteral("v1.3.0 did not work here before; staying on 1.2.3"),
-              QStringLiteral("The installer is missing; install Plasma Glance again")}) {
-            show(usual);
-            QVERIFY(find("settingsUpdateInfo")->isVisible());
+        qreal usualHeight = 0;
+        const auto check = [&](const QString &result, const QString &staged, const QString &picture) {
+            glance::UpdateRecord record;
+            record.checked = QStringLiteral("2026-12-06T04:41:00Z");
+            record.result = result;
+            record.staged = staged;
+            record.reason = QStringLiteral("waiting until nothing is showing");
+            QVERIFY(writeFile(f.data.path() + QStringLiteral("/update-state.json"),
+                              glance::updateRecordToJson(record)));
+            QQuickView *view = f.openView();
+            QVERIFY(view);
+            key(view, Qt::Key_Down, 3);
+            QTest::qWait(50);
+            if (!picture.isEmpty())
+                shoot(view, picture);
+            QQuickItem *card = find("settingsUpdateInfo");
+            QVERIFY(card->isVisible());
             QVERIFY(lastValue());
-            QVERIFY(lastValue()->property("text").toString().endsWith(usual));
-            QVERIFY(!lastValue()->property("truncated").toBool());
+            QVERIFY(lastValue()->property("text").toString().endsWith(result));
+            QCOMPARE(lastValue()->property("truncated").toBool(), result.size() == 1000);
+            const qreal bottom = card->mapRectToItem(view->rootObject(), card->boundingRect()).bottom();
+            const qreal hint = find("settingsHint")->y();
+            QVERIFY2(bottom <= hint, qPrintable(QStringLiteral("%1 > %2").arg(bottom).arg(hint)));
+            if (result.size() == 1000)
+                QVERIFY2(card->height() <= usualHeight,
+                         qPrintable(QStringLiteral("%1 > %2").arg(card->height()).arg(usualHeight)));
+            else
+                usualHeight = std::max(usualHeight, card->height());
             f.window->close();
             QTRY_VERIFY(!f.window->view());
-        }
+        };
+        const QString waiting = QStringLiteral("v1.3.0");
+        check(QStringLiteral("Up to date (latest: v1.2.3)"), QString(), QString());
+        check(QStringLiteral("v1.3.0 did not work here before; staying on 1.2.3"), QString(), QString());
+        check(QStringLiteral("The installer is missing; install Plasma Glance again"), QString(), QString());
+        check(QStringLiteral("Found v1.3.0, staged"), waiting, QString());
         QString why = QStringLiteral("v1.3.0 cannot be installed here: ");
         while (why.size() < 1000)
             why += QStringLiteral("qt6-qtdeclarative-devel ");
-        show(why.left(1000));
-        auto *card = find("settingsUpdateInfo");
-        QVERIFY(lastValue()->property("truncated").toBool());
-        QCOMPARE(lastValue()->property("text").toString().size(), 1000 + 18);
-        QVERIFY(lastValue()->property("lineCount").toInt() >= 4);
-        const QRectF shown = card->mapRectToItem(f.window->view()->rootObject(), card->boundingRect());
-        const qreal edge = 1080 - 1080 * overscan / 100.0;
-        QVERIFY2(shown.bottom() <= edge, qPrintable(QString::number(shown.bottom())));
-        if (overscan <= 5) {
-            auto *message = find("settingsMessage");
-            QVERIFY2(shown.bottom() <= message->y(), qPrintable(QString::number(shown.bottom())));
-        }
-        shoot(f.window->view(), QStringLiteral("long-record-%1").arg(overscan));
+        why = why.left(999) + QLatin1Char('x');
+        check(why, QString(), QStringLiteral("long-record-%1").arg(overscan));
+        check(why, waiting, QStringLiteral("long-record-staged-%1").arg(overscan));
     }
 
     void nothingIsCutOffAtAnyEdgeMargin_data() {
@@ -553,6 +564,12 @@ private Q_SLOTS:
             }
             const QRectF column = sections->mapRectToItem(root, sections->childrenRect());
             QVERIFY2(!sections->isVisible() || column.bottom() <= message->y(), qPrintable(where));
+            auto *card = root->findChild<QQuickItem *>(QStringLiteral("settingsUpdateInfo"));
+            auto *hint = root->findChild<QQuickItem *>(QStringLiteral("settingsHint"));
+            QVERIFY(card && hint);
+            QVERIFY2(!card->isVisible() ||
+                         card->mapRectToItem(root, card->boundingRect()).bottom() <= hint->y(),
+                     qPrintable(where));
             for (QQuickItem *list : {rows, items}) {
                 auto *current = list->property("currentItem").value<QQuickItem *>();
                 if (!list->isVisible() || !current || !current->property("focused").toBool())

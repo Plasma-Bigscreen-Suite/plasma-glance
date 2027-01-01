@@ -473,12 +473,15 @@ Item {
                             color: root.textColor
                             font.pixelSize: 28 * root.unit
                             wrapMode: Text.Wrap
-                            // A long reason ends where the page does, but never before four lines:
-                            // update-state.json and the log have all of it.
+                            // Five lines for the three values, as many as the usual records take: the
+                            // card then ends above the hint bar at every edge margin. What lies above the
+                            // last value says how many the first two have. update-state.json and the log
+                            // have all of a longer reason.
                             maximumLineCount: updateLine.index < 2
-                                ? 4 : Math.max(4, Math.floor((body.height - updateCard.y - 2 * updateLines.y
-                                                              - updateLine.y - updateLabel.height - updateLine.spacing)
-                                                             / valueMetrics.height))
+                                ? 2 : Math.max(1, 5 - Math.round((updateLine.y - 2 * (updateLabel.height
+                                                                                      + updateLine.spacing
+                                                                                      + updateLines.spacing))
+                                                                 / valueMetrics.height))
                             elide: Text.ElideRight
                         }
                     }
