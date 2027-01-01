@@ -38,10 +38,14 @@ curl -fsSL https://github.com/Plasma-Bigscreen-Suite/plasma-glance/releases/late
 
 `PLASMA_GLANCE_VERSION=v1.2.3` installs that release instead of the latest.
 
-The prebuilt binaries are used when the machine has the same architecture, and Qt and
-LayerShellQt at least as new as the release was built with (Qt 6.12.0, LayerShellQt 6.8.4). Otherwise
-`install.sh` builds the release's source, which needs CMake, a C++20 compiler and the Qt 6.8+
-development packages (Core, Gui, Quick, Qml, DBus, Network, Multimedia) and LayerShellQt.
+The prebuilt binaries are used when they fit: the same processor and C library, Qt and LayerShellQt at
+least as new as the release was built with (Qt 6.12.0, LayerShellQt 6.8.4), and every library and
+symbol version they need. The installer reads that from the files and starts none that cannot run.
+Otherwise it builds the release's source, which needs CMake, a C++20 compiler, make or Ninja, and the
+development packages of Qt 6.8 or newer (Base, Declarative, Multimedia, Wayland) and LayerShellQt. Where
+something is missing it changes nothing and prints the packages in the words of the system's package
+manager (`apt`, `dnf`, `zypper`, `apk`, `pacman`, `xbps-install`, `emerge`, `nix`). On Fedora the
+binaries never fit, because its Qt names the private symbols they need differently; it builds there.
 
 What is installed:
 
@@ -58,10 +62,30 @@ What is installed:
 ~/.config/plasma-glance/settings.json              yours; the installer never writes it
 ```
 
+### Without systemd
+
+Where no systemd user manager runs, the suite's command (`bigscreen-suite service`) starts the service
+and the nightly update, and `services.json` in `~/.local/share/plasma-glance` takes the place of the
+units and the D-Bus activation file. Without the suite either, Glance is installed without services: the
+installer says so and how to start it yourself. An installation that has systemd units stays with
+systemd.
+
+Two things can be missing without keeping Glance from running, and the suite's `doctor` names them with
+the remedy: without Qt Multimedia's QML module cameras, pictures and video do not show, and without a
+compositor that has the layer-shell protocol no overlay does.
+
 A new release is unpacked and checked (`plasma-glance-service --self-check`) before anything
 installed is touched. After switching, the installer waits for the service to answer on D-Bus; if
 it does not, the previous release is put back and the new one is recorded in `failed-version`, so
 no update tries it again.
+
+To go back to the release before by hand, run its own installer from the folder it is kept in;
+`--no-auto-update` keeps the next night from installing the newer one again:
+
+```sh
+ls ~/.local/share/plasma-glance/releases
+sh ~/.local/share/plasma-glance/releases/<version>/share/plasma-glance/install.sh --no-auto-update
+```
 
 ### Uninstall
 
@@ -213,6 +237,7 @@ What has been checked, and where. Anything not listed has not been checked.
 | Line coverage of `src/`, combined over the three levels | both | 100% |
 | `install.sh` and `get.sh` (options, rollback, checksum failures) with stubbed system tools | both | all pass |
 | Release packaging, then both install paths (prebuilt and from source) into a scratch home | GitHub Actions | pass |
+| A whole life (install, repeat, new login, update while busy, update, two kinds of failed update, uninstall) with real programs under a headless KWin | GitHub Actions, containers: Fedora 45 and Ubuntu 24.04 with systemd, Alpine 3.25, a system without a package manager | all pass |
 | The suite's contract kit against the built service | GitHub Actions | one check open (see the pull request) |
 | The settings window, walked with remote keys only and rendered at 1920x1080 (offscreen) | KDE neon test machine | all pass |
 

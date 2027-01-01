@@ -64,7 +64,7 @@ inline QString makeReleaseTree(const QString &dir, const QString &version, const
     writeFile(dir + QStringLiteral("/bin/plasma-glance"),
               "#!/bin/sh\necho \"cli " + version.toUtf8() +
                   " $*\" >>\"$STUB_LOG\"\n[ \"${STUB_STATE:-ok}\" = ok ] || exit 1\n"
-                  "printf '{\"id\":\"x\",\"ok\":true,\"result\":{\"version\":\"" +
+                  "printf '{\"id\":\"x\",\"ok\":true,\"result\":{\"state\":\"idle\",\"version\":\"" +
                   version.toUtf8() + "\"}}\\n'\n",
               true);
     writeFile(share + QStringLiteral("/BUILD-INFO"), "version=" + version.toUtf8() + "\nqt=" + qt.toUtf8() +

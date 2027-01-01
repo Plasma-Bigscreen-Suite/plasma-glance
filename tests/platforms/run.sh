@@ -43,7 +43,7 @@ first() {
 }
 # The line it named, as it is but for the question a person would answer.
 named() {
-    line=$(sed -n 's/^  as root: //p' /opt/first/said.txt)
+    line=$(sed -n -e 's/^  as root: //p' -e 's/^  sudo //p' /opt/first/said.txt)
     echo "+ $line"
     echo "$line" | sed 's/ install / install -y /' | sh -e
 }
@@ -70,6 +70,7 @@ prepare() {
             [ "$platform" = stock ] || apt-get install -y --no-install-recommends curl openssl \
                 dbus-daemon dbus-bin kwin-wayland libgl1-mesa-dri libcap2-bin
             apt-get install -y --no-install-recommends python3 ca-certificates
+            userdel --remove ubuntu 2>/dev/null  # the image's own, with that number
             useradd --create-home --uid 1000 --shell /bin/bash tv
             ;;
     esac

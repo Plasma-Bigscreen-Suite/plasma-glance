@@ -111,7 +111,7 @@ def make(version: str, inputs: Path, out: Path, work: Path, suite: Path, build: 
     else:
         with tarfile.open(inputs / f"{NAME}-0.0.0-x86_64.tar.gz") as tar:
             tar.extractall(work, filter="data")
-        (work / f"{NAME}-0.0.0-x86_64").rename(tree)
+        (work / f"{NAME}-0.0.0").rename(tree)
         info = tree / f"share/{NAME}/BUILD-INFO"
         info.write_text(info.read_text().replace("version=0.0.0\n", f"version={version}\n"))
     pack(tree, release / f"{NAME}-{version}-x86_64.tar.gz")

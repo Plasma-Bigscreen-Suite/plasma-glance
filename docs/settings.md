@@ -74,7 +74,7 @@ sections themselves. A value Glance does not know yet reads "Unknown", with a li
 | Try and reset | Reset all settings | | Every setting in `settings.json` back to its default |
 
 The nightly update is switched through the user's systemd (as `systemctl --user enable --now` and
-`disable --now` would); without the installed timer the two rows say "Not installed". Updating
+`disable --now` would), or through the suite's command where systemd does not run Glance; without the installed timer the two rows say "Not installed". Updating
 restarts Glance when a newer release is installed, which closes the window.
 
 Beside its rows the Updates section shows the installed version, the staged release if one is

@@ -324,14 +324,14 @@ class Life:
         said = (FIRST / "said.txt").read_text()
         print(said)
         line = {
-            "fedora": "  as root: dnf install cmake gcc-c++ make qt6-qtbase-devel qt6-qtdeclarative-devel "
+            "fedora": "dnf install cmake gcc-c++ make qt6-qtbase-devel qt6-qtdeclarative-devel "
                       "qt6-qtmultimedia-devel qt6-qtwayland-devel layer-shell-qt-devel",
-            "alpine": "  as root: apk add cmake g++ make qt6-qtbase-dev qt6-qtdeclarative-dev "
+            "alpine": "apk add cmake g++ make qt6-qtbase-dev qt6-qtdeclarative-dev "
                       "qt6-qtmultimedia-dev qt6-qtwayland-dev layer-shell-qt-dev",
-            "stock": "  as root: apt install cmake g++ make qt6-base-dev qt6-declarative-dev "
+            "stock": "apt install cmake g++ make qt6-base-dev qt6-declarative-dev "
                      "qt6-multimedia-dev qt6-wayland-dev liblayershellqtinterface-dev",
         }[self.platform]
-        assert line in said.splitlines()
+        assert {f"  sudo {line}", f"  as root: {line}"} & set(said.splitlines())
         assert (FIRST / "status").read_text().strip() == "1"
         assert "cmake and a C++ compiler are needed to build it" in said
         assert "Nothing that was installed before has been changed." in said
