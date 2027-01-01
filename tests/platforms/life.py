@@ -130,8 +130,11 @@ class Life:
         self.server = Releases(releases, self.work)
         address = f"https://127.0.0.1:{self.server.httpd.server_address[1]}"
         kept = ("HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+        # Ubuntu's own PATH has sbin, where 0.7.0's installer finds ldconfig.
+        places = ["/usr/sbin", "/sbin"] if platform == "ubuntu" else []
+        places += [SDK / "bin"] if SDK.exists() else []
         self.env = {name: os.environ[name] for name in kept} | {
-            "PATH": f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin" + (f":{SDK}/bin" if SDK.exists() else ""),
+            "PATH": ":".join(map(str, [f"{self.home}/.local/bin", "/usr/local/bin", "/usr/bin", "/bin", *places])),
             "LANG": "C.UTF-8",
             "WAYLAND_DISPLAY": "wayland-0",
             "QT_QUICK_BACKEND": "software",  # without a graphics card
@@ -339,6 +342,9 @@ class Life:
         if self.platform == "fedora":
             assert re.search(r"they do not fit this system: plasma-glance-service: libQt6Qml\.so\.6 .*Qt_6_PRIVATE_API",
                              said), "what the released service needs is said before it is run"
+        elif self.platform == "alpine":
+            for program in (NAME, f"{NAME}-service"):
+                assert f"{program}: it is for glibc and this system has musl" in said, "it is not run to find out"
         else:
             assert "they need Qt 6.12.0, this has" in said
 
@@ -362,14 +368,16 @@ class Life:
             assert word in said, word
         assert not self.current() and not self.command.exists()
 
-    def built(self, said: str) -> bool:
-        """Whether the release was built here, which a release that was says itself, with the reason."""
+    def built(self, said: str, by_suite: bool = False) -> bool:
+        """Whether the release was built here, which a release that was says itself, with the reason.
+        The suite, which finds out by itself that no program fits, asks for the build."""
         was = "Building Plasma Glance" in said
         why = self.data / f"current/share/{NAME}/BUILT_HERE"
         assert why.exists() == was
         if was:
             reason = why.read_text()
-            assert re.match(r"they (do not fit this system: |need Qt 6\.12\.0, this has )", reason), reason
+            reasons = r"a build from source was asked for" if by_suite else r"they do not fit this system: "
+            assert re.match(reasons, reason), reason
             assert reason.strip() in said
         return was
 
@@ -449,7 +457,7 @@ class Life:
         self.server.requests.clear()
         program = self.releases / "suite.pyz"
         said = self.run("python3", program, "install", "--self", program, "--only", "glance")
-        assert self.built(said) == self.builds
+        assert self.built(said, by_suite=True) == self.builds
         archive = f"{PATHS}/download/v0.0.0/{NAME}-0.0.0-x86_64.tar.gz"
         assert self.builds or self.server.requests.count(archive) == 1, "the suite's archive is not downloaded twice"
         self.runs("0.0.0")
