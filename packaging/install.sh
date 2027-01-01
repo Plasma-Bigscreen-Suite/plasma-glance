@@ -422,8 +422,10 @@ nightly() {
 
 report() { [ -z "${PLASMA_GLANCE_REPORT:-}" ] || printf '%s\n' "$1" >"$PLASMA_GLANCE_REPORT"; }
 
-# Writes down that building this release failed, and why ($1).
-build_failed() { printf '%s\n%s\n' "$version" "$1" >"$data/build-failed"; }
+# Writes down that building this release failed, and why ($1), for the updates of what is installed.
+build_failed() {
+    [ -z "$current" ] || printf '%s\n%s\n' "$version" "$1" >"$data/build-failed"
+}
 again="It is built again only for Update now, plasma-glance update or a newer release."
 
 building=0
@@ -435,7 +437,7 @@ cannot_build() {
     say "Nothing that was installed before has been changed." >&2
     lines=$(package_lines | tr -s ' \n' ' ')
     why="the released programs cannot be used ($problem), and $1. Install the tools once: ${lines# }"
-    if [ "$building" = 1 ]; then
+    if [ "$building" = 1 ] && [ -n "$current" ]; then
         why="${why% }. $again"
         build_failed "$why"
         say "$again" >&2

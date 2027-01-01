@@ -540,6 +540,15 @@ class FailedBuilds(Case):
         job = json.loads((PACKAGING / "services.json.in").read_text())["services"][1]
         self.assertEqual(job["environment"], {"PLASMA_GLANCE_NIGHTLY": "1"})
 
+    def test_a_first_installation_that_fails_leaves_nothing(self) -> None:
+        fresh = Television()
+        self.addCleanup(fresh.close)
+        fresh.runtime(qt="6.9.0")
+        done = fresh.run(fresh.release("1.0.0"), "--source-tarball", str(fresh.source("1.0.0")), STUB_CMAKE_FAIL="build")
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn("built again", done.stderr, "nothing here updates at night")
+        self.assertEqual([path for path in fresh.home.rglob("*") if not path.is_dir()], [])
+
     def test_a_success_forgets_it(self) -> None:
         self.ok(self.update("1.1.0", STUB_CMAKE_FAIL="build"), 1)
         self.ok(self.update("1.1.0"))
