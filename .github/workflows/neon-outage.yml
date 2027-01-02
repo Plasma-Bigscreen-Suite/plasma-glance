@@ -1,6 +1,6 @@
 # An outage drill, once a month and on demand: the jobs every pull request waits for, with KDE neon's
-# servers out of reach. It fails when something they need comes from there again. (neon-live.yml is
-# the other side: the tests on neon's packages.)
+# servers out of reach, also for the containers those jobs start. It fails when something they need
+# comes from there again. (neon-live.yml is the other side: the tests on neon's packages.)
 # The jobs are ci.yml's, with no cache that could stand in for a download
 # (tests/portable/test_outage_drill.py keeps them the same). They are not a call of ci.yml, which
 # would need this run to grant its release job `contents: write`. The report has another job id, so
@@ -25,7 +25,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: &hosts |
         archive.neon.kde.org
@@ -125,7 +125,7 @@ jobs:
       contents: read
     steps:
       - name: Blackhole hosts
-        uses: shreyasajj/ci/actions/blackhole-hosts@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        uses: shreyasajj/ci/actions/blackhole-hosts@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
         with:
           hosts: *hosts
       - name: Tools the checkout needs
@@ -142,7 +142,7 @@ jobs:
       # What the televisions have: Ubuntu 24.04 with Qt 6.12. The private symbols are those of the
       # code Qt's QML compiler generates; v0.6.4, built with KDE neon's Qt, needs the same three.
       - name: ABI floor
-        uses: shreyasajj/ci/actions/elf-floor@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        uses: shreyasajj/ci/actions/elf-floor@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
         with:
           paths: dist/plasma-glance-0.0.0-x86_64.tar.gz
           glibc: "2.39"
@@ -192,7 +192,7 @@ jobs:
       contents: read
     steps:
       - name: Blackhole hosts
-        uses: shreyasajj/ci/actions/blackhole-hosts@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+        uses: shreyasajj/ci/actions/blackhole-hosts@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
         with:
           hosts: *hosts
       - name: Tools the checkout needs
@@ -217,7 +217,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *hosts
       name: fedora
@@ -248,7 +248,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *hosts
       name: ubuntu
@@ -276,7 +276,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *hosts
       name: stock
@@ -292,7 +292,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *hosts
       name: alpine
@@ -322,7 +322,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *hosts
       name: unknown
@@ -351,7 +351,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/report.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
