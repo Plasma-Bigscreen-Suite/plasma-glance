@@ -82,6 +82,7 @@ jobs:
         unit_engine
         unit_events
         unit_experiences
+        unit_film
         unit_geometry
         unit_mjpeg
         unit_protocol
@@ -100,6 +101,8 @@ jobs:
         component_controlsbackend
         component_controlsprovider
         component_dbusadaptor
+        component_displayclient
+        component_filmwindow
         component_settingscontroller
         component_settingswindow
         component_updatetriggers
@@ -120,6 +123,9 @@ jobs:
         test_portable_install
         test_systemd_unchanged
       expected-integration: |
+        integration_film_flow
+        integration_film_look_1
+        integration_film_look_2.25
         integration_flow
         integration_layershell
         integration_update_flow

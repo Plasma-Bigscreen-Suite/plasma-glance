@@ -25,8 +25,8 @@ namespace testing {
 struct Harness {
     explicit Harness(int bridgeTimeoutMs = 1500, const QByteArray &settingsJson = QByteArray(),
                      int forwardGiveUpMs = glance::kForwardGiveUpMs,
-                     int takeTimeoutMs = glance::kTakeTimeoutMs,
-                     glance::OverlayWindow *realWindow = nullptr) {
+                     int takeTimeoutMs = glance::kTakeTimeoutMs, glance::OverlayWindow *realWindow = nullptr,
+                     glance::FilmWindow *film = nullptr) {
         if (!settingsJson.isEmpty())
             writeSettings(settingsJson);
         settings = std::make_unique<glance::SettingsStore>(dir.path());
@@ -39,6 +39,7 @@ struct Harness {
         glance::PresenterDeps deps;
         deps.surface = &surface;
         deps.window = realWindow ? realWindow : &window;
+        deps.film = film;
         deps.bridge = bridge.get();
         deps.providers = &providers;
         deps.settings = settings.get();

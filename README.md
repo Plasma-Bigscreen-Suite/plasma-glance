@@ -203,6 +203,22 @@ keys, OK and Back. An item or a button that can be chosen holds a reference; OK 
 Bigscreen Bridge. A card cannot run anything on the television
 ([docs/commands.md](docs/commands.md#cards), [docs/security.md](docs/security.md#cards)).
 
+## During a Dolby Vision film
+
+A player for Dolby Vision films takes the whole display, and no window of the desktop can be seen then. While
+the service `org.bigscreen.ExclusiveDisplay` says that a film takes images, Glance draws its cards into the
+film instead: notifications, sensor cards, pictures and `card`s, in the same place, size and look. Without
+that service, or while nobody plays such a film, nothing changes.
+
+- One card at a time, as always; the others wait in the queue. A card of more pixels than the film takes
+  (4,000,000, almost half of a 4K picture) is shown smaller, in its own shape and corner.
+- The remote belongs to the film. A card that takes keys on the desktop, such as a timer or the weather, first
+  asks the bridge, as always. If the film then gives the display back, the card is shown on the desktop; if
+  it does not, the card is shown in the film, to be read only, until it is dismissed or the film ends.
+- While the display changes hands, and when the film takes no images, such a card waits and its time
+  stands still.
+- Cameras, videos and the quick menu are not drawn into the film.
+
 ## The pictures on this page
 
 They are drawn offscreen by `tests/component/tst_screenshots.cpp` (set `GLANCE_SHOTS_DIR`

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "bridgeclient.h"
+#include "filmwindow.h"
 #include "overlaywindow.h"
 #include "provider.h"
 #include "surface.h"
@@ -33,6 +34,9 @@ inline constexpr bool kRemapOnFocusChange = true;
 struct PresenterDeps {
     SurfaceBackend *surface = nullptr;
     OverlayWindow *window = nullptr;
+    // Where cards are shown while a film player has the whole display. Without it, or without such a
+    // player, everything is shown in `window`.
+    FilmWindow *film = nullptr;
     BridgeClient *bridge = nullptr;
     const ProviderRegistry *providers = nullptr;
     const SettingsStore *settings = nullptr;
@@ -54,6 +58,9 @@ public:
     // Whether the engine's visible overlay is not on screen yet, because the bridge has to answer
     // first.
     bool waitsForBridge() const;
+    // Whether the engine's visible overlay is not on screen yet: for that reason, or because a film
+    // player has the display and takes no images now.
+    bool waits() const;
     bool holdsInterruption() const { return !m_held.isEmpty(); }
     // Whether the sound output is free for what is on screen: "free", "busy" or "unknown" while the
     // sound was taken, empty otherwise.
@@ -70,6 +77,8 @@ Q_SIGNALS:
     void interruptionChanged();
     // The bridge answered (or did not in time), and what waited for it was carried out.
     void bridgeAnswered();
+    // A film player took the display or gave it back, and what is shown follows it.
+    void displayChanged();
     // Back that the content did not consume.
     void backRequested();
     // The content of overlay `overlayId` needs new signed URLs.
@@ -78,6 +87,12 @@ Q_SIGNALS:
     void contentGaveUp(const QString &overlayId);
 
 private:
+    // Where an overlay is shown: in the window on the desktop, inside the film, or nowhere for now.
+    enum class Place { Window, Film, Nowhere };
+    Place placeOf(const Visible &target) const;
+    OverlayWindow *windowOf(Place place) const;
+    void onDisplayChanged();
+
     // The steps from what is on screen and held to `target`.
     QList<Step> plan(const Visible &target) const;
     // Whether an overlay suspended below the visible one needs a takeover.
@@ -117,6 +132,8 @@ private:
     // Nothing is on screen any more: unloads the content, then ends what is held.
     void clear();
     void configure(const Overlay &overlay, Presentation presentation);
+    // How the window that shows what is applied is placed.
+    SurfaceBackend *surface() const;
     // The placement of `spec` on the screen now, with the picture size its content reports.
     Placement placementOf(const ShowSpec &spec, Presentation presentation);
     // The camera's picture size became known or changed: the card takes its shape.
@@ -129,6 +146,8 @@ private:
     void resume();
 
     PresenterDeps m_deps;
+    // The window that shows what is applied: the desktop's or the film's.
+    OverlayWindow *m_window;
     Engine *m_engine = nullptr;
     Visible m_applied;
     bool m_busy = false;

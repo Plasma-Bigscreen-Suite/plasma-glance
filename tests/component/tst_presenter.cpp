@@ -1,10 +1,13 @@
 #include "fakebridge.h"
+#include "fakedisplay.h"
 #include "fakescreensaver.h"
+#include "filmwindow.h"
 #include "harness.h"
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QJsonArray>
+#include <QQuickView>
 
 using namespace testing;
 
@@ -79,6 +82,36 @@ void fakeCameras(Harness &h) {
     h.providers.add(QStringLiteral("camera"), [](const glance::ShowSpec &, const glance::ProviderContext &,
                                                  QObject *parent) { return new FakeCamera(parent); });
 }
+
+// The service with a film window, whose film the test plays.
+struct FilmHarness {
+    explicit FilmHarness(const QByteArray &settings = QByteArray())
+        : display(QDBusConnection::sessionBus()), film(&display, desktop.view()->engine()),
+          h(1500, settings, glance::kForwardGiveUpMs, glance::kTakeTimeoutMs, nullptr, &film) {
+        fake.start();
+        if (!QTest::qWaitFor([this] { return display.present(); }, 10000))
+            qWarning("no display service");
+    }
+    bool play(const QJsonObject &info = FakeDisplay::info4k()) {
+        fake.play(info);
+        return QTest::qWaitFor([this] { return film.available(); }, 10000);
+    }
+    bool take() {
+        fake.take();
+        return QTest::qWaitFor([this] { return display.taken(); }, 10000);
+    }
+    bool giveBack() {
+        fake.returning();
+        fake.free();
+        return QTest::qWaitFor([this] { return !display.taken(); }, 10000);
+    }
+
+    FakeDisplay fake;
+    glance::DisplayClient display;
+    glance::QuickOverlayWindow desktop;
+    glance::FilmWindow film;
+    Harness h;
+};
 
 bool before(const QString &first, const QString &second) {
     const qsizetype a = indexOf(first);
@@ -2519,6 +2552,176 @@ private Q_SLOTS:
         clearCalls();
         h.window.lose();
         QVERIFY(calls().isEmpty());
+    }
+
+    // The display service is there, but nobody plays a film: everything as always.
+    void freeDisplayChangesNothing() {
+        FilmHarness f;
+        f.h.run(notify(QStringLiteral("a")));
+        QVERIFY(f.h.window.shown);
+        f.h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QVERIFY(!f.h.window.shown);
+        QTest::qWait(100);
+        QVERIFY(f.fake.calls.isEmpty());
+    }
+
+    void cardInsideAFilm() {
+        FilmHarness f;
+        QVERIFY(f.play());
+        clearCalls();
+        f.h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        // As on the desktop: top right, 5 % from the edges, in the film's pixels.
+        const QRect rect(f.fake.image().at, f.fake.image().picture.size());
+        QCOMPARE(rect.top(), 108);
+        QVERIFY(qAbs(3840 - 191 - rect.right()) <= 2);
+        QVERIFY(!has(QStringLiteral("window.show")));
+        f.h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_VERIFY(!f.fake.has());
+        QVERIFY(!has(QStringLiteral("window.show")));
+    }
+
+    // One card at a time, as on the desktop: the next one follows when its time is over.
+    void cardsInsideAFilmTakeTurns() {
+        FilmHarness f;
+        QVERIFY(f.play());
+        f.h.run(notify(QStringLiteral("a"), {{QStringLiteral("duration"), 5}}));
+        f.h.run(notify(QStringLiteral("b"), {{QStringLiteral("priority"), 10}}));
+        QTRY_VERIFY(f.fake.has());
+        QCOMPARE(f.fake.images.size(), 1);
+        const QString first = f.h.presenter->applied().overlayId;
+        f.h.now += 5000;
+        QTRY_VERIFY_WITH_TIMEOUT(f.h.presenter->applied().overlayId != first, 10000);
+        QTRY_COMPARE(f.fake.count(QStringLiteral("Submit")), 2);
+        QCOMPARE(f.fake.images.size(), 1);
+    }
+
+    // A film begins and ends under a card: it waits while the display changes hands, and its time with it.
+    void displayChangesHandsUnderACard() {
+        FilmHarness f;
+        f.h.run(notify(QStringLiteral("a"), {{QStringLiteral("duration"), 30}}));
+        QVERIFY(f.h.window.shown);
+        QVERIFY(f.take());
+        QTRY_VERIFY(!f.h.window.shown);
+        QVERIFY(f.h.presenter->waits());
+        const qint64 left = f.h.service->engine().msLeft();
+        f.h.now += 60000;
+        QCOMPARE(f.h.service->engine().msLeft(), left);
+        // What comes meanwhile waits as well.
+        f.h.run(notify(QStringLiteral("b"), {{QStringLiteral("priority"), 90}}));
+        QVERIFY(!f.h.window.shown);
+
+        QVERIFY(f.play());
+        QTRY_VERIFY(f.fake.has());
+        QVERIFY(!f.h.presenter->waits());
+        QVERIFY(!f.h.window.shown);
+        const QString id = f.h.presenter->applied().overlayId;
+
+        f.fake.returning();
+        QTRY_VERIFY(f.h.presenter->waits());
+        QVERIFY(!f.h.window.shown);
+        QVERIFY(f.giveBack());
+        QTRY_VERIFY(f.h.window.shown);
+        QCOMPARE(f.h.presenter->applied().overlayId, id);
+        QCOMPARE(f.h.window.presentation, glance::Presentation::Passive);
+    }
+
+    // The service leaves the bus in the middle of a film, and takes the film over when it is back.
+    void displayServiceRestarts() {
+        FilmHarness f;
+        QVERIFY(f.play());
+        f.h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        f.fake.stop();
+        f.fake.images.clear();
+        QTRY_VERIFY(f.h.window.shown);
+        // The window has no output to be on.
+        f.h.window.lose();
+        QVERIFY(!f.h.presenter->applied().shown());
+        QVERIFY(f.fake.start());
+        QTRY_VERIFY(f.fake.has());
+        QVERIFY(!f.h.window.shown);
+    }
+
+    void nextFilmOfAnotherSize() {
+        FilmHarness f;
+        QVERIFY(f.play());
+        f.h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        QJsonObject info = FakeDisplay::info4k();
+        info.insert(QStringLiteral("width"), 1920);
+        info.insert(QStringLiteral("height"), 1080);
+        info.insert(QStringLiteral("safe"), QJsonArray{0, 0, 1920, 1080});
+        info.insert(QStringLiteral("scale"), 1);
+        f.fake.play(info);
+        QTRY_COMPARE(f.fake.image().at.y(), 54);
+        QCOMPARE(f.fake.image().picture.width(), 538);
+    }
+
+    // Cameras, videos and the quick menu are not for the film (yet): they stay with the window.
+    void camerasStayWithTheWindow() {
+        FilmHarness f(kTrusted);
+        fakeCameras(f.h);
+        QVERIFY(f.play());
+        f.h.run(camera(QStringLiteral("a"), QStringLiteral("camera.door")));
+        QVERIFY(f.h.window.shown);
+        QVERIFY(!f.h.presenter->waits());
+        QTest::qWait(100);
+        QVERIFY(f.fake.calls.isEmpty());
+    }
+
+    // An expanded card has the film give the display back, through the bridge.
+    void expandedCardGetsTheDesktop() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        FilmHarness f;
+        QVERIFY(f.h.meetBridge());
+        QVERIFY(f.play());
+        f.h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        bridge.holdBegin = true;
+        f.h.run(command(QStringLiteral("e"), QStringLiteral("expand")));
+        QTRY_COMPARE(bridge.pending(), 1);
+        // It stays in the film until then.
+        QVERIFY(f.fake.has());
+        QVERIFY(f.giveBack());
+        QVERIFY(!f.h.window.shown);
+        bridge.release();
+        QTRY_VERIFY(f.h.window.shown);
+        QVERIFY(f.h.window.presentation != glance::Presentation::Passive);
+        QVERIFY(has(QStringLiteral("surface.configure exclusive")));
+    }
+
+    // The film goes on all the same: the card is shown in it, to be read, and moves once it ends.
+    void expandedCardInsideAFilm() {
+        FakeBridge bridge;
+        QVERIFY(bridge.start());
+        FilmHarness f;
+        QVERIFY(f.h.meetBridge());
+        QVERIFY(f.play());
+        f.h.run(fullscreen(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        QVERIFY(!f.h.window.shown);
+        QVERIFY(f.fake.image().picture.width() < 1920);
+        QVERIFY(f.h.presenter->holdsInterruption());
+        QVERIFY(f.giveBack());
+        QTRY_VERIFY(f.h.window.shown);
+        QCOMPARE(f.h.window.presentation, glance::Presentation::Fullscreen);
+        f.h.run(command(QStringLiteral("d"), QStringLiteral("dismiss")));
+        QTRY_VERIFY(!f.h.presenter->holdsInterruption());
+    }
+
+    void quitsInsideAFilm() {
+        FilmHarness f;
+        QVERIFY(f.play());
+        f.h.run(notify(QStringLiteral("a")));
+        QTRY_VERIFY(f.fake.has());
+        bool done = false;
+        f.h.presenter->shutdown([&done] { done = true; });
+        QVERIFY(done);
+        QTRY_VERIFY(!f.fake.has());
+        QVERIFY(f.giveBack());
+        QVERIFY(!f.h.window.shown);
     }
 
     void contentWithoutProviderSaysUnavailable() {

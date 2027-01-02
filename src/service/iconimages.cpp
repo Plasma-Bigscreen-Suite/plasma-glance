@@ -1,9 +1,21 @@
 #include "iconimages.h"
 
+#include <QGuiApplication>
 #include <QIcon>
 #include <QPainter>
 
 namespace glance {
+
+namespace {
+
+// Pictures of this kind are made on the GUI thread only.
+double askedRatio = 0;
+
+} // namespace
+
+void IconImages::setRatio(double ratio) {
+    askedRatio = ratio;
+}
 
 QPixmap IconImages::requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) {
     // Before its layout an Image may ask for nothing at all.
@@ -16,7 +28,7 @@ QPixmap IconImages::requestPixmap(const QString &id, QSize *size, const QSize &r
     QIcon icon = QIcon::fromTheme(name);
     if (icon.isNull())
         icon = QIcon::fromTheme(QLatin1String(kFallbackIcon));
-    QPixmap pixmap = icon.pixmap(side, side);
+    QPixmap pixmap = icon.pixmap(QSize(side, side), qMax(askedRatio, qApp->devicePixelRatio()));
     if (pixmap.isNull()) {
         // No icon theme at all: a light disc, so the layout keeps its shape.
         pixmap = QPixmap(side, side);

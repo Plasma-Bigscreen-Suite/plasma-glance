@@ -21,7 +21,8 @@ bool sameSurface(const Visible &a, const Visible &b) {
 
 } // namespace
 
-Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_deps(std::move(deps)) {
+Presenter::Presenter(PresenterDeps deps, QObject *parent)
+    : QObject(parent), m_deps(std::move(deps)), m_window(m_deps.window) {
     connect(m_deps.window, &OverlayWindow::backRequested, this, [this] {
         m_backed = true;
         Q_EMIT backRequested();
@@ -29,6 +30,8 @@ Presenter::Presenter(PresenterDeps deps, QObject *parent) : QObject(parent), m_d
     });
     connect(m_deps.window, &OverlayWindow::lost, this, &Presenter::onLost);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &Presenter::resume);
+    if (m_deps.film)
+        connect(m_deps.film, &FilmWindow::displayChanged, this, &Presenter::onDisplayChanged);
     connect(m_deps.bridge, &BridgeClient::ownerLost, this, [this] {
         // A bridge that left the bus forgot our interruptions, and another one was not asked yet.
         m_unmet.clear();
@@ -77,9 +80,17 @@ void Presenter::advance() {
             takeOff(target);
         return;
     }
+    const Place place = placeOf(target);
+    if (place == Place::Nowhere) {
+        takeOff(target);
+        return;
+    }
     if (!sameSurface(m_asked, target))
         m_asked = Visible();
     QList<Step> steps = plan(target);
+    // The same overlay, but the display changed hands.
+    if (steps.isEmpty() && m_applied.shown() && windowOf(place) != m_window)
+        steps = {Step::Configure};
     if (steps.isEmpty())
         return;
     if (steps.first() == Step::BeginInterruption && stopped) {
@@ -87,6 +98,33 @@ void Presenter::advance() {
         steps = plan(target);
     }
     run(steps, target, m_held);
+}
+
+Presenter::Place Presenter::placeOf(const Visible &target) const {
+    if (!m_deps.film || !target.shown())
+        return Place::Window;
+    const bool still = shownInFilm(m_engine->active()->spec.content);
+    // Also one that wants the keyboard: it asked the bridge first, and when that left the film the
+    // display, a card that can only be read is better than one behind the film.
+    if (still && m_deps.film->available())
+        return Place::Film;
+    return still && !target.focused() && m_deps.film->displayTaken() ? Place::Nowhere : Place::Window;
+}
+
+OverlayWindow *Presenter::windowOf(Place place) const {
+    return place == Place::Film ? m_deps.film : m_deps.window;
+}
+
+void Presenter::onDisplayChanged() {
+    // An output that was lost went to the film player, or is back from it.
+    m_suspended = false;
+    const Overlay *active = m_engine ? m_engine->active() : nullptr;
+    // Another film may have another size.
+    if (m_applied.shown() && m_window == m_deps.film && m_deps.film->available() && active &&
+        active->id == m_applied.overlayId)
+        configure(*active, m_applied.presentation);
+    reconcile();
+    Q_EMIT displayChanged();
 }
 
 bool Presenter::interrupted() const {
@@ -162,9 +200,13 @@ bool Presenter::waitsForBridge() const {
     return m_waiting || plan(target).startsWith(Step::BeginInterruption);
 }
 
+bool Presenter::waits() const {
+    return waitsForBridge() || (m_engine && placeOf(visibleOf(*m_engine)) == Place::Nowhere);
+}
+
 void Presenter::takeOff(const Visible &target) {
     if (m_applied.shown()) {
-        m_deps.window->hide();
+        m_window->hide();
         m_mapped = false;
         qCInfo(lcSurface) << "surface unmapped";
         unload();
@@ -212,7 +254,7 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             m_provider->start();
             break;
         case Step::Unmap:
-            m_deps.window->hide();
+            m_window->hide();
             m_mapped = false;
             qCInfo(lcSurface) << "surface unmapped";
             break;
@@ -220,9 +262,9 @@ void Presenter::run(QList<Step> steps, const Visible &target, QStringList heldBe
             configure(*overlay, target.presentation);
             break;
         case Step::Map:
-            m_deps.window->show();
+            m_window->show();
             m_mapped = true;
-            logSurface(target.focused());
+            logSurface(m_placedPresentation != Presentation::Passive);
             break;
         case Step::UnloadContent:
             unload();
@@ -346,25 +388,43 @@ void Presenter::finish(const Visible &applied) {
 }
 
 void Presenter::configure(const Overlay &overlay, Presentation presentation) {
-    QWindow *window = m_deps.window->window();
-    if (!m_attached) {
+    OverlayWindow *shownIn = windowOf(placeOf(visibleOf(*m_engine)));
+    const bool moves = shownIn != m_window;
+    if (moves) {
+        if (m_mapped)
+            m_window->hide();
+        m_window->clearContent();
+        m_window = shownIn;
+    }
+    const bool film = m_window == m_deps.film;
+    // Inside a film every overlay is a card that is only read.
+    if (film)
+        presentation = Presentation::Passive;
+    QWindow *window = m_window->window();
+    if (!film && !m_attached) {
         m_deps.surface->attach(window);
         m_attached = true;
     }
     const Settings &settings = m_deps.settings->settings();
     const Placement placement = placementOf(overlay.spec, presentation);
     const bool focused = presentation != Presentation::Passive;
-    m_deps.surface->configure(window, placement, focused);
+    surface()->configure(window, placement, focused);
     m_placedFor = m_provider;
     m_placedSpec = overlay.spec;
     m_placedPresentation = presentation;
     m_placement = placement;
-    m_provider->setScreen(m_deps.window->screenSize(), settings.overscan);
+    m_provider->setScreen(m_window->screenSize(), settings.overscan);
     m_provider->setPresentation(presentation);
-    m_deps.window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion),
-                              settings.textScale);
+    m_window->setContent(m_provider, overlay.spec, presentation, motionDuration(settings.motion),
+                         settings.textScale);
+    if (m_mapped && moves)
+        m_window->show();
     if (m_mapped)
         logSurface(focused);
+}
+
+SurfaceBackend *Presenter::surface() const {
+    return m_window == m_deps.film ? m_deps.film : m_deps.surface;
 }
 
 Placement Presenter::placementOf(const ShowSpec &spec, Presentation presentation) {
@@ -380,7 +440,7 @@ Placement Presenter::placementOf(const ShowSpec &spec, Presentation presentation
         m_pictures.insert(entity, picture);
     }
     // Text that is larger needs a taller card where the card is as tall as its text.
-    return place(m_deps.window->screenSize(), spec, presentation, settings.overscan,
+    return place(m_window->screenSize(), spec, presentation, settings.overscan,
                  static_cast<int>(std::lround(m_provider->autoHeight() * settings.textScale)), picture);
 }
 
@@ -393,12 +453,14 @@ void Presenter::refit() {
         return;
     m_placement = placement;
     qCInfo(lcSurface) << "surface takes the shape of the picture";
-    m_deps.surface->configure(m_deps.window->window(), placement,
-                              m_placedPresentation != Presentation::Passive);
+    surface()->configure(m_window->window(), placement, m_placedPresentation != Presentation::Passive);
 }
 
 void Presenter::logSurface(bool exclusive) const {
-    qCInfo(lcSurface) << (exclusive ? "surface exclusive" : "surface passive");
+    if (m_window == m_deps.film)
+        qCInfo(lcSurface) << "surface in the film";
+    else
+        qCInfo(lcSurface) << (exclusive ? "surface exclusive" : "surface passive");
 }
 
 QString Presenter::sound() const {
@@ -427,7 +489,7 @@ void Presenter::endHeld(const QStringList &ids) {
 }
 
 void Presenter::unload() {
-    m_deps.window->clearContent();
+    m_window->clearContent();
     if (m_provider) {
         m_provider->stop();
         m_provider->deleteLater();
@@ -449,7 +511,7 @@ void Presenter::clear() {
 }
 
 void Presenter::onLost() {
-    if (!m_applied.shown())
+    if (!m_applied.shown() || m_window != m_deps.window)
         return;
     qCInfo(lcSurface) << "surface lost; showing it again when an output is back";
     m_suspended = true;
@@ -460,7 +522,7 @@ void Presenter::onLost() {
 void Presenter::shutdown(std::function<void()> done) {
     m_engine = nullptr;
     if (m_applied.shown()) {
-        m_deps.window->hide();
+        m_window->hide();
         qCInfo(lcSurface) << "surface unmapped";
     }
     clear();
