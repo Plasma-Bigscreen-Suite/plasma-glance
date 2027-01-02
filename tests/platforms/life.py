@@ -181,6 +181,29 @@ class Life:
             log = self.work / "kwin.log"
             raise AssertionError("no compositor: " + (log.read_text()[-2000:] if log.exists() else ""))
 
+    def keep_objects(self) -> None:
+        """From here on builds share a compiler cache, which is empty now and ends with this container:
+        the installer's first build compiles everything, later ones of the same sources only what differs.
+        CMake reads the variables itself; the installer does not know. Each build has a folder of its own
+        under /tmp, and CCACHE_BASEDIR makes their paths the same."""
+        cache = self.work / "ccache"
+        assert not cache.exists()
+        kept = {"CMAKE_CXX_COMPILER_LAUNCHER": "ccache", "CCACHE_DIR": str(cache), "CCACHE_BASEDIR": "/tmp"}
+        self.env |= kept
+        if self.systemd:  # the updater is a unit
+            self.run("systemctl", "--user", "set-environment", *(f"{name}={value}" for name, value in kept.items()))
+
+    def compiled(self) -> dict[str, int]:
+        """What the compiler cache was asked for since keep_objects."""
+        lines = [line.split("\t") for line in self.run("ccache", "--print-stats").splitlines()]
+        found = {line[0]: int(line[1]) for line in lines if len(line) == 2 and line[1].isdigit()}
+        return {"hits": found["direct_cache_hit"] + found["preprocessed_cache_hit"], "misses": found["cache_miss"]}
+
+    def first_build_was_real(self) -> None:
+        """Every program of the installer's first build here came from the compiler."""
+        asked = self.compiled()
+        assert asked["hits"] == 0 and asked["misses"] > 50, asked
+
     def display(self) -> Path:
         return Path(self.env["XDG_RUNTIME_DIR"]) / "wayland-0"
 
@@ -385,7 +408,11 @@ class Life:
     def install_alone(self) -> None:
         """Without systemd and without the suite: installed, without services, and it says so."""
         self.server.latest = "0.0.0"
+        if self.builds:
+            self.keep_objects()
         said = self.get()
+        if self.builds:
+            self.first_build_was_real()
         assert "installed WITHOUT its services" in said
         assert "plasma-bigscreen-suite/releases/latest/download/get.sh" in said
         assert self.built(said) == self.builds, "built here only where the prebuilt programs do not fit"
@@ -481,7 +508,9 @@ class Life:
         self.runs("0.7.0")
 
         self.server.latest = "9.0.3"
+        self.keep_objects()
         said = self.update(0)
+        self.first_build_was_real()
         assert "Not using the prebuilt binaries: they do not fit this system: " in said, said
         assert self.built(said)
         self.runs("9.0.3")
@@ -541,6 +570,8 @@ class Life:
         assert [p.name for p in (self.data / "releases").iterdir()] == ["0.0.0"]
         assert "nightly update is switched off and stays off" in self.get()
         assert not self.updates_on()
+        if self.builds:
+            self.compiled()  # for the log
         self.settings_are_untouched()
 
     def status(self) -> None:

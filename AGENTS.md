@@ -54,7 +54,10 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   tests run side by side: no test may use a fixed port, or a path or bus that another one uses.
 - The test levels compile through ccache, whose cache only runs of `main` save. Nothing that is
   released may use a cache or another job's files (`workflow-policy` in `ci.yml` checks it). CI must
-  pass without the cache: `.github/workflows/drills.yml` runs it that way every month.
+  pass without the cache: `.github/workflows/drills.yml` runs it that way every month. The Alpine and
+  Fedora platform tests have a cache of their own (`keep_objects` in `tests/platforms/life.py`): it
+  starts empty before the installer's first build of this commit, which has to compile everything,
+  and is thrown away with the container.
 - The release is built in `ubuntu:24.04`, the base of the televisions' system, with Qt 6.12.0 from
   the Qt SDK and LayerShellQt 6.8.4 from source (`ci/setup-sdk.sh`): the versions the televisions
   run. The `elf-floor` steps of `ci.yml` fail a release that needs more than they have. Raise these
