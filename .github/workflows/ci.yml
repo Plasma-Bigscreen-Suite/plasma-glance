@@ -41,12 +41,12 @@ jobs:
     uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
-      bootstrap: dnf -y -q install git python3 bash
+      bootstrap: ci-install git python3 bash
       env: |
         XDG_RUNTIME_DIR=/tmp/xdg-runtime
-      setup-lint: sh ci/setup.sh build lint
+      setup-lint: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh ci/setup.sh build lint
       combine-levels: unit component integration
-      setup-combined: sh ci/setup.sh build test kwin kit ccache
+      setup-combined: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh ci/setup.sh build test kwin kit ccache
       # What the levels compile, kept between runs: only runs of main save it, and nothing that is
       # released uses it (`package` and `build` compile everything).
       compiler-cache: ccache
@@ -226,7 +226,7 @@ jobs:
     with:
       name: fedora
       download-artifacts: package-check
-      integration: sh tests/platforms/run.sh fedora "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      integration: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh tests/platforms/run.sh fedora "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
       timeout-minutes: 60
       expected-integration: |
         fedora_log_in
@@ -256,7 +256,7 @@ jobs:
     with:
       name: ubuntu
       download-artifacts: package-check
-      integration: sh tests/platforms/run.sh ubuntu "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      integration: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh tests/platforms/run.sh ubuntu "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
       timeout-minutes: 60
       expected-integration: |
         ubuntu_log_in
@@ -283,7 +283,7 @@ jobs:
     with:
       name: stock
       download-artifacts: package-check
-      integration: sh tests/platforms/run.sh stock "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      integration: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh tests/platforms/run.sh stock "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
       timeout-minutes: 20
       expected-integration: |
         stock_named_packages
@@ -298,7 +298,7 @@ jobs:
     with:
       name: alpine
       download-artifacts: package-check
-      integration: sh tests/platforms/run.sh alpine "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      integration: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh tests/platforms/run.sh alpine "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
       timeout-minutes: 75
       expected-integration: |
         alpine_log_in
@@ -327,7 +327,7 @@ jobs:
     with:
       name: unknown
       download-artifacts: package-check
-      integration: sh tests/platforms/run.sh unknown "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
+      integration: echo "PROBE $(command -v ci-install) $(. /etc/os-release; echo $ID) container=$(test -e /.dockerenv && echo yes || echo no)" && command -v ci-install > /dev/null && sh tests/platforms/run.sh unknown "$CI_INPUTS_DIR" "$CI_RESULTS_DIR"
       timeout-minutes: 60
       expected-integration: |
         unknown_log_in
