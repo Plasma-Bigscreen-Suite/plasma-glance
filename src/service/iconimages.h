@@ -14,6 +14,10 @@ class IconImages : public QQuickImageProvider {
 public:
     IconImages() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
 
+    // Pixels for each unit of an icon's size, where the screen does not say it: a film player has the
+    // display. 0: as the screen says.
+    static void setRatio(double ratio);
+
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) override;
 };
 

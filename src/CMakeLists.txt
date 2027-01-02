@@ -4,6 +4,7 @@ add_library(glance_core STATIC
     core/engine.cpp
     core/events.cpp
     core/experiences.cpp
+    core/film.cpp
     core/card.cpp
     core/cards.cpp
     core/controls.cpp
@@ -33,6 +34,9 @@ add_library(glance_service_lib STATIC
     service/cardimages.cpp
     service/controlsbackend.cpp
     service/dbusadaptor.cpp
+    service/displayclient.cpp
+    service/filmrenderer.cpp
+    service/filmwindow.cpp
     service/glanceservice.cpp
     service/iconimages.cpp
     service/layershellsurface.cpp

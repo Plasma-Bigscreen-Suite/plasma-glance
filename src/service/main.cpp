@@ -3,6 +3,8 @@
 #include "carddesk.h"
 #include "controlsbackend.h"
 #include "dbusadaptor.h"
+#include "displayclient.h"
+#include "filmwindow.h"
 #include "glanceservice.h"
 #include "lockmonitor.h"
 #include "logging.h"
@@ -79,6 +81,8 @@ int main(int argc, char **argv) {
     const std::unique_ptr<SurfaceBackend> surface = makeSurfaceBackend(QGuiApplication::platformName());
     qCInfo(lcSurface) << "surface backend" << surface->name();
     QuickOverlayWindow window;
+    DisplayClient display(bus);
+    FilmWindow film(&display, window.view()->engine());
     ProviderRegistry providers;
     registerBuiltinProviders(providers, kWebEngine);
 
@@ -98,6 +102,7 @@ int main(int argc, char **argv) {
     PresenterDeps presenterDeps;
     presenterDeps.surface = surface.get();
     presenterDeps.window = &window;
+    presenterDeps.film = &film;
     presenterDeps.bridge = &bridge;
     presenterDeps.providers = &providers;
     presenterDeps.settings = &settings;

@@ -44,13 +44,8 @@ GlanceService::GlanceService(ServiceDeps deps, QObject *parent)
     });
     m_deps.presenter->setEngine(&m_engine);
     connect(m_deps.presenter, &Presenter::interruptionChanged, this, &GlanceService::announce);
-    connect(m_deps.presenter, &Presenter::bridgeAnswered, this, [this] {
-        m_engine.setCounting(!m_deps.presenter->waitsForBridge());
-        // A card that was still on screen took keys until now.
-        forgetCard();
-        schedule();
-        announce();
-    });
+    connect(m_deps.presenter, &Presenter::bridgeAnswered, this, &GlanceService::carriedOut);
+    connect(m_deps.presenter, &Presenter::displayChanged, this, &GlanceService::carriedOut);
     connect(m_deps.presenter, &Presenter::backRequested, this, [this] {
         m_engine.back(m_deps.presenter->applied().overlayId);
         changed(reason::user);
@@ -369,12 +364,20 @@ void GlanceService::changed(const QString &reason) {
             it = m_refreshes.erase(it);
     }
     // An overlay's time starts when it is on screen.
-    m_engine.setCounting(!m_deps.presenter->waitsForBridge());
+    m_engine.setCounting(!m_deps.presenter->waits());
     // State (and StateChanged) go out before a surface that takes the keyboard is mapped, so the
     // bridge keeps reporting the application underneath as the active one (contracts, section 9).
     announce();
     m_deps.presenter->reconcile();
     // Only now: the view of a card takes keys until the presenter took it off.
+    forgetCard();
+    schedule();
+    announce();
+}
+
+void GlanceService::carriedOut() {
+    m_engine.setCounting(!m_deps.presenter->waits());
+    // A card that was still on screen took keys until now.
     forgetCard();
     schedule();
     announce();

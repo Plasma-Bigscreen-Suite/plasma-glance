@@ -98,6 +98,8 @@ private:
     void finish(const QString &id, const QJsonObject &reply, const Reply &callback);
     // `reason`: why overlays that are gone now were dismissed (events.h).
     void changed(const QString &reason);
+    // What waited for the bridge or the display is on screen now, or has to wait.
+    void carriedOut();
     // Empties the desk once the overlay of its card is gone or shows something else.
     void forgetCard();
     // Sets the timer for the next overlay whose time runs out, shown or waiting.
