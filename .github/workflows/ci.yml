@@ -38,7 +38,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       bootstrap: dnf -y -q install git python3 bash
@@ -222,7 +222,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: fedora
       download-artifacts: package-check
@@ -252,7 +252,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: ubuntu
       download-artifacts: package-check
@@ -279,7 +279,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: stock
       download-artifacts: package-check
@@ -294,7 +294,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: alpine
       download-artifacts: package-check
@@ -323,7 +323,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: unknown
       download-artifacts: package-check
@@ -351,7 +351,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    uses: shreyasajj/ci/.github/workflows/report.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100

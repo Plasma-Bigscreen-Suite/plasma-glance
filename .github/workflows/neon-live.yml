@@ -39,7 +39,7 @@ jobs:
     needs: archive
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@c3feab462abd1a868e5fd72dbfcf0f472a03f130 # v1.6.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       name: neon
       container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391

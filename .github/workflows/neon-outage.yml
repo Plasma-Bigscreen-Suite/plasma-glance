@@ -25,7 +25,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: &hosts |
         archive.neon.kde.org
@@ -217,7 +217,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: *hosts
       name: fedora
@@ -248,7 +248,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: *hosts
       name: ubuntu
@@ -276,7 +276,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: *hosts
       name: stock
@@ -292,7 +292,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: *hosts
       name: alpine
@@ -322,7 +322,7 @@ jobs:
     needs: package
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/cpp.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       blackhole-hosts: *hosts
       name: unknown
@@ -351,7 +351,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
+    uses: shreyasajj/ci/.github/workflows/report.yml@c44a83a3b4f5e1210735a70ae165154007a5bc33 # unreleased
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
