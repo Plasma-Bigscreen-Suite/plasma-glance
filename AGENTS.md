@@ -61,6 +61,14 @@ driven over D-Bus (`org.bigscreen.Glance`), the `plasma-glance` command line and
   versions, also in `ci/package.sh` and those steps, only after the televisions have the newer ones;
   otherwise every update has to be built on the television. Never build release binaries in Fedora:
   they would need its glibc.
+- `package` in `ci.yml` may run in a prepared image: `ubuntu:24.04` after `ci/setup-sdk.sh`
+  (`ci/sdk.Dockerfile`, built by `.github/workflows/images.yml`, pushed only from `main`, named by
+  digest in `ci/sdk-image.txt`, which only that workflow's pull requests change). The job `images`
+  asks the registry first and falls back to plain Ubuntu with a warning; `ci/setup-sdk.sh` installs
+  everything unless the image was made from that very file. So a change to `ci/setup-sdk.sh` or
+  `ci/sdk.txt` is tested without the image at once. The release job `build` never uses it, and
+  nothing secret may be added to `ci/`: the image can be pulled by anyone.
+  `gh workflow run ci.yml -f drill=no-prepared-image` shows CI without it.
 - Refreshed by hand: the container images' digests (pull the image, take its digest from
   `docker inspect --format '{{index .RepoDigests 0}}'` and replace it in every workflow), the KDE
   tags with their commits in `ci/setup-sdk.sh`, and the neon archive key, for the live workflow only

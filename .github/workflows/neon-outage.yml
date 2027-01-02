@@ -104,6 +104,7 @@ jobs:
         component_videoprovider
         test_fits
         test_outage_drill
+        test_prepared_image
         test_portable_install
         test_systemd_unchanged
       expected-integration: |
@@ -129,7 +130,9 @@ jobs:
         with:
           hosts: *hosts
       - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
+        run: |
+          [ -f /etc/ci-sdk-image ] ||
+            { apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

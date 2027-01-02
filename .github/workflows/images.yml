@@ -1,0 +1,86 @@
+# The prepared image of the release tools: ubuntu:24.04 (pinned by digest) after ci/setup-sdk.sh, so
+# that ci.yml's `package` job pulls it instead of installing the Qt SDK and building LayerShellQt on
+# every run. Built and checked on every change to what it is made of; pushed to GitHub's registry only
+# from main (after such a change, once a week for Ubuntu's updates, or by hand). A push is followed by
+# a pull request that puts the new digest into ci/sdk-image.txt: CI runs in the new image there, and
+# nothing uses it before that is merged. Nothing waits for this workflow, and no job needs the image:
+# without it, or after a change to ci/setup-sdk.sh, `package` installs everything itself. The release
+# (`build` in ci.yml) never uses it.
+name: Images
+
+on:
+  push:
+    branches: [main]
+    paths: &made-of
+      - ci/sdk.Dockerfile
+      - ci/setup-sdk.sh
+      - ci/sdk.txt
+      - .github/workflows/images.yml
+  pull_request:
+    paths: *made-of
+  schedule:
+    - cron: "40 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  sdk:
+    permissions:
+      contents: read
+      packages: write
+    uses: shreyasajj/ci/.github/workflows/image.yml@d4f19c0f6353c5171b76076630a02ddb9071b18e # feat/prepared-images
+    with:
+      image: ghcr.io/plasma-bigscreen-suite/plasma-glance-sdk
+      context: ci
+      file: ci/sdk.Dockerfile
+      # The image says which setup file it ran, and has the televisions' Qt.
+      verify: >-
+        test "$(cat /etc/ci-sdk-image)" =
+        "$(cat /opt/ci-sdk/setup-sdk.sh /opt/ci-sdk/sdk.txt | sha256sum | cut -d' ' -f1)"
+        && test "$(/opt/qt/6.12.0/gcc_64/bin/qmake -query QT_VERSION)" = 6.12.0
+        && test -f /opt/qt/6.12.0/gcc_64/lib/libLayerShellQtInterface.so.6.8.4
+        && git --version && python3 --version
+      push: ${{ github.event_name != 'pull_request' }}
+      timeout-minutes: 45
+
+  propose:
+    needs: sdk
+    if: needs.sdk.outputs.pushed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Token of the CI app
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.token.outputs.token }}
+      - name: Name the image in ci/sdk-image.txt and open a pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REF: ${{ needs.sdk.outputs.ref }}
+        run: |
+          case "$REF" in
+            ghcr.io/plasma-bigscreen-suite/plasma-glance-sdk@sha256:*) ;;
+            *) echo "::error::not the image's name and a digest: $REF"; exit 1 ;;
+          esac
+          { grep '^#' ci/sdk-image.txt; echo "$REF"; } >ci/sdk-image.new
+          mv ci/sdk-image.new ci/sdk-image.txt
+          git diff --quiet ci/sdk-image.txt && { echo "ci/sdk-image.txt names this image already"; exit 0; }
+          branch="images/sdk-$(echo "${REF##*:}" | cut -c1-12)"
+          git config user.name "plasma-glance CI"
+          git config user.email "ci@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "ci: run package in the prepared image ${REF##*:}"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "ci: run package in a newer prepared image" --body "Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID built ubuntu:24.04 with ci/setup-sdk.sh again and pushed it as $REF. This names it in ci/sdk-image.txt, so the \`package\` job of this pull request runs in it: merge when CI passes. Until then, and if this is closed, the image named before stays in use."

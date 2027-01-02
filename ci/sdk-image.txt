@@ -1,0 +1,4 @@
+# The prepared image ci.yml's `package` job runs in, by digest: ubuntu:24.04 after ci/setup-sdk.sh
+# (ci/sdk.Dockerfile). Only images.yml changes this file, through a pull request, so that CI has run
+# in a new image before anything depends on it. No line below means no prepared image: the job
+# installs everything itself.

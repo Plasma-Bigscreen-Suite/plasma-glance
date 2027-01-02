@@ -14,6 +14,16 @@ qt=/opt/qt/$qt_version/gcc_64
 # Only for KDE's sources: the release is built with Ubuntu's CMake.
 cmake=/opt/aqt-venv/bin/cmake
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# A prepared image (ci/sdk.Dockerfile) is this file, run earlier. It says which file with a hash:
+# after any change here or to ci/sdk.txt the image no longer counts and everything is installed now.
+marker=${CI_SDK_MARKER:-/etc/ci-sdk-image}
+inputs=$(cat "$here/setup-sdk.sh" "$here/sdk.txt" | sha256sum | cut -d' ' -f1)
+if [ "$(cat "$marker" 2>/dev/null)" = "$inputs" ]; then
+    echo "setup-sdk.sh: prepared image, built from this file ($inputs): nothing to install"
+    mkdir -p /tmp/xdg-runtime && chmod 700 /tmp/xdg-runtime
+    exit 0
+fi
+echo "setup-sdk.sh: no prepared image of this file ($inputs): installing everything now"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
@@ -62,4 +72,5 @@ test -f "$qt/lib/libLayerShellQtInterface.so.6.8.4"
 
 echo "$qt/lib" >/etc/ld.so.conf.d/qt-sdk.conf
 ldconfig
+echo "$inputs" >"$marker"
 mkdir -p /tmp/xdg-runtime && chmod 700 /tmp/xdg-runtime

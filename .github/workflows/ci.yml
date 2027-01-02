@@ -18,9 +18,10 @@ on:
         description: >-
           Prove what ordinary runs do not show. cold-cache compiles the test levels from an empty
           compiler cache and must pass; missing-results lets the component level leave no results,
-          and `report / CI passed` must fail.
+          and `report / CI passed` must fail. no-prepared-image runs `package` in plain Ubuntu, as
+          when the prepared image cannot be pulled, and must pass.
         type: choice
-        options: [none, cold-cache, missing-results]
+        options: [none, cold-cache, missing-results, no-prepared-image]
         default: none
 
 # Pushes to the default branch share one group and never cancel each other, so releases are made
@@ -117,6 +118,7 @@ jobs:
         component_videoprovider
         test_fits
         test_outage_drill
+        test_prepared_image
         test_portable_install
         test_systemd_unchanged
       expected-integration: |
@@ -125,20 +127,50 @@ jobs:
         integration_update_flow
         test_contract.py
 
-  # Builds the release assets exactly as the build job does and installs both of them (prebuilt and
-  # from source) in a throw-away home: proves the install paths on every run.
+  # The image `package` runs in: Ubuntu with ci/setup-sdk.sh already run in it (images.yml builds it,
+  # ci/sdk-image.txt names it by digest), when GitHub's registry hands it out to anyone. Otherwise the
+  # plain Ubuntu the release is built in, with a warning that says why: `package` then installs
+  # everything itself, as it does after any change to ci/setup-sdk.sh.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      sdk: ${{ steps.sdk.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The prepared image this revision names
+        id: named
+        run: echo "image=$(grep -v '^#' ci/sdk-image.txt | head -n 1)" >>"$GITHUB_OUTPUT"
+      - name: Prepared image or plain Ubuntu
+        id: sdk
+        uses: shreyasajj/ci/actions/resolve-image@d4f19c0f6353c5171b76076630a02ddb9071b18e # feat/prepared-images
+        with:
+          image: ${{ steps.named.outputs.image }}
+          fallback: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          force-fallback: ${{ inputs.drill == 'no-prepared-image' }}
+
+  # Builds the release assets as the build job does and installs both of them (prebuilt and from
+  # source) in a throw-away home: proves the install paths on every run. Only the tools may come
+  # from a prepared image here; the build job installs them itself, always.
   package:
+    needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      image: ${{ needs.images.outputs.sdk }}
     env:
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
     permissions:
       contents: read
     steps:
       - name: Tools the checkout needs
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3
+        run: |
+          [ -f /etc/ci-sdk-image ] ||
+            { apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -346,7 +378,7 @@ jobs:
         unknown_uninstall
 
   report:
-    needs: [ci, package, package-fedora, fedora, ubuntu, ubuntu-stock, alpine, unknown-distribution]
+    needs: [images, ci, package, package-fedora, fedora, ubuntu, ubuntu-stock, alpine, unknown-distribution]
     if: always()
     permissions:
       contents: read

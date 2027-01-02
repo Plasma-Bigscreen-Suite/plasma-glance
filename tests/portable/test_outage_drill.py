@@ -16,6 +16,10 @@ TESTS = ("ci", "package", "package-fedora", "fedora", "ubuntu", "ubuntu-stock", 
 JOBS = {**{name: name for name in TESTS}, REPORT: DRILL_REPORT}
 # The drill hides hosts, uses no cache, and is not started with ci.yml's own drills.
 DIFFERENT = ("blackhole-hosts", "compiler-cache", "cache-key-commands")
+# ci.yml's `package` may run in a prepared image, which its job `images` chooses. The drill has no
+# such job: it runs in the plain image, where everything is downloaded, which is what it is for.
+IMAGES = "images"
+PREPARED = "      image: ${{ needs.images.outputs.sdk }}"
 COMPONENT = ("${{ inputs.drill == 'missing-results' && 'true' || 'sh ci/run-level.sh component' }}",
              "sh ci/run-level.sh component")
 
@@ -38,6 +42,8 @@ def compared(lines: list[str]) -> list[str]:
     """The job without what differs, and without which revision of a shared workflow runs."""
     kept, skipping = [], ""
     for line in lines:
+        if line in (f"    needs: {IMAGES}", PREPARED) or line.startswith("      image: ubuntu:24.04@"):
+            continue
         indent = len(line) - len(line.lstrip())
         if skipping and indent > len(skipping) - len(skipping.lstrip()):
             continue
@@ -46,7 +52,8 @@ def compared(lines: list[str]) -> list[str]:
         if (match and match[1] in DIFFERENT) or line == "      - name: Blackhole hosts":
             skipping = line
             continue
-        kept.append(re.sub(r"(shreyasajj/ci/\S+?)@.*", r"\1", line.replace(*COMPONENT)))
+        line = line.replace(*COMPONENT).replace(f"needs: [{IMAGES}, ", "needs: [")
+        kept.append(re.sub(r"(shreyasajj/ci/\S+?)@.*", r"\1", line))
     return kept
 
 
@@ -58,7 +65,7 @@ class OutageDrill(unittest.TestCase):
 
     def test_the_drill_runs_the_jobs_of_ci(self) -> None:
         self.assertEqual(list(self.drill), list(JOBS.values()))
-        self.assertIn(f"    needs: [{', '.join(TESTS)}]", self.ci[REPORT])
+        self.assertIn(f"    needs: [{', '.join((IMAGES, *TESTS))}]", self.ci[REPORT])
         for ours, theirs in JOBS.items():
             with self.subTest(ours):
                 self.assertEqual(compared(self.drill[theirs]), compared(self.ci[ours]))
@@ -79,6 +86,12 @@ class OutageDrill(unittest.TestCase):
         forbidden = self.ci["ci"][self.ci["ci"].index("      forbid-hosts: |") + 1].strip()
         for host in (forbidden, f"origin.{forbidden}", "files.kde.org"):
             self.assertIn(f"        {host}", self.drill["ci"])
+
+    def test_the_drill_runs_in_the_image_ci_falls_back_to(self) -> None:
+        fallback = next(line.split(": ", 1)[1] for line in self.ci[IMAGES] if "fallback: " in line)
+        self.assertIn(PREPARED, self.ci["package"])
+        self.assertIn(f"      image: {fallback}", self.drill["package"])
+        self.assertNotIn(IMAGES, self.drill)
 
     def test_the_drill_holds_no_rights_to_write(self) -> None:
         self.assertNotIn(": write", "\n".join(sum(self.drill.values(), [])))

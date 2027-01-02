@@ -30,7 +30,8 @@ qt_add_resources(component_overlaywindow absent_views PREFIX /qt/qml/org/bigscre
 # The scripts of packaging/, without Qt or a session: Python's standard library and a POSIX shell. They
 # install many times, each in a home of its own. test_outage_drill reads the workflows.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-foreach(name test_fits test_outage_drill test_portable_install test_systemd_unchanged)
+foreach(name test_fits test_outage_drill test_portable_install test_prepared_image
+        test_systemd_unchanged)
     add_test(NAME ${name} COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tests/portable/${name}.py)
     set_tests_properties(${name} PROPERTIES LABELS component TIMEOUT 300)
 endforeach()
