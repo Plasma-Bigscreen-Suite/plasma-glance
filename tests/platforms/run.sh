@@ -144,13 +144,6 @@ case ${2:-} in
             )
         fi
         set -- --name "$name" --volume "$PWD:/src:ro" --volume "$inputs:/inputs:ro" --volume "$results:/results"
-        # What an outage drill made unreachable here (neon-outage.yml) is so inside the container too,
-        # which has a hosts file of its own.
-        while read -r address host; do
-            [ "$address" = 0.0.0.0 ] || continue
-            set -- "$@" --add-host "$host:0.0.0.0" --add-host "$host=::"
-            echo "run.sh: not reachable in the container either: $host"
-        done </etc/hosts
         trap 'docker logs "$name" 2>&1 | tail -n 50; docker rm --force "$name" >/dev/null' EXIT
         if [ "$systemd" = 1 ]; then
             # systemd as process 1 needs its own cgroups, and to mount.
