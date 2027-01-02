@@ -84,6 +84,11 @@ prepare() {
         *)
             first ""
             named
+            # Only now: what was named has to be enough to build with. For life.py, keep_objects.
+            case $platform in
+                alpine) apk add --no-cache ccache ;;
+                fedora) dnf install -y -q --setopt=install_weak_deps=False ccache ;;
+            esac
             ;;
     esac
     if [ "$platform" = stock ]; then
